@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the debian:13-slim image ships no zoneinfo; TZ from .env must load anyway
 
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/captionfetch"

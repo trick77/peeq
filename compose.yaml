@@ -30,6 +30,8 @@ services:
         required: false
     # Only what this stack sets or defaults itself. These win over .env.
     environment:
+      # The host's zone, from .env (TZ there), else Europe/Berlin.
+      TZ: ${TZ:-Europe/Berlin}
       HOME: /tmp
       TMPDIR: /tmp
       BACKEND_ADDR: ":8080"
