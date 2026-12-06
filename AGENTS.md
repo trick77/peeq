@@ -2,7 +2,7 @@
 
 ## Conventions
 - Commit subjects + PR titles: Go style `area: what`, gated by ship. `Release: minor` / `Release-note: …` commit lines feed the release.
-- Fresh clone: `ship hooks` before the first push (check, conform and init install it too); without the pre-push hook a push skips the gate.
+- Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
 - Raise tests, never a coverage floor. Extension Playwright e2e CI only: too slow for the hook.
 - Stays in peeq, not kit: yt-dlp throttle + serial queue (one global gated gap, not per-key), `sched` slot math, selfupdate symlink swap.
 - TDD: failing test first. One responsibility per file.
