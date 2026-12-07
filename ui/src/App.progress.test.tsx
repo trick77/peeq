@@ -1,7 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, waitFor } from "@testing-library/react";
 import { App } from "./App";
-import { streamDownloads, getMe, listDownloads } from "./api";
+import {
+  cookieHealth,
+  countPending,
+  downloadsStatus,
+  getMe,
+  getPlaybackState,
+  listDownloads,
+  listSummaries,
+  streamDownloads,
+} from "./api";
 import type { SSEEvent } from "./api/stream";
 import type { Job, User } from "./api/types";
 import { resetProgressForTests } from "./shell/progressStore";
@@ -48,11 +57,26 @@ beforeEach(() => {
 describe("App render isolation", () => {
   it("does not re-render the Player on download progress ticks", async () => {
     render(<App />);
-    await screen.findByTestId("player-stub", {}, { timeout: 8000 });
+    await screen.findByTestId("player-stub");
     await waitFor(() => expect(pushFrame).not.toBeNull());
-    // Let the queue and status loads settle before counting.
-    await waitFor(() => expect(listDownloads).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 50));
+    // Let the shell's mount loads land, and the renders they cause, before
+    // counting.
+    const loads = [
+      listDownloads,
+      downloadsStatus,
+      listSummaries,
+      countPending,
+      cookieHealth,
+      getPlaybackState,
+    ].map((load) => vi.mocked<() => Promise<unknown>>(load));
+    await waitFor(() => {
+      for (const load of loads) expect(load).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await Promise.all(
+        loads.flatMap((load) => load.mock.results.map((r) => r.value)),
+      );
+    });
     const before = playerRenders.count;
 
     act(() => {
@@ -65,5 +89,5 @@ describe("App render isolation", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     expect(playerRenders.count).toBe(before);
-  }, 15000);
+  });
 });

@@ -239,11 +239,8 @@ describe("App dock bootstrap", () => {
     render(<App />);
 
     // Wait for the authed shell before touching the rail: on a slow runner
-    // the initial getMe() has not resolved yet, and a bare findByText would
-    // race its 1s default timeout against an unrendered nav. The waits must
-    // stay comfortably under this test's own timeout (last arg to it()),
-    // or vitest aborts the test before the query can report what it saw.
-    await screen.findByRole("button", { name: /Up next/ }, { timeout: 8000 });
+    // the initial getMe() has not resolved yet.
+    await screen.findByRole("button", { name: /Up next/ });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     // Once queued, Up next must show the video without a reload — this is the
@@ -272,7 +269,7 @@ describe("App dock bootstrap", () => {
     await waitFor(() => {
       expect(screen.getByText("Queued video")).toBeInTheDocument();
     });
-  }, 20000);
+  });
 });
 
 // Deep links: the URL is the source of truth for which page is open (route.ts),
@@ -938,7 +935,7 @@ describe("App queue and summaries", () => {
   // said by the absent count pill and by the page's own empty state.
   it("never greys the rail's Inbox or Up next, loaded or not", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     // Both lists resolve empty in this suite's beforeEach, so this is the state
     // that used to dim.
@@ -950,7 +947,7 @@ describe("App queue and summaries", () => {
     expect(
       screen.getByRole("button", { name: "Inbox" }).className,
     ).not.toContain("idle");
-  }, 20000);
+  });
 
   it("reflects a summary SSE event in the rail and on Up next", async () => {
     // The summarize worker publishes a "summary" phase event on the same SSE
@@ -974,7 +971,7 @@ describe("App queue and summaries", () => {
     ]);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     // The rail pill picks up the in-flight summary once the re-list settles.
     // A RUNNING summary lights it exactly as a running download would — the
@@ -991,7 +988,7 @@ describe("App queue and summaries", () => {
       await screen.findByText("A clip being summarized"),
     ).toBeInTheDocument();
     expect(screen.getByText("Summarising")).toBeInTheDocument();
-  }, 20000);
+  });
 
   it("refreshes the Inbox count when an activity SSE event arrives", async () => {
     // A scan can surface new videos to decide while the user is on another
@@ -1010,14 +1007,14 @@ describe("App queue and summaries", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Inbox/ })).toHaveTextContent(
         "2",
       );
     });
-  }, 20000);
+  });
 
   it("cancels a download from Up next", async () => {
     vi.mocked(listDownloads).mockResolvedValue([
@@ -1031,14 +1028,14 @@ describe("App queue and summaries", () => {
     ]);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     fireEvent.click(screen.getByRole("button", { name: /Up next/ }));
     const cancel = await screen.findByRole("button", { name: /cancel/i });
     fireEvent.click(cancel);
 
     await waitFor(() => expect(cancelDownload).toHaveBeenCalledWith(5));
-  }, 20000);
+  });
 });
 
 // The rail's width is the one piece of UI state peeq keeps in the browser
@@ -1073,7 +1070,7 @@ describe("App rail collapse", () => {
     setViewport(false);
     const store = stubStorage();
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
@@ -1081,18 +1078,14 @@ describe("App rail collapse", () => {
     // Collapsed, the wordmark and every label are unmounted; the toggle is the
     // way back and names itself accordingly.
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
-  }, 20000);
+  });
 
   it("opens collapsed when that is what was stored", async () => {
     setViewport(false);
     stubStorage("1");
     render(<App />);
-    await screen.findByRole(
-      "button",
-      { name: "Expand sidebar" },
-      { timeout: 8000 },
-    );
-  }, 20000);
+    await screen.findByRole("button", { name: "Expand sidebar" });
+  });
 
   // A tablet (touch, no hover) always opens collapsed: the page needs the
   // width more than the labels. The rail can still be opened for the visit,
@@ -1110,30 +1103,26 @@ describe("App rail collapse", () => {
     );
     const store = stubStorage("0");
     render(<App />);
-    await screen.findByRole(
-      "button",
-      { name: "Expand sidebar" },
-      { timeout: 8000 },
-    );
+    await screen.findByRole("button", { name: "Expand sidebar" });
 
     fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
     expect(
       screen.getByRole("button", { name: "Collapse sidebar" }),
     ).toBeTruthy();
     expect(store.get("peeq.rail.collapsed")).toBe("0");
-  }, 20000);
+  });
 
   it("gives a phone the tab bar and leaves the stored choice alone", async () => {
     setViewport(true);
     const store = stubStorage("0");
     render(<App />);
-    await screen.findByRole("button", { name: "More" }, { timeout: 8000 });
+    await screen.findByRole("button", { name: "More" });
 
     // No rail to collapse, so no toggle — and nothing has overwritten the
     // desktop preference on the way past.
     expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
     expect(store.get("peeq.rail.collapsed")).toBe("0");
-  }, 20000);
+  });
 });
 
 // The frame between first paint and /api/auth/me answering. It is the only
@@ -1157,7 +1146,7 @@ describe("App session check", () => {
     render(<App />);
 
     expect(await screen.findByText("Checking your session")).toBeTruthy();
-  }, 20000);
+  });
 
   it("paints nothing while checking a browser that was signed in", async () => {
     stubStorage();
@@ -1169,8 +1158,8 @@ describe("App session check", () => {
 
     // And the app arrives directly, with no sign-in screen in between.
     answer({ sub: "u1", email: "a@b.c" } as User);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
-  }, 20000);
+    await screen.findByRole("button", { name: /Library/ });
+  });
 
   // Nothing at all is only right while "nothing" reads as the app arriving. A
   // check that hangs — a cold backend, or a server that answers no one — must
@@ -1183,12 +1172,8 @@ describe("App session check", () => {
     const { container } = render(<App />);
 
     expect(container.innerHTML).toBe("");
-    expect(
-      await screen.findByText("Checking your session", undefined, {
-        timeout: 8000,
-      }),
-    ).toBeTruthy();
-  }, 20000);
+    expect(await screen.findByText("Checking your session")).toBeTruthy();
+  });
 
   // The hint meeting a failed OIDC callback — the case where the screen must
   // stay, because it carries the only report that the sign-in did not
@@ -1200,10 +1185,10 @@ describe("App session check", () => {
     const store = stubStorage();
     vi.mocked(getMe).mockResolvedValue({ sub: "u1", email: "a@b.c" } as User);
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
 
     expect(store.get("peeq.signedIn")).toBe("1");
-  }, 20000);
+  });
 
   it("forgets when the check comes back signed out", async () => {
     const store = stubStorage();
@@ -1211,9 +1196,9 @@ describe("App session check", () => {
     vi.mocked(getMe).mockResolvedValue(null);
     render(<App />);
 
-    await screen.findByRole("link", { name: "Sign in" }, { timeout: 8000 });
+    await screen.findByRole("link", { name: "Sign in" });
     expect(store.has("peeq.signedIn")).toBe(false);
-  }, 20000);
+  });
 
   // Backend down is not signed out. Clearing the hint here would flash the
   // sign-in card on the next reload, at the moment it helps least.
@@ -1223,11 +1208,9 @@ describe("App session check", () => {
     vi.mocked(getMe).mockRejectedValue(new Error("down"));
     render(<App />);
 
-    await screen.findByText(/Couldn't reach the server/, undefined, {
-      timeout: 8000,
-    });
+    await screen.findByText(/Couldn't reach the server/);
     expect(store.get("peeq.signedIn")).toBe("1");
-  }, 20000);
+  });
 });
 
 describe("App inbox count", () => {
@@ -1242,7 +1225,7 @@ describe("App inbox count", () => {
 
   it("is read once on sign-in and not again on every navigation", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: /Library/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Library/ });
     await waitFor(() => expect(countPending).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: /Channels/ }));
@@ -1250,7 +1233,7 @@ describe("App inbox count", () => {
     fireEvent.click(screen.getByRole("button", { name: /Library/ }));
     await screen.findByPlaceholderText("Search titles");
     expect(countPending).toHaveBeenCalledTimes(1);
-  }, 15000);
+  });
 });
 
 describe("App session expiry", () => {
@@ -1262,7 +1245,7 @@ describe("App session expiry", () => {
 
   it("returns to the sign-in card when a request reports the session expired", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: /Up next/ }, { timeout: 8000 });
+    await screen.findByRole("button", { name: /Up next/ });
 
     act(() => notifyAuthExpired());
 
@@ -1271,5 +1254,5 @@ describe("App session expiry", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/session expired/i);
     expect(screen.queryByRole("button", { name: /Up next/ })).toBeNull();
-  }, 10000);
+  });
 });

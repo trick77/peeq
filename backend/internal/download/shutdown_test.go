@@ -4,9 +4,9 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // TestWorker_shutdownDuringPreflightLeavesJobRunning: a process shutdown that
@@ -38,17 +38,10 @@ func TestWorker_shutdownDuringPreflightLeavesJobRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { h.worker.Run(ctx); close(done) }()
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("preflight never started")
-	}
+	defer cancel()
+	waittest.Done(t, "preflight started", entered)
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("worker did not stop after ctx cancel")
-	}
+	waittest.Done(t, "worker stopped after ctx cancel", done)
 
 	j := h.jobState(t, job)
 	if j.State != "running" {

@@ -552,9 +552,13 @@ func (s *server) floorBudgetFor(ctx context.Context) (budget time.Duration, ok b
 	if budget <= 0 {
 		budget = floorBudgetMax
 	}
+	least := s.floorMinimum
+	if least <= 0 {
+		least = floorBudgetMin
+	}
 	if dl, has := ctx.Deadline(); has {
 		half := time.Until(dl) / 2
-		if half < floorBudgetMin {
+		if half < least {
 			return half, false
 		}
 		budget = min(budget, half)

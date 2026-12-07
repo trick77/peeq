@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // paceOnce takes the turn and gives it back as a call that ran and exited at
@@ -34,13 +37,7 @@ func (r *Runner) queued() int {
 
 func waitQueued(t *testing.T, r *Runner, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for r.queued() != n {
-		if time.Now().After(deadline) {
-			t.Fatalf("queue length = %d, want %d", r.queued(), n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, fmt.Sprintf("queue length %d", n), func() bool { return r.queued() == n })
 }
 
 // clock is a settable fake clock.
@@ -88,13 +85,9 @@ func TestQueue_nextCallWaitsForTheRunningOneToExit(t *testing.T) {
 		case <-time.After(50 * time.Millisecond):
 		}
 		release(true)
-		select {
-		case err := <-got:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("interactive=%v: second call never got the turn after the first exited", interactive)
+		what := fmt.Sprintf("interactive=%v: second call gets the turn after the first exited", interactive)
+		if err := waittest.Recv(t, what, got); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -204,11 +197,7 @@ func TestQueue_cancelledWaiterLeavesTheQueue(t *testing.T) {
 	}
 	waitQueued(t, r, 1)
 	release(true)
-	select {
-	case <-next:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the turn never reached the waiter behind the cancelled one")
-	}
+	waittest.Done(t, "the turn reaches the waiter behind the cancelled one", next)
 }
 
 // gapGate is a Sleep that blocks a non-zero wait (the gap) until open is
@@ -289,13 +278,8 @@ func TestQueue_cancelDuringTheGapLeavesNothingStuck(t *testing.T) {
 	c.Add(time.Minute)
 	done := make(chan error, 1)
 	go func() { done <- r.paceOnce(context.Background()) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the Runner stayed busy after the only waiter gave up during the gap")
+	if err := waittest.Recv(t, "the Runner is free after the only waiter gave up during the gap", done); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -340,8 +324,10 @@ func TestQueue_hungCallIsCutOff(t *testing.T) {
 	if _, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ"); err == nil {
 		t.Fatal("a hung call returned no error")
 	}
-	if took := time.Since(start); took > 15*time.Second {
-		t.Fatalf("hung call took %v, want it cut off near the ceiling", took)
+	// Just below the 30s the process takes to end on its own: a ceiling that
+	// logs but does not kill.
+	if took := time.Since(start); took > 28*time.Second {
+		t.Fatalf("hung call took %v, want it cut off at the ceiling", took)
 	}
 	if r.queued() != 0 {
 		t.Fatal("the queue did not move on")

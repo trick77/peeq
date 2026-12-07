@@ -26,6 +26,7 @@ import (
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/ship/kit/auth"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // testResolver is a ChannelResolver whose ResolveChannel behavior is
@@ -65,11 +66,7 @@ func TestChannelPageResolve_shutdownIsNotAFailedAttempt(t *testing.T) {
 	getJSON(t, h, "/api/channels/UCq")
 	<-q.entered
 	shutdown()
-	select {
-	case <-settled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the resolve never settled after shutdown")
-	}
+	waittest.Recv(t, "resolve settled after shutdown", settled)
 	c, err := deps.Channels.Get("UCq")
 	if err != nil {
 		t.Fatal(err)
@@ -1378,11 +1375,7 @@ func TestChannelDetail_unresolvedChannel_triggersOneResolve(t *testing.T) {
 	seedVideoRow(t, deps, "v1", "UCloose", "Deep Field Radio")
 
 	getJSON(t, h, "/api/channels/UCloose")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed")
-	}
+	waittest.Recv(t, "background resolve completed", done)
 	if resolver.calls != 1 {
 		t.Fatalf("resolver.calls = %d, want 1", resolver.calls)
 	}
@@ -1410,11 +1403,7 @@ func TestChannelDetail_resolveFailure_stillMarksAttempted(t *testing.T) {
 	seedVideoRow(t, deps, "v1", "UCbad", "Bad Channel")
 
 	getJSON(t, h, "/api/channels/UCbad")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed")
-	}
+	waittest.Recv(t, "background resolve completed", done)
 
 	getJSON(t, h, "/api/channels/UCbad")
 	time.Sleep(300 * time.Millisecond)
@@ -1492,11 +1481,7 @@ func TestChannelDetail_resolveFailure_cacheOnlyRow_upsertError(t *testing.T) {
 	seedVideoRow(t, deps, "v1", "UCnocache", "No Cache Channel")
 
 	getJSON(t, h, "/api/channels/UCnocache")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed")
-	}
+	waittest.Recv(t, "background resolve completed", done)
 }
 
 // TestChannelDetail_resolveFailure_addedRow_markAttemptedError asserts
@@ -1533,11 +1518,7 @@ func TestChannelDetail_resolveFailure_addedRow_markAttemptedError(t *testing.T) 
 	h := New(deps)
 
 	getJSON(t, h, "/api/channels/UCpending")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed")
-	}
+	waittest.Recv(t, "background resolve completed", done)
 }
 
 // panickingResolver is a ChannelResolver that panics instead of returning,
@@ -1562,11 +1543,7 @@ func TestChannelDetail_resolvePanic_isRecovered(t *testing.T) {
 	seedVideoRow(t, deps, "v1", "UCpanic", "Panic Channel")
 
 	getJSON(t, h, "/api/channels/UCpanic")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed despite the panic")
-	}
+	waittest.Recv(t, "background resolve completed despite the panic", done)
 	// A second request proves the server is still alive and serving.
 	body := getJSON(t, h, "/api/channels/UCpanic")
 	if !strings.Contains(body, "Panic Channel") {
@@ -1593,11 +1570,7 @@ func TestChannelDetail_resolveSuccess_imageFetchFailures(t *testing.T) {
 	seedVideoRow(t, deps, "v1", "UCimgasync", "Async Image Channel")
 
 	getJSON(t, h, "/api/channels/UCimgasync")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("background resolve never completed")
-	}
+	waittest.Recv(t, "background resolve completed", done)
 
 	c, err := deps.Channels.Get("UCimgasync")
 	if err != nil {
@@ -1669,22 +1642,24 @@ func TestChannelRefresh_artInTheBackground(t *testing.T) {
 	// run on a goroutine other than the test's.
 	cookie := loginAndGetCookie(t, h)
 	go func() { answered <- postJSONWithCookie(t, h, cookie, "/api/channels/UCart/refresh", nil).Code }()
-	select {
-	case code := <-answered:
-		if code != http.StatusOK {
-			t.Fatalf("refresh status = %d", code)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the refresh waited for the artwork")
+	if code := waittest.Recv(t, "refresh answered without waiting for the artwork", answered); code != http.StatusOK {
+		t.Fatalf("refresh status = %d", code)
 	}
 
-	release <- struct{}{} // avatar
-	release <- struct{}{} // banner
-	select {
-	case <-artDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the background art fetch never finished")
+	hung := time.NewTimer(waittest.HangGuard)
+	defer hung.Stop()
+	for _, kind := range []string{"avatar", "banner"} {
+		select {
+		case release <- struct{}{}:
+		case <-artDone:
+			// The fetch failed before it reached the server, which then never
+			// takes the release.
+			t.Fatalf("background art fetch ended without requesting the %s", kind)
+		case <-hung.C:
+			t.Fatalf("the %s was not requested within %s", kind, waittest.HangGuard)
+		}
 	}
+	waittest.Recv(t, "background art fetch finished", artDone)
 	if img, err := deps.Channels.GetImage("UCart", channels.ImageAvatar); err != nil || img == nil {
 		t.Fatalf("avatar not stored after the refresh: %v, %v", img, err)
 	}
@@ -3177,16 +3152,16 @@ func (p *pacingResolver) ResolveChannel(ctx context.Context, _ string) (ytdlp.Ch
 // user-triggered refresh still waits — and a cap armed on entry counted that wait as though yt-dlp were
 // already hung, landing in the failure path that stamps resolve_ok = 0.
 //
-// Queueing (120ms) outlasts the whole cap (60ms); the work (10ms) is well
-// inside it.
+// Queueing (1.5s) outlasts the whole cap (1s); the work (10ms) is far enough
+// inside it that a loaded machine does not push it over.
 func TestChannelRefresh_capDoesNotCountThePacerWait(t *testing.T) {
 	resolver := &pacingResolver{
-		queued:  120 * time.Millisecond,
+		queued:  1500 * time.Millisecond,
 		working: 10 * time.Millisecond,
 		info:    ytdlp.ChannelInfo{UCID: "UCslow", Name: "Refreshed Name"},
 	}
 	deps := channelsTestDeps(t, resolver)
-	deps.ResolveCap = 60 * time.Millisecond
+	deps.ResolveCap = time.Second
 	h := New(deps)
 	seedVideoRow(t, deps, "v1", "UCslow", "Slow Channel")
 
@@ -3432,11 +3407,7 @@ func TestChannelAdd_storesArtworkOnTheRow(t *testing.T) {
 	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
 		t.Fatalf("add status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	select {
-	case <-artDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the background art fetch never finished")
-	}
+	waittest.Recv(t, "background art fetch finished", artDone)
 
 	for _, kind := range []string{channels.ImageAvatar, channels.ImageBanner} {
 		img, err := deps.Channels.GetImage("UCnew", kind)

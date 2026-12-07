@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/peeq/internal/channelvideos"
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // TestQueueThumbnail_skipsWaitingAndRecentlyFailed: the inbox asks for every
@@ -83,47 +84,43 @@ func TestQueueThumbnail_notWhileRefused(t *testing.T) {
 // background context that could store its result after main closed the
 // database.
 func TestScan_runAbandonsInFlightPrefetchOnCancel(t *testing.T) {
-	// Buffered: the scheduler can reach the server before the test is waiting
+	// Buffered: the scheduler can start the fetch before the test is waiting
 	// on entered, and an unbuffered non-blocking send would drop the signal.
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		select {
-		case entered <- struct{}{}:
-		default:
-		}
-		<-release
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("\xff\xd8\xff jpeg"))
-	}))
-	defer srv.Close()
 	var releaseOnce sync.Once
 	letCDNAnswer := func() { releaseOnce.Do(func() { close(release) }) }
 	defer letCDNAnswer()
 
 	h := newScanHarness(t)
-	h.images = media.FetchImageBytes
+	// Not media.FetchImageBytes: its own timeout is as long as the hang guard,
+	// so a drainer that ignored ctx could still return in time and pass.
+	h.images = func(ctx context.Context, _ string) (string, []byte, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-release:
+			return "image/jpeg", []byte("\xff\xd8\xff jpeg"), nil
+		}
+	}
 	h.sched = h.buildSched(h.jobs)
 	h.addAndSubscribe("UC1", false, "")
 	h.markBaselined("UC1", []string{"old1"})
 	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "newp", DurationSeconds: 600, LiveStatus: "not_live", ThumbnailURL: srv.URL},
+		{ID: "newp", DurationSeconds: 600, LiveStatus: "not_live", ThumbnailURL: "https://cdn.invalid/newp.jpg"},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() { h.sched.Run(ctx); close(done) }()
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the prefetch never reached the CDN")
-	}
+	waittest.Done(t, "prefetch reached the CDN", entered)
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return while a prefetch was blocked; the drainer must follow ctx")
-	}
+	waittest.Done(t, "Run returned while a prefetch was blocked (the drainer must follow ctx)", done)
 	// Only now let the CDN answer: a prefetch that outlived Run (a detached
 	// goroutine on its own ctx) would store the poster at this point, and the
 	// check below must give it the chance to.

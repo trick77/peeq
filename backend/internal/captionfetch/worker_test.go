@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"database/sql"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 type harness struct {
@@ -431,11 +431,7 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 		h.worker(&fetcher{}).Run(ctx)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return on a cancelled context")
-	}
+	waittest.Done(t, "Run returned on a cancelled context", done)
 }
 
 // A caption that yt-dlp reported but did not actually leave on disk must not

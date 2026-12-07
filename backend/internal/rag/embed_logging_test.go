@@ -9,11 +9,32 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/trick77/peeq/internal/llm"
+	"github.com/trick77/ship/kit/waittest"
 )
+
+// syncBuf is a bytes.Buffer safe for the heartbeat goroutine to write to while
+// the test reads it.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
 
 // embedRecords runs one Embed against handler and returns the log records it
 // produced, parsed from slog's JSON output.
@@ -145,23 +166,32 @@ func TestEmbed_heartbeatsWhileWaiting(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	var buf bytes.Buffer
+	var buf syncBuf
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	c := mustEmbedClient(t, EmbedConfig{
 		BaseURL: srv.URL, Logger: log, HeartbeatInterval: 10 * time.Millisecond,
 	}, srv.Client())
 
 	ctx := llm.WithCall(context.Background(), llm.CallInfo{VideoID: "vid1", Title: "A Title"})
+	done := make(chan error, 1)
 	go func() {
-		time.Sleep(60 * time.Millisecond)
-		close(release)
+		_, err := c.Embed(ctx, []string{"a"})
+		done <- err
 	}()
-	if _, err := c.Embed(ctx, []string{"a"}); err != nil {
+	func() {
+		// Also when the wait fails the test: a held handler blocks srv.Close.
+		defer close(release)
+		waittest.For(t, "two heartbeats are logged", func() bool {
+			select {
+			case err := <-done:
+				t.Fatalf("the call returned before two heartbeats are logged: %v", err)
+			default:
+			}
+			return strings.Count(buf.String(), "embed: still waiting for response") >= 2
+		})
+	}()
+	if err := waittest.Recv(t, "the released call returns", done); err != nil {
 		t.Fatal(err)
-	}
-	n := strings.Count(buf.String(), "embed: still waiting for response")
-	if n < 2 {
-		t.Fatalf("heartbeats = %d, want >= 2\n%s", n, buf.String())
 	}
 	if !strings.Contains(buf.String(), `"title":"A Title"`) {
 		t.Errorf("heartbeat lost identity: %s", buf.String())

@@ -4,9 +4,9 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/trick77/peeq/internal/activity"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeRecorder collects Activity rows the worker would have written.
@@ -47,11 +47,7 @@ func TestWorker_shutdownMidRefreshDoesNotReschedule(t *testing.T) {
 	w := newTestWorker(t, s, r, Deps{Activity: rec})
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("worker did not stop after ctx cancel")
-	}
+	waittest.Done(t, "worker stopped after ctx cancel", done)
 	if len(r.calls()) != 1 {
 		t.Fatalf("resolver calls = %d, want 1", len(r.calls()))
 	}

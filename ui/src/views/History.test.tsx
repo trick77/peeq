@@ -480,14 +480,12 @@ describe("History", () => {
       expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, undefined);
 
       rerender(<History live={[]} search="veritasium" />);
-      await waitFor(
-        () =>
-          expect(listActivity).toHaveBeenLastCalledWith(
-            undefined,
-            20,
-            "veritasium",
-          ),
-        { timeout: 2000 },
+      await waitFor(() =>
+        expect(listActivity).toHaveBeenLastCalledWith(
+          undefined,
+          20,
+          "veritasium",
+        ),
       );
     });
 
@@ -500,10 +498,8 @@ describe("History", () => {
       const user = userEvent.setup();
       render(<History live={[]} search="clip" />);
       await screen.findByText("A clip");
-      await waitFor(
-        () =>
-          expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
-        { timeout: 2000 },
+      await waitFor(() =>
+        expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
       );
       await user.click(screen.getByRole("button", { name: LOAD_MORE }));
       expect(listActivity).toHaveBeenLastCalledWith(40, 20, "clip");
@@ -514,10 +510,8 @@ describe("History", () => {
     it("keeps a non-matching live event out of a filtered page", async () => {
       const { rerender } = render(<History live={[]} search="clip" />);
       await screen.findByText("A clip");
-      await waitFor(
-        () =>
-          expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
-        { timeout: 2000 },
+      await waitFor(() =>
+        expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
       );
       rerender(
         <History
@@ -640,10 +634,8 @@ describe("History", () => {
       const user = userEvent.setup();
       const { rerender } = render(<History live={[]} search="clip" />);
       await screen.findByText("A clip");
-      await waitFor(
-        () =>
-          expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
-        { timeout: 2000 },
+      await waitFor(() =>
+        expect(listActivity).toHaveBeenLastCalledWith(undefined, 20, "clip"),
       );
 
       // Page back, but hold the response.

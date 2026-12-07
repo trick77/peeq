@@ -316,9 +316,16 @@ func TestBrowse_deadlineIsRecognisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := time.Since(start)
-	ctx, cancel = context.WithTimeout(context.Background(), full/10)
-	defer cancel()
-	_, err := s.Browse(ctx, BrowseOptions{Title: "über", Limit: 5})
+	// Start long, so the deadline lands in the running statement and not before
+	// it. A read that beats the deadline (the timed one was slowed by load)
+	// tries a shorter one.
+	var err error
+	limit := full / 10
+	for ; err == nil && limit > 0; limit /= 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		_, err = s.Browse(ctx, BrowseOptions{Title: "über", Limit: 5})
+		cancel()
+	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("deadline mid-statement (full read %v): err = %v", full, err)
 	}

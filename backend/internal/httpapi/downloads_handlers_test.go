@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/ship/kit/auth"
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeWorker is a DownloadsWorker whose Resume calls are counted and whose
@@ -418,20 +419,14 @@ func TestDownloadsStream_hubCloseReturnsPromptly(t *testing.T) {
 		close(streamDone)
 	}()
 
-	// Give the handler a moment to reach its subscribe/select loop before
-	// closing the hub, so the close genuinely interrupts an in-progress
-	// receive rather than racing Subscribe.
-	time.Sleep(50 * time.Millisecond)
+	// The handler subscribes before it answers 200, so the close ends this
+	// client's subscription rather than racing Subscribe.
 	hub.Close()
 
-	select {
-	case <-streamDone:
-		// Handler returned and the server closed the connection — exactly
-		// what lets srv.Shutdown finish fast instead of blocking on this
-		// client for its full 10s timeout.
-	case <-time.After(2 * time.Second):
-		t.Fatal("stream handler did not return within 2s of hub.Close(); would block graceful shutdown")
-	}
+	// Handler returned and the server closed the connection — exactly what
+	// lets srv.Shutdown finish fast instead of blocking on this client for its
+	// full 10s timeout.
+	waittest.Done(t, "stream handler returned after hub.Close()", streamDone)
 }
 
 // A closed hub (shutdown under way) refuses the subscription, and the refusal
@@ -931,10 +926,14 @@ func TestDownloadsStream_deliversAnEventThroughTheChain(t *testing.T) {
 	deps := downloadsTestDeps(t, &fakeDownloadsRunner{})
 	hub := sse.NewHub[Event](sse.HubOptions{})
 	deps.SSEHub = hub
+	// A keepalive's flush would carry the event out and hide a lost one.
+	deps.SSEHeartbeat = time.Hour
 	h := New(deps)
 	sessionCookie := loginAndGetCookie(t, h)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
+	// Ends a stream a failure left open, which would block srv.Close.
+	defer hub.Close()
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/downloads/stream", nil)
 	if err != nil {
@@ -957,16 +956,12 @@ func TestDownloadsStream_deliversAnEventThroughTheChain(t *testing.T) {
 			}
 		}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	// The handler subscribed before it answered, so the event is not missed.
 	PublishInboxChanged(hub, "v1")
 
-	select {
-	case line := <-got:
-		if !strings.Contains(line, `"video_id":"v1"`) {
-			t.Fatalf("event = %q, want the inbox change for v1", line)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("no event reached the client within 2s: a wrapper is holding the flush")
+	line := waittest.Recv(t, "event reached the client (a wrapper may be holding the flush)", got)
+	if !strings.Contains(line, `"video_id":"v1"`) {
+		t.Fatalf("event = %q, want the inbox change for v1", line)
 	}
 }
 
@@ -978,11 +973,15 @@ func TestDownloadsStream_clientDisconnectReturnsPromptly(t *testing.T) {
 	deps := downloadsTestDeps(t, &fakeDownloadsRunner{})
 	hub := sse.NewHub[Event](sse.HubOptions{})
 	deps.SSEHub = hub
+	// A keepalive failing on the gone client would end the handler too.
+	deps.SSEHeartbeat = time.Hour
 	h := New(deps)
 	sessionCookie := loginAndGetCookie(t, h)
 
 	srv := httptest.NewServer(h)
 	defer srv.Close()
+	// Ends a stream a failure left open, which would block srv.Close.
+	defer hub.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/downloads/stream", nil)
@@ -1006,29 +1005,19 @@ func TestDownloadsStream_clientDisconnectReturnsPromptly(t *testing.T) {
 		readErr <- err
 	}()
 
-	// Give the handler a moment to reach its select loop before the client
-	// disconnects, so this exercises r.Context().Done() rather than racing
-	// Subscribe.
-	time.Sleep(50 * time.Millisecond)
+	// The handler subscribes before it answers 200: the disconnect below ends
+	// a live subscription.
+	if n := hub.Len(); n != 1 {
+		t.Fatalf("subscriptions = %d after the 200, want 1", n)
+	}
 	cancel()
 
-	select {
-	case <-readErr:
-		// The client-initiated cancel tore the connection down; the server
-		// handler's r.Context().Done() case fired and it returned.
-	case <-time.After(2 * time.Second):
-		t.Fatal("client read did not unblock within 2s of context cancel")
-	}
+	waittest.Recv(t, "client read unblocked after the cancel", readErr)
 	resp.Body.Close()
 
-	// The hub must have no lingering subscriber: publishing now must not
-	// find (and thus not deliver to) the disconnected client's channel.
-	// There is no direct subscriber-count accessor, so this is asserted
-	// indirectly by confirming Publish after disconnect doesn't block or
-	// panic — a leaked, never-unsubscribed channel would still be safe here
-	// since Publish is non-blocking, so this is a smoke check that the
-	// handler path completed rather than a strict leak assertion.
-	hub.Publish(Event{Name: "noop", Data: "{}"})
+	// The client's read ends on its own cancel whatever the server does; only
+	// the handler returning drops the subscription.
+	waittest.For(t, "handler returned and unsubscribed", func() bool { return hub.Len() == 0 })
 }
 
 // TestDownloads_requireAuth asserts every downloads route is behind

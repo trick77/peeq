@@ -10,13 +10,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 type harness struct {
@@ -110,11 +110,7 @@ func (h *harness) run(t *testing.T, f *fetcher) *Service {
 	if !s.Start("v1", "https://youtu.be/v1") {
 		t.Fatal("Start refused an idle video")
 	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("fetch did not settle")
-	}
+	waittest.Recv(t, "fetch settled", done)
 	return s
 }
 

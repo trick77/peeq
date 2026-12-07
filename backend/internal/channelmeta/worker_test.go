@@ -20,6 +20,7 @@ import (
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeResolver stands in for yt-dlp: it records the urls it was handed and
@@ -120,12 +121,13 @@ func seedDue(t *testing.T, s *channels.Store, channelID string) {
 // passes), then cancels. The worker's own loop does the claiming, so this
 // exercises the real gates rather than a hand-called helper.
 func runUntilResolved(t *testing.T, w *Worker, r *fakeResolver) bool {
-	return runUntilResolvedWithin(t, w, r, 2*time.Second)
+	t.Helper()
+	return runUntilResolvedWithin(t, w, r, waittest.HangGuard)
 }
 
 // runUntilResolvedWithin is runUntilResolved with an explicit deadline. A test
 // asserting a call does NOT happen has to wait out its whole deadline, so the
-// gate tests pass a short one rather than sitting for two seconds each.
+// gate tests pass a short one rather than sitting out the hang guard.
 func runUntilResolvedWithin(t *testing.T, w *Worker, r *fakeResolver, within time.Duration) bool {
 	t.Helper()
 	return runUntil(t, w, func() bool { return len(r.calls()) > 0 }, within)
@@ -142,7 +144,7 @@ func runUntilOutcome(t *testing.T, w *Worker, rec *fakeMetaRecorder) bool {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
 		return len(rec.events) > 0
-	}, 2*time.Second)
+	}, waittest.HangGuard)
 }
 
 // runUntilSettled drives Run until the channel's next refresh moved off the
@@ -150,7 +152,7 @@ func runUntilOutcome(t *testing.T, w *Worker, rec *fakeMetaRecorder) bool {
 // failing refresh cannot be cancelled on the resolver call alone.
 func runUntilSettled(t *testing.T, w *Worker, s *channels.Store, channelID, seeded string) bool {
 	t.Helper()
-	return runUntil(t, w, func() bool { return nextMetaRefreshAt(t, s, channelID) != seeded }, 2*time.Second)
+	return runUntil(t, w, func() bool { return nextMetaRefreshAt(t, s, channelID) != seeded }, waittest.HangGuard)
 }
 
 // runUntil drives Run until cond holds (or within passes), then cancels and
@@ -716,37 +718,6 @@ func (p *pacingResolver) calls() []string {
 	return append([]string(nil), p.urls...)
 }
 
-// runUntilMetaResolved drives the worker until the pacing resolver has been
-// called and the refresh it triggered has settled.
-func runUntilMetaResolved(t *testing.T, w *Worker, p *pacingResolver, within time.Duration) bool {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		w.Run(ctx)
-		close(done)
-	}()
-	deadline := time.After(within)
-	for {
-		if len(p.calls()) > 0 {
-			// Let the refresh finish before tearing the worker down, so the
-			// assertions read a settled row rather than a racing one.
-			time.Sleep(150 * time.Millisecond)
-			cancel()
-			<-done
-			return true
-		}
-		select {
-		case <-deadline:
-			cancel()
-			<-done
-			return false
-		case <-time.After(time.Millisecond):
-		}
-	}
-}
-
 // THE REGRESSION. This worker is on the background lane, so its Runner calls
 // queue behind everything else in flight. A cap armed when Resolve is ENTERED
 // counts that deliberate wait against the process and kills a refresh that had
@@ -754,21 +725,25 @@ func runUntilMetaResolved(t *testing.T, w *Worker, p *pacingResolver, within tim
 // the one state peeq uses to mean "this needs your attention". A channel got
 // flagged for having been patient.
 //
-// Here the queueing (80ms) is longer than the whole cap (50ms) and the actual
-// work (10ms) is well inside it. Armed on entry this fails; armed on the start
-// hook it succeeds.
+// Here the queueing (1.5s) is longer than the whole cap (1s) and the actual
+// work (10ms) is well inside it, with room for a slow scheduler. Armed on entry
+// this fails; armed on the start hook it succeeds.
 func TestWorker_capDoesNotCountThePacerWait(t *testing.T) {
 	s := newTestStore(t)
 	p := &pacingResolver{
-		queued:  80 * time.Millisecond,
+		queued:  1500 * time.Millisecond,
 		working: 10 * time.Millisecond,
 		info:    ytdlp.ChannelInfo{UCID: "UCslow", Name: "New Name"},
 	}
-	w := newTestWorker(t, s, p, Deps{ResolveTimeout: 50 * time.Millisecond})
+	w := newTestWorker(t, s, p, Deps{ResolveTimeout: time.Second})
 	seedDue(t, s, "UCslow")
 
-	if !runUntilMetaResolved(t, w, p, 3*time.Second) {
+	settled := runUntilSettled(t, w, s, "UCslow", "2026-07-15 12:00:00")
+	if len(p.calls()) == 0 {
 		t.Fatal("resolver was never called")
+	}
+	if !settled {
+		t.Fatal("the refresh never settled")
 	}
 
 	got, err := s.Get("UCslow")
@@ -797,8 +772,12 @@ func TestWorker_capStillCatchesAStallOnceRunning(t *testing.T) {
 	w := newTestWorker(t, s, p, Deps{ResolveTimeout: 40 * time.Millisecond, Activity: rec})
 	seedDue(t, s, "UChang")
 
-	if !runUntilMetaResolved(t, w, p, 3*time.Second) {
+	settled := runUntilSettled(t, w, s, "UChang", "2026-07-15 12:00:00")
+	if len(p.calls()) == 0 {
 		t.Fatal("resolver was never called")
+	}
+	if !settled {
+		t.Fatal("the refresh never settled")
 	}
 
 	got, err := s.Get("UChang")

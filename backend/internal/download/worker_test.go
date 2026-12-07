@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeRunner is a Runner whose behavior is scripted per call index, so a
@@ -160,17 +161,10 @@ func (h *harness) jobState(t *testing.T, id int64) jobs.Job {
 	return jobs.Job{}
 }
 
-// waitFor polls cond until it is true or the deadline passes.
+// waitFor polls cond until it is true or the hang guard passes.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(1 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for: %s", what)
+	waittest.For(t, what, cond)
 }
 
 // waitForVideoStatus blocks until the video row reaches the given status. The
@@ -211,11 +205,7 @@ func runWorker(t *testing.T, w *Worker) context.CancelFunc {
 	go func() { w.Run(ctx); close(done) }()
 	t.Cleanup(func() {
 		cancel()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Error("worker did not stop after ctx cancel")
-		}
+		waittest.Done(t, "worker stopped after ctx cancel", done)
 	})
 	return cancel
 }
@@ -841,13 +831,13 @@ func TestWorker_watchdogKillsHungDownload(t *testing.T) {
 func TestWorker_progressResetsWatchdog(t *testing.T) {
 	runner := &fakeRunner{
 		fn: func(ctx context.Context, _ int, _ ytdlp.DownloadReq, onProgress func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			// Emit progress every ~4ms for well beyond one 20ms watchdog
+			// Emit progress every ~100ms for well beyond one 500ms watchdog
 			// window; if the reset works the context is never cancelled.
-			for i := 0; i < 15; i++ {
+			for i := 0; i < 8; i++ {
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
-				case <-time.After(4 * time.Millisecond):
+				case <-time.After(100 * time.Millisecond):
 					onProgress(ytdlp.Progress{Percent: float64(i)})
 				}
 			}
@@ -855,7 +845,7 @@ func TestWorker_progressResetsWatchdog(t *testing.T) {
 		},
 	}
 	h := newHarness(t, runner, func(d *Deps) {
-		d.Watchdog = 20 * time.Millisecond
+		d.Watchdog = 500 * time.Millisecond
 	})
 	id := h.enqueue(t, "vid", 0)
 	runWorker(t, h.worker)

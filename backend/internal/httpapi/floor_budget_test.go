@@ -5,12 +5,15 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/peeq/internal/mcpserver"
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // slowFloorRag lets every AND rung through and holds the OR floor until its ctx
@@ -61,18 +64,16 @@ func resultIDs(res mcpserver.SearchResult) []string {
 // else.
 func TestMCPSearchSurvivesASlowFloor(t *testing.T) {
 	testee := slowFloorServer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 
-	start := time.Now()
 	res, err := mcpLibrary{s: testee}.Search(ctx, mcpserver.SearchQuery{Text: "electrolytes replace", Videos: 10})
-	took := time.Since(start)
 
 	if err != nil {
 		t.Fatalf("search failed: %v", err)
 	}
-	if took >= 1900*time.Millisecond {
-		t.Errorf("took %s: the floor ate the whole deadline", took)
+	if ctx.Err() != nil {
+		t.Error("the floor ate the whole deadline")
 	}
 	ids := resultIDs(res)
 	if !slices.Contains(ids, "v1") || !slices.Contains(ids, "v2") {
@@ -88,7 +89,7 @@ func TestMCPSearchSurvivesASlowFloor(t *testing.T) {
 // "keyword and semantic lanes both failed".
 func TestMCPSearchSlowFloorWithNoKeywordHits(t *testing.T) {
 	testee := slowFloorServer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 
 	res, err := mcpLibrary{s: testee}.Search(ctx, mcpserver.SearchQuery{Text: "electrolytes zirconium", Videos: 10})
@@ -131,12 +132,14 @@ func TestAskLanesCapsTheFloorWithoutADeadline(t *testing.T) {
 	testee := slowFloorServer(t)
 	testee.floorBudget = 200 * time.Millisecond
 
-	start := time.Now()
-	lanes, diag := testee.askLanes(t.Context(), "electrolytes replace", "", rag.Filter{}, nil)
+	// Ends an uncapped floor as a failure. Not a deadline: the floor would take
+	// half of that as its budget and time out as if it had been capped.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	defer time.AfterFunc(waittest.HangGuard, cancel).Stop()
 
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("took %s with a 200ms ladder cap", took)
-	}
+	lanes, diag := testee.askLanes(ctx, "electrolytes replace", "", rag.Filter{}, nil)
+
 	if !diag.ftsTimedOut || diag.ftsFailed {
 		t.Errorf("timedOut=%v failed=%v, want a ladder timeout", diag.ftsTimedOut, diag.ftsFailed)
 	}
@@ -155,24 +158,26 @@ func TestAskLanesCapsTheFloorUnderAFarDeadline(t *testing.T) {
 	testee.floorBudget = 200 * time.Millisecond
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
+	// Ends an uncapped floor as a failure, long before its half of the deadline.
+	defer time.AfterFunc(waittest.HangGuard, cancel).Stop()
 
-	start := time.Now()
 	_, diag := testee.askLanes(ctx, "electrolytes replace", "", rag.Filter{}, nil)
-	if took := time.Since(start); took > 2*time.Second || !diag.ftsTimedOut {
-		t.Errorf("took %s timedOut=%v, want the floor cut at its cap", took, diag.ftsTimedOut)
+	if !diag.ftsTimedOut {
+		t.Errorf("rungs = %v, want the floor cut at its cap", diag.rungs)
 	}
 }
 
-// slowAndRag makes every AND rung slower than the floor budget. Those rungs
-// are the precise matches; the budget is the floor's alone.
+// slowAndRag makes the first AND rung slower than the floor budget. The AND
+// rungs are the precise matches; the budget is the floor's alone.
 type slowAndRag struct {
 	RagStore
+	slowed atomic.Bool
 }
 
-func (f slowAndRag) SearchFTSFiltered(ctx context.Context, match string, n int, flt rag.Filter) ([]rag.Hit, error) {
-	if !strings.Contains(match, " OR ") {
+func (f *slowAndRag) SearchFTSFiltered(ctx context.Context, match string, n int, flt rag.Filter) ([]rag.Hit, error) {
+	if !strings.Contains(match, " OR ") && !f.slowed.Swap(true) {
 		select {
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(1500 * time.Millisecond):
 		case <-ctx.Done():
 			return nil, errors.New("sqlite3: interrupted")
 		}
@@ -182,10 +187,14 @@ func (f slowAndRag) SearchFTSFiltered(ctx context.Context, match string, n int, 
 
 func TestAskLanesLeavesTheAndRungsUncapped(t *testing.T) {
 	testee := slowFloorServer(t)
-	testee.rag = slowAndRag{RagStore: testee.rag.(slowFloorRag).RagStore}
-	testee.floorBudget = 100 * time.Millisecond
+	slow := &slowAndRag{RagStore: testee.rag.(slowFloorRag).RagStore}
+	testee.rag = slow
+	testee.floorBudget = time.Second
 
 	lanes, diag := testee.askLanes(t.Context(), "electrolytes replace", "", rag.Filter{}, nil)
+	if !slow.slowed.Load() {
+		t.Fatal("no AND rung ran")
+	}
 	if diag.ftsTimedOut || diag.ftsFailed {
 		t.Errorf("rungs = %v: a slow AND rung was cut by the floor's budget", diag.rungs)
 	}
@@ -208,17 +217,42 @@ func TestMCPSearchSlowFloorWithoutSemanticReportsATimeout(t *testing.T) {
 }
 
 // With almost nothing left of the deadline the floor is skipped, not started
-// and cut at once.
+// and cut at once. The minimum is raised rather than the deadline cut short, so
+// the AND rungs cannot run into it first.
 func TestAskLanesSkipsTheFloorWithNoTimeLeft(t *testing.T) {
 	testee := slowFloorServer(t)
 	testee.embedder = nil
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
+	testee.floorMinimum = time.Hour
 
-	_, diag := testee.askLanes(ctx, "electrolytes replace", "", rag.Filter{}, nil)
+	_, diag := testee.askLanes(waittest.Context(t), "electrolytes replace", "", rag.Filter{}, nil)
 	last := diag.rungs[len(diag.rungs)-1]
 	if !diag.ftsTimedOut || last != "w0.4=skipped/0ms" {
 		t.Errorf("timedOut=%v rungs=%v, want the floor skipped", diag.ftsTimedOut, diag.rungs)
+	}
+}
+
+// The production minimum: half of the deadline at 250ms is used, under it the
+// floor is skipped. On synctest's clock, so the boundary is exact.
+func TestFloorBudgetForAtTheMinimum(t *testing.T) {
+	const minimum = 250 * time.Millisecond
+	for _, tc := range []struct {
+		name string
+		half time.Duration
+		ok   bool
+	}{
+		{"just under", minimum - time.Nanosecond, false},
+		{"at", minimum, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 2*tc.half)
+				defer cancel()
+				budget, ok := (&server{}).floorBudgetFor(ctx)
+				if ok != tc.ok || budget != tc.half {
+					t.Errorf("budget = %s, ok = %v, want %s, %v", budget, ok, tc.half, tc.ok)
+				}
+			})
+		})
 	}
 }
 

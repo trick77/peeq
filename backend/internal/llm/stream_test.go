@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
 
@@ -93,17 +94,18 @@ func flush(t *testing.T, w http.ResponseWriter, s string) {
 	w.(http.Flusher).Flush()
 }
 
-// fastBounds keeps a test's timeouts in milliseconds. Callers override only the
-// bound under test, so the other two cannot fire first and mislabel the result.
+// fastBounds sets the bounds a test leaves open to a hang guard. Callers
+// override only the bound under test, so the other two cannot fire first and
+// mislabel the result.
 func fastBounds(cfg Config) Config {
 	if cfg.HeaderTimeout == 0 {
-		cfg.HeaderTimeout = 5 * time.Second
+		cfg.HeaderTimeout = waittest.HangGuard
 	}
 	if cfg.StreamIdleTimeout == 0 {
-		cfg.StreamIdleTimeout = 5 * time.Second
+		cfg.StreamIdleTimeout = waittest.HangGuard
 	}
 	if cfg.CallTimeout == 0 {
-		cfg.CallTimeout = 10 * time.Second
+		cfg.CallTimeout = 2 * waittest.HangGuard
 	}
 	return cfg
 }
@@ -258,15 +260,16 @@ func TestComplete_keepalivesDoNotHoldOffTheIdleBound(t *testing.T) {
 // keeps the bound re-armed and is not mistaken for a stalled one.
 func TestComplete_reasoningDeltasHoldOffTheIdleBound(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		for i := 0; i < 10; i++ {
+		// 1.2s in all, past the 1s bound that only re-arming holds off.
+		for i := 0; i < 12; i++ {
 			flush(t, w, sseEvent(`{"choices":[{"delta":{"reasoning_content":"thinking"},"index":0}]}`))
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 		}
 		flush(t, w, sseStream("survived", ""))
 	}))
 	defer srv.Close()
 
-	c := mustClient(t, fastBounds(Config{BaseURL: srv.URL, Logger: discardLogger(), StreamIdleTimeout: 150 * time.Millisecond}), srv.Client())
+	c := mustClient(t, fastBounds(Config{BaseURL: srv.URL, Logger: discardLogger(), StreamIdleTimeout: time.Second}), srv.Client())
 	got, err := c.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}})
 	if err != nil {
 		t.Fatalf("a thinking model was treated as a stalled one: %v", err)
@@ -352,23 +355,23 @@ func TestComplete_heartbeatReportsWhatHasArrived(t *testing.T) {
 		BaseURL: srv.URL, Logger: log, HeartbeatInterval: 20 * time.Millisecond,
 	}), srv.Client())
 
-	go func() {
-		time.Sleep(120 * time.Millisecond)
-		close(release)
-	}()
-	if _, err := c.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	beat := find(buf.records(t), "llm: still waiting for response")
-	if beat == nil {
-		t.Fatal("no heartbeat record")
-	}
 	// chunks=0 is a dead socket and chunks>0 is a working one; the whole reason
-	// for the per-tick provider is that the old line said neither.
-	chunks, ok := beat["chunks"].(float64)
-	if !ok || chunks < 1 {
-		t.Fatalf("heartbeat did not report progress: %v", beat)
+	// for the per-tick provider is that the old line said neither. Beats before
+	// the chunk arrived rightly say 0, so wait for one that reports both counts
+	// (they are separate counters, and a tick can fall between them).
+	var beat map[string]any
+	if err := completeHeld(context.Background(), t, c, release, "a heartbeat reports progress", func() bool {
+		for _, r := range buf.records(t) {
+			chunks, _ := r["chunks"].(float64)
+			chars, _ := r["chars"].(float64)
+			if r["msg"] == "llm: still waiting for response" && chunks >= 1 && chars >= 1 {
+				beat = r
+				return true
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if chars, _ := beat["chars"].(float64); chars != 5 {
 		t.Errorf("chars = %v, want 5", beat["chars"])
@@ -389,7 +392,7 @@ func TestComplete_failureLineCarriesItsOwnCounts(t *testing.T) {
 	defer close(release)
 
 	log, buf := capture()
-	c := mustClient(t, fastBounds(Config{BaseURL: srv.URL, Logger: log, StreamIdleTimeout: 80 * time.Millisecond}), srv.Client())
+	c := mustClient(t, fastBounds(Config{BaseURL: srv.URL, Logger: log, StreamIdleTimeout: 500 * time.Millisecond}), srv.Client())
 	if _, err := c.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}); err == nil {
 		t.Fatal("want an error")
 	}

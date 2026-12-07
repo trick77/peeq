@@ -93,6 +93,9 @@ type Deps struct {
 	// SSEHub fans out download progress/queue events to /api/downloads/stream
 	// subscribers. Optional: when nil, the stream endpoint returns 503.
 	SSEHub *sse.Hub[Event]
+	// SSEHeartbeat is how long that stream stays silent before a keepalive.
+	// Test-only: zero means the production default (sseHeartbeatInterval).
+	SSEHeartbeat time.Duration
 	// StreamAccess is notified on every /api/videos/{id}/stream request, so
 	// the retention sweeper's now-playing guard (Task 12) can tell a
 	// currently-playing video apart from a merely-eligible one. Optional:
@@ -299,6 +302,7 @@ type server struct {
 	runner         DownloadsRunner
 	worker         DownloadsWorker
 	sseHub         *sse.Hub[Event]
+	sseHeartbeat   time.Duration
 
 	streamAccess StreamAccessRecorder
 	ytdlp        YTDLPVersioner
@@ -335,7 +339,10 @@ type server struct {
 	searchMaxDistance float64
 	// floorBudget caps the keyword floor rung; zero is floorBudgetMax. A
 	// field so tests can shorten it.
-	floorBudget   time.Duration
+	floorBudget time.Duration
+	// floorMinimum is the least a deadline may leave that rung; zero is
+	// floorBudgetMin. A field so tests can raise it.
+	floorMinimum  time.Duration
 	ask           StreamCompleter
 	understand    Completer
 	summaryJobs   SummaryEnqueuer
@@ -383,6 +390,7 @@ func New(d Deps) http.Handler {
 		runner:         d.Runner,
 		worker:         d.Worker,
 		sseHub:         d.SSEHub,
+		sseHeartbeat:   d.SSEHeartbeat,
 		streamAccess:   d.StreamAccess,
 		ytdlp:          d.YTDLP,
 

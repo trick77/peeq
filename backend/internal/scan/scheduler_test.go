@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fixedNow is the harness's frozen wall clock, so next_scan_at / backoff math
@@ -403,17 +404,10 @@ func TestScan_prefetchesPendingThumbnail(t *testing.T) {
 	}
 
 	// The poster is cached on the ledger row, not under .pending/ (0027).
-	var found bool
-	for i := 0; i < 200; i++ {
-		if t, err := h.ledger.GetThumbnail("newp"); err == nil && t != nil {
-			found = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !found {
-		t.Fatal("prefetched thumbnail was not stored on the ledger row")
-	}
+	waittest.For(t, "prefetched thumbnail stored on the ledger row", func() bool {
+		th, err := h.ledger.GetThumbnail("newp")
+		return err == nil && th != nil
+	})
 }
 
 // TestScan_tabsOverlappingOnAnIdCountItOnce: nothing guarantees YouTube keeps
@@ -1185,14 +1179,15 @@ func TestScan_anonymousAllowed_proceedsWithAbsentCookie(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	defer cancel()
 	go func() { h.sched.Run(ctx); close(done) }()
-	time.Sleep(100 * time.Millisecond)
+	waittest.For(t, "anonymous scan recorded v1 despite an absent cookie", func() bool {
+		ok, err := h.ledger.Exists("v1")
+		return err == nil && ok
+	})
 	cancel()
 	<-done
 
-	if ok, _ := h.ledger.Exists("v1"); !ok {
-		t.Fatal("anonymous mode must proceed to scan despite an absent cookie")
-	}
 	h.lister.mu.Lock()
 	calls := h.lister.calls
 	h.lister.mu.Unlock()
