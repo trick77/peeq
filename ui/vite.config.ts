@@ -43,6 +43,10 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // Hang guards. Above src/test/setup.ts asyncUtilTimeout, so a query that
+    // never finds its element reports that itself.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     setupFiles: ["./src/test/setup.ts"],
     coverage: {
       provider: "v8",

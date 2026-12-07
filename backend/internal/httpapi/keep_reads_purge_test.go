@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // The dialog's counts come from /keep-reads/impact, and the switch-off PUT then
@@ -48,11 +49,7 @@ func TestKeepReadsOff_impactThenPurge(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT status = %d body=%s", rr.Code, rr.Body.String())
 	}
-	select {
-	case <-purged:
-	case <-time.After(5 * time.Second):
-		t.Fatal("purge did not settle")
-	}
+	waittest.Recv(t, "purge settled", purged)
 	if v, err := deps.Videos.Get("tomb"); err != nil || v != nil {
 		t.Fatalf("tomb = %+v err=%v after switch-off, want purged", v, err)
 	}
@@ -111,13 +108,8 @@ func TestResumeKeptPurges_finishesAPurgeAtBoot(t *testing.T) {
 	if started != "keep reads purge" {
 		t.Fatalf("worker started = %q, want keep reads purge", started)
 	}
-	select {
-	case id := <-purged:
-		if id != "UCk" {
-			t.Fatalf("purged %q, want UCk", id)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("boot purge did not run")
+	if id := waittest.Recv(t, "boot purge settled", purged); id != "UCk" {
+		t.Fatalf("purged %q, want UCk", id)
 	}
 	if v, err := deps.Videos.Get("tomb"); err != nil || v != nil {
 		t.Fatalf("tomb = %+v err=%v after boot, want purged", v, err)

@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 	"github.com/trick77/toolkit/llmwire"
 )
 
@@ -240,22 +241,13 @@ func TestServe_ShutdownReturnsPromptlyWithOpenSSEStream(t *testing.T) {
 	defer resp.Body.Close()
 	go io.Copy(io.Discard, resp.Body)
 
-	select {
-	case <-handlerStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("stream handler never started")
-	}
+	waittest.Done(t, "stream handler started", handlerStarted)
 
 	// Trigger shutdown while the client is still connected.
 	cancel()
 
-	select {
-	case err := <-serveErrCh:
-		if err != nil {
-			t.Fatalf("serve returned err = %v, want nil (shutdown should complete cleanly, not time out)", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("serve (srv.Shutdown) did not return within 3s with an open SSE stream connected; graceful shutdown is blocking on the client instead of on hub.Close()")
+	if err := waittest.Recv(t, "srv.Shutdown returned", serveErrCh); err != nil {
+		t.Fatalf("srv.Shutdown err = %v with an open SSE stream connected, want nil: graceful shutdown is blocking on the client instead of on hub.Close()", err)
 	}
 }
 

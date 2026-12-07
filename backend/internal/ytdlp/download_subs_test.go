@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // captureRunner wraps the fake binary in a script that appends each call's
@@ -382,11 +384,7 @@ func TestDownload_holdsTheTurnThroughSubtitles(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	select {
-	case <-other:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the turn was never released after the download")
-	}
+	waittest.Done(t, "the turn is released after the download", other)
 	if len(gaps) != 1 || gaps[0] != 20*time.Second {
 		t.Fatalf("gaps inside the download = %v, want one 20s gap before the subtitles", gaps)
 	}

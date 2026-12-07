@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeStore records what the worker wrote and hands out candidates once, so a
@@ -202,11 +203,7 @@ func TestRun_exitsOnContextCancel(t *testing.T) {
 	}()
 	cancel()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after cancellation")
-	}
+	waittest.Done(t, "Run returned after cancellation", done)
 }
 
 func TestNewWorker_appliesDefaults(t *testing.T) {
@@ -294,11 +291,7 @@ func TestRun_returnsWhenAPassIsCancelledMidBatch(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after a cancelled pass")
-	}
+	waittest.Done(t, "Run returned after a cancelled pass", done)
 	if _, ok := store.wrote("v1"); ok {
 		t.Error("Run worked through the batch despite cancellation")
 	}
@@ -322,11 +315,7 @@ func TestRun_returnsFromTheIdleSleep(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run sat out the poll interval instead of returning")
-	}
+	waittest.Done(t, "Run returned without sitting out the poll interval", done)
 }
 
 func TestStoreResult_carriesEveryField(t *testing.T) {

@@ -378,7 +378,11 @@ func (s *server) handleDownloadsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer writer.Close()
-	writer.Heartbeat(sseHeartbeatInterval)
+	heartbeat := s.sseHeartbeat
+	if heartbeat <= 0 {
+		heartbeat = sseHeartbeatInterval
+	}
+	writer.Heartbeat(heartbeat)
 
 	for {
 		select {

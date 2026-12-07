@@ -13,7 +13,34 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/trick77/ship/kit/waittest"
 )
+
+// completeHeld runs a call whose handler blocks on release, releases it once
+// cond holds, and returns the call's error. A call that returns before that
+// fails the test.
+func completeHeld(ctx context.Context, t *testing.T, c *Client, release chan struct{}, what string, cond func() bool) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Complete(ctx, []Message{{Role: "user", Content: "hi"}})
+		done <- err
+	}()
+	func() {
+		// Also when the wait fails the test: a held handler blocks srv.Close.
+		defer close(release)
+		waittest.For(t, what, func() bool {
+			select {
+			case err := <-done:
+				t.Fatalf("the call returned before %s: %v", what, err)
+			default:
+			}
+			return cond()
+		})
+	}()
+	return waittest.Recv(t, "the released call returns", done)
+}
 
 // capture returns a debug-level JSON logger writing into buf, plus a reader for
 // the records it collected. slog writes each record as one JSON line.
@@ -243,7 +270,7 @@ func TestComplete_inferenceTimeExcludesPacing(t *testing.T) {
 	}))
 	defer srv.Close()
 	log, _ := capture()
-	const interval = 300 * time.Millisecond
+	const interval = time.Second
 	c := mustClient(t, Config{BaseURL: srv.URL, Logger: log, RequestInterval: interval}, srv.Client())
 
 	totals := &Totals{}
@@ -351,11 +378,9 @@ func TestWithStage_ridesAlongToTheHeartbeatAndTheLogLines(t *testing.T) {
 	// The worker sets step and stage together; a stall must say which stage of
 	// which video is stuck, not just that something is slow.
 	ctx := WithStage(WithStep(WithCall(context.Background(), CallInfo{VideoID: "vid1", Title: "A Title"}), "keypoints"), "4/4")
-	go func() {
-		time.Sleep(40 * time.Millisecond)
-		close(release)
-	}()
-	if _, err := c.Complete(ctx, []Message{{Role: "user", Content: "hi"}}); err != nil {
+	if err := completeHeld(ctx, t, c, release, "a heartbeat is logged", func() bool {
+		return find(buf.records(t), "llm: still waiting for response") != nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	recs := buf.records(t)
@@ -382,19 +407,13 @@ func TestComplete_heartbeatsWhileWaiting(t *testing.T) {
 	c := mustClient(t, Config{BaseURL: srv.URL, Logger: log, HeartbeatInterval: 10 * time.Millisecond}, srv.Client())
 
 	ctx := WithCall(context.Background(), CallInfo{VideoID: "vid1", Title: "A Title", Channel: "A Channel"})
-	go func() {
-		time.Sleep(60 * time.Millisecond)
-		close(release)
-	}()
-	if _, err := c.Complete(WithStep(ctx, "keypoints"), []Message{{Role: "user", Content: "hi"}}); err != nil {
+	if err := completeHeld(WithStep(ctx, "keypoints"), t, c, release, "two heartbeats are logged", func() bool {
+		return countMsg(buf.records(t), "llm: still waiting for response") >= 2
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	recs := buf.records(t)
-	if n := countMsg(recs, "llm: still waiting for response"); n < 2 {
-		t.Fatalf("heartbeats = %d, want >= 2", n)
-	}
-	hb := find(recs, "llm: still waiting for response")
+	hb := find(buf.records(t), "llm: still waiting for response")
 	if hb["title"] != "A Title" || hb["channel"] != "A Channel" || hb["step"] != "keypoints" {
 		t.Fatalf("heartbeat missing identity: %v", hb)
 	}
@@ -482,8 +501,9 @@ func TestComplete_logsPacingSeparatelyFromLatency(t *testing.T) {
 	defer srv.Close()
 	log, buf := capture()
 	// An interval well past the 1s log threshold, so the second call's wait is
-	// reported as pacing rather than read as a slow endpoint.
-	c := mustClient(t, Config{BaseURL: srv.URL, Logger: log, RequestInterval: 1200 * time.Millisecond}, srv.Client())
+	// reported as pacing rather than read as a slow endpoint. The first call's
+	// own duration comes off that wait, so the rest is its allowance.
+	c := mustClient(t, Config{BaseURL: srv.URL, Logger: log, RequestInterval: 3 * time.Second}, srv.Client())
 	for i := 0; i < 2; i++ {
 		if _, err := c.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}); err != nil {
 			t.Fatal(err)

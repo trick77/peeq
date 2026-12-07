@@ -227,7 +227,8 @@ func TestThrottle_cancelledContextReturnsPromptly(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("throttle(cancelled ctx) error = %v, want context.Canceled", err)
 	}
-	if elapsed > time.Second {
+	// The defect waits out at least the floor, so that is the limit.
+	if elapsed >= minThrottleFloor {
 		t.Fatalf("throttle(cancelled ctx) took %v, want prompt return well under the ~20-35s floor+jitter wait", elapsed)
 	}
 }
@@ -856,7 +857,8 @@ func TestThrottle_idleRunnerDoesNotSleepAtAll(t *testing.T) {
 	if err := r.paceOnce(context.Background()); err != nil {
 		t.Fatalf("throttle: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
+	// The defect waits out at least the floor, so that is the limit.
+	if elapsed := time.Since(start); elapsed >= minThrottleFloor {
 		t.Fatalf("idle throttle took %v, want a prompt return rather than the ~20-35s gap", elapsed)
 	}
 }

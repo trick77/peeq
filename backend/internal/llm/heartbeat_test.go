@@ -4,7 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // blockingWriter reports when a write starts and holds it there until it is
@@ -39,16 +42,12 @@ func TestStartHeartbeat_stopWaitsForTheLineInFlight(t *testing.T) {
 	stop := StartHeartbeat(context.Background(), log, time.Millisecond, "tick")
 
 	// Wait until the goroutine is genuinely inside a write.
-	select {
-	case <-w.entered:
-	case <-time.After(5 * time.Second):
-		// Deliberately NOT calling stop() here. It waits without a bound, so
-		// on the very failure this branch reports — a goroutine that is not
-		// responding — it would hang the run until Go's test timeout and bury
-		// this message. The abandoned goroutine dies with the test binary.
-		close(w.release)
-		t.Fatal("the heartbeat never logged")
-	}
+	//
+	// Deliberately NOT deferring stop(). It waits without a bound, so on the
+	// very failure this wait reports — a goroutine that is not responding — it
+	// would hang the run until Go's test timeout and bury the message. The
+	// abandoned goroutine dies with the test binary.
+	waittest.Done(t, "the heartbeat logs", w.entered)
 
 	returned := make(chan struct{})
 	go func() {
@@ -65,11 +64,7 @@ func TestStartHeartbeat_stopWaitsForTheLineInFlight(t *testing.T) {
 	}
 
 	close(w.release)
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stop() never returned after the write was released")
-	}
+	waittest.Done(t, "stop() returns after the write was released", returned)
 }
 
 // TestStartHeartbeat_disabledStopIsSafe covers the non-positive-interval
@@ -80,91 +75,53 @@ func TestStartHeartbeat_disabledStopIsSafe(t *testing.T) {
 	stop := StartHeartbeat(context.Background(), log, 0, "tick")
 	done := make(chan struct{})
 	go func() { stop(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stop() blocked for a disabled heartbeat")
-	}
+	waittest.Done(t, "stop() returns for a disabled heartbeat", done)
 }
 
 // TestStartHeartbeat_stopAfterContextCancel asserts stop() still returns once
 // the goroutine has already exited on its own — the wait must observe a
 // finished goroutine, not hang waiting for one that will never signal again.
 //
-// Reaching that state is the whole difficulty, and both easy ways of doing it
-// are wrong. Sleeping and hoping lets a loaded machine run the ordinary
-// close-then-wait path and pass anyway. Cancelling immediately is no better:
-// the goroutine then exits before its first tick, so "it logged nothing" is
-// equally consistent with a StartHeartbeat that never started a goroutine at
-// all — the assertion proves nothing about the state it names.
+// The test watches a TRANSITION: heartbeats arriving (the goroutine is alive),
+// then cancel, then heartbeats stopping (it is gone). Cancelling at once would
+// be equally consistent with a StartHeartbeat that never started a goroutine.
 //
-// So the test watches an actual TRANSITION: heartbeats arriving (the
-// goroutine is demonstrably alive), then cancel, then heartbeats stopping
-// (it is demonstrably gone). Only then is stop() asked to handle the
-// already-exited case.
+// On synctest's clock, so a stop() that waits on something new (a drain, a
+// grace period) and would stall every request path that defers it shows as
+// elapsed time, whatever the machine's load; one that never returns is a
+// deadlock synctest reports at once.
 func TestStartHeartbeat_stopAfterContextCancel(t *testing.T) {
-	log, buf := capture()
-	ctx, cancel := context.WithCancel(context.Background())
-	const interval = time.Millisecond
-	stop := StartHeartbeat(ctx, log, interval, "tick")
+	synctest.Test(t, func(t *testing.T) {
+		log, buf := capture()
+		ctx, cancel := context.WithCancel(context.Background())
+		const interval = time.Second
+		stop := StartHeartbeat(ctx, log, interval, "tick")
 
-	ticks := func() int { return countMsg(buf.records(t), "tick") }
+		ticks := func() int { return countMsg(buf.records(t), "tick") }
 
-	// 1. Prove it is alive.
-	alive := time.Now().Add(5 * time.Second)
-	for ticks() < 2 {
-		if time.Now().After(alive) {
-			// No stop() on this path either: it waits without a bound, and a
-			// heartbeat that is not logging is exactly the case where it would
-			// hang instead of failing. The abandoned goroutine dies with the
-			// test binary.
-			// Report what was actually seen: the loop waits for TWO ticks, so
-			// this also fires after exactly one, and "never logged" would send
-			// a reader hunting for a goroutine that never started when the real
-			// condition was one tick and then a stall.
-			t.Fatalf("the heartbeat logged %d times in 5s, so this test would prove nothing about a goroutine that exited", ticks())
+		time.Sleep(2*interval + interval/2)
+		synctest.Wait()
+		alive := ticks()
+
+		cancel()
+		time.Sleep(3 * interval)
+		synctest.Wait()
+		gone := ticks()
+
+		// stop() runs before any assertion can end the test: synctest.Test
+		// waits for a goroutine that ignored its context, which ticks forever.
+		start := time.Now()
+		stop()
+		took := time.Since(start)
+
+		if alive != 2 {
+			t.Errorf("the heartbeat logged %d times in 2.5 intervals, want 2", alive)
 		}
-		time.Sleep(interval)
-	}
-
-	// 2. Stop it by its context, and prove it went quiet.
-	//
-	// quietWindowsNeeded consecutive silent windows, not one. A single window
-	// proves nothing on its own: this suite runs under -race alongside every
-	// other package, and a goroutine descheduled for one 50ms window looks
-	// exactly like a goroutine that exited. Concluding "gone" from that would
-	// hand stop() a live goroutine and quietly test the ordinary path instead
-	// — the very substitution this test was rewritten to stop making. Requiring
-	// several in a row means one stall cannot decide it.
-	const quietWindowsNeeded = 3
-	cancel()
-	quiet := time.Now().Add(5 * time.Second)
-	for silent := 0; silent < quietWindowsNeeded; {
-		before := ticks()
-		time.Sleep(50 * interval)
-		if ticks() == before {
-			silent++
-			continue
+		if gone != alive {
+			t.Errorf("the heartbeat logged %d more times after its context was cancelled", gone-alive)
 		}
-		silent = 0 // it spoke; start counting again
-		if time.Now().After(quiet) {
-			// No stop() here either: see the branch above.
-			t.Fatal("the heartbeat kept logging long after its context was cancelled")
+		if took != 0 {
+			t.Errorf("stop() took %v for a goroutine that had already exited", took)
 		}
-	}
-
-	// 3. Only now is stop() facing an already-finished goroutine.
-	//
-	// Tight bound on purpose. Waiting on a goroutine that has already returned
-	// is a nanosecond operation, so the seconds-long allowance the other two
-	// tests need for scheduling jitter would here hide a regression that made
-	// stop() wait on something new — a drain, a lock, a second goroutine —
-	// and stalled every request path that defers it.
-	done := make(chan struct{})
-	go func() { stop(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(250 * time.Millisecond):
-		t.Fatal("stop() took over 250ms for a goroutine that had already exited")
-	}
+	})
 }

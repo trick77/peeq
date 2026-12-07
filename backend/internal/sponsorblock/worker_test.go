@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // quietLogger keeps worker logs out of the test output; behaviour is asserted
@@ -242,11 +244,7 @@ func TestWorker_runStopsOnContextCancel(t *testing.T) {
 	}()
 	cancel()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after ctx cancel")
-	}
+	waittest.Done(t, "Run returned after ctx cancel", done)
 }
 
 // TestNewWorker_defaults documents the batch sizing main.go gets for free.
@@ -288,31 +286,36 @@ func TestWorker_claimsConfiguredBatchSize(t *testing.T) {
 // a cancellation point too, or shutdown would wait out the rest of a batch's
 // spacing.
 func TestWorker_cancelDuringSpacingStopsBatch(t *testing.T) {
-	store := &fakeStore{pending: []videos.SponsorblockCandidate{{ID: "v1"}, {ID: "v2"}, {ID: "v3"}}}
-	fetcher := &fakeFetcher{}
-	ctx, cancel := context.WithCancel(context.Background())
-	testee := NewWorker(Deps{
-		Fetcher: fetcher, Videos: store,
-		// Long enough that the test would hang if the sleep ignored ctx.
-		BetweenLookups: time.Hour,
-		Logger:         quietLogger(),
-	})
+	synctest.Test(t, func(t *testing.T) {
+		store := &fakeStore{pending: []videos.SponsorblockCandidate{{ID: "v1"}, {ID: "v2"}, {ID: "v3"}}}
+		fetcher := &fakeFetcher{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		testee := NewWorker(Deps{
+			Fetcher: fetcher, Videos: store,
+			BetweenLookups: time.Hour,
+			Logger:         quietLogger(),
+		})
 
-	// Cancel once the first video has been looked up, so the spacing before
-	// the second one is what observes it.
-	go func() {
-		for len(fetcher.calls()) == 0 {
-			time.Sleep(time.Millisecond)
-		}
+		start := time.Now()
+		done := make(chan bool, 1)
+		go func() { done <- testee.pass(ctx) }()
+		// The pass is parked in the spacing after the first lookup, so the
+		// spacing is what observes the cancel.
+		synctest.Wait()
 		cancel()
-	}()
 
-	if testee.pass(ctx) {
-		t.Fatal("pass() = true, want false once the spacing observed the cancel")
-	}
-	if got := fetcher.calls(); len(got) != 1 {
-		t.Fatalf("looked up %v, want the batch to stop after the first", got)
-	}
+		if <-done {
+			t.Fatal("pass() = true, want false once the spacing observed the cancel")
+		}
+		// Fake clock: it only moves if the spacing was waited out.
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("pass() waited %v after the cancel, want the spacing cut short", waited)
+		}
+		if got := fetcher.calls(); len(got) != 1 {
+			t.Fatalf("looked up %v, want the batch to stop after the first", got)
+		}
+	})
 }
 
 // TestWorker_runLoopsUntilCancelled covers the loop body itself: a pass
@@ -334,21 +337,11 @@ func TestWorker_runLoopsUntilCancelled(t *testing.T) {
 		close(done)
 	}()
 
+	defer cancel()
+
 	// The first pass must complete before the loop parks on the interval.
-	deadline := time.After(2 * time.Second)
-	for len(store.written()) == 0 {
-		select {
-		case <-deadline:
-			t.Fatal("first pass never stored anything")
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
+	waittest.For(t, "first pass stored segments", func() bool { return len(store.written()) > 0 })
 	cancel()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after ctx cancel")
-	}
+	waittest.Done(t, "Run returned after ctx cancel", done)
 }

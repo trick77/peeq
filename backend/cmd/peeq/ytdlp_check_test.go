@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // openTestDB opens a migrated scratch database, so the Activity assertions run
@@ -107,7 +108,7 @@ func runCheckOnceInto(t *testing.T, dir string, fetch func(context.Context) (str
 // 0 or 4 ran is the one message that would leave the next flake unreadable.
 func waitUntil(t *testing.T, what func() string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what())
