@@ -430,3 +430,65 @@ describe("Rail yt-dlp indicator", () => {
     expect(html).not.toContain("ytdlp-status");
   });
 });
+
+// The dot on Settings marks where the update is installed. Unlike the foot row
+// it survives a collapsed rail, so it is the one signal visible in both states.
+describe("Rail yt-dlp update dot", () => {
+  const waiting = { version: "1", latest: "2", update_available: true };
+
+  function rail(
+    collapsed: boolean,
+    ytdlp?: Parameters<typeof Rail>[0]["ytdlp"],
+  ) {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(
+      <Rail
+        active="library"
+        onNavigate={() => {}}
+        onToggleCollapsed={() => {}}
+        collapsed={collapsed}
+        ytdlp={ytdlp}
+      />,
+    );
+    return host;
+  }
+
+  function settings(host: HTMLElement) {
+    const btn = Array.from(host.querySelectorAll("button.rail-nav-item")).find(
+      (b) =>
+        (b.textContent ?? "").startsWith("Settings") ||
+        (b.getAttribute("aria-label") ?? "").startsWith("Settings"),
+    );
+    if (!btn) throw new Error("no Settings item");
+    return btn;
+  }
+
+  it.each([false, true])(
+    "marks Settings while an update waits (collapsed=%s)",
+    (collapsed) => {
+      const host = rail(collapsed, waiting);
+      expect(
+        settings(host).querySelector(".rail-nav-dot.update"),
+      ).not.toBeNull();
+      // Only Settings: the update is installed there and nowhere else.
+      expect(host.querySelectorAll(".rail-nav-dot.update")).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["not loaded", undefined],
+    ["up to date", { version: "1", latest: "1", update_available: false }],
+    ["latest unknown", { version: "1", update_available: true }],
+  ])("shows no dot when %s", (_, ytdlp) => {
+    for (const collapsed of [false, true]) {
+      expect(rail(collapsed, ytdlp).querySelector(".rail-nav-dot")).toBeNull();
+    }
+  });
+
+  it("says the update in the collapsed item's name", () => {
+    expect(settings(rail(true, waiting)).getAttribute("aria-label")).toBe(
+      "Settings, yt-dlp update available",
+    );
+    expect(settings(rail(true)).getAttribute("aria-label")).toBe("Settings");
+  });
+});

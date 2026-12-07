@@ -73,9 +73,9 @@ function RailImpl({
   cookieStatus?: string;
   cookieUpdatedAtLabel?: string;
   /**
-   * The yt-dlp version report. The indicator below renders only while this
-   * says an update is waiting — undefined (not yet loaded) and an up-to-date
-   * binary both show nothing.
+   * The yt-dlp version report. The foot row and the dot on Settings render
+   * only while this says an update is waiting — undefined (not yet loaded)
+   * and an up-to-date binary both show nothing.
    */
   ytdlp?: YtdlpVersion;
 }) {
@@ -142,10 +142,17 @@ function RailImpl({
               // and carries the count with it: a dot can say "there is
               // something" but not how much, and a screen reader gets neither
               // from a bare glyph.
+              // Settings is where the update is installed, so it carries the
+              // dot in both states: collapsed, the foot row is gone and this is
+              // the only trace of it.
+              const updateDot =
+                item.id === "settings" && ytdlpUpdate !== undefined;
               const ariaLabel = collapsed
                 ? showCount
                   ? `${item.label}, ${count}`
-                  : item.label
+                  : updateDot
+                    ? `${item.label}, yt-dlp update available`
+                    : item.label
                 : undefined;
               return (
                 <button
@@ -167,6 +174,12 @@ function RailImpl({
                     {collapsed && showCount ? (
                       <span
                         className={`rail-nav-dot${item.hot ? " hot" : ""}`}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    {updateDot ? (
+                      <span
+                        className="rail-nav-dot update"
                         aria-hidden="true"
                       />
                     ) : null}

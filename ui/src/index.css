@@ -446,6 +446,10 @@ button {
 .rail-nav-dot.hot {
   background: var(--color-accent);
 }
+/* A waiting yt-dlp update on Settings: amber, the warn hue of .life.warn. */
+.rail-nav-dot.update {
+  background: var(--color-kept);
+}
 .rail-nav-item:hover:not(:disabled),
 .rail-collapse:hover {
   background: var(--color-rail-hover);
@@ -459,6 +463,14 @@ button {
 }
 .rail-nav-item.active {
   background: var(--color-rail-sel);
+}
+/* The dot's ring stands for the tile behind it: a panel-colored ring on a
+   hovered or selected tile reads as a notch cut into the icon. */
+.rail-nav-item:hover:not(:disabled) .rail-nav-dot {
+  box-shadow: 0 0 0 2px var(--color-rail-hover);
+}
+.rail-nav-item.active .rail-nav-dot {
+  box-shadow: 0 0 0 2px var(--color-rail-sel);
 }
 /* ── Collapsed rail: ../music's icon column, 64px of it ──────────────────── */
 
