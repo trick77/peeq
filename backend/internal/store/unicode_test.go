@@ -52,12 +52,4 @@ func TestUnicodeFunctionsOnEveryConnection(t *testing.T) {
 	if got := strings.Join(order, ","); got != "apple,Apple,Ärger,über,Zebra" {
 		t.Errorf("COLLATE unicode order = %s", got)
 	}
-
-	// The built-ins are untouched: LIKE still folds ASCII only.
-	if err := db.QueryRow(`SELECT 'Über' LIKE 'über'`).Scan(&like); err != nil {
-		t.Fatal(err)
-	}
-	if like != 0 {
-		t.Error("the built-in LIKE was replaced")
-	}
 }

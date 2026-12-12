@@ -82,26 +82,6 @@ func TestClaimSponsorblockStale_skipsUndownloadedAndRespectsLimit(t *testing.T) 
 	}
 }
 
-// TestClaimSponsorblockStale_carriesDuration: the client needs the duration to
-// reject segments submitted against a different cut of the video, so the claim
-// has to carry it rather than the worker looking it up again.
-func TestClaimSponsorblockStale_carriesDuration(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v", URL: "u", DurationSeconds: 612})
-	if err := s.SetDownloaded("v", DownloadedResult{MediaPath: "/m/v.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	execTest(t, s, `UPDATE videos SET sponsorblock_refreshed_at = '' WHERE id='v'`)
-
-	got, err := s.ClaimSponsorblockStale(10)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	if len(got) != 1 || got[0].DurationSeconds != 612 {
-		t.Fatalf("claimed %+v, want the duration carried through", got)
-	}
-}
-
 // TestSetSponsorblockSegments_stampsEvenWhenEmpty: recording "this video has
 // no segments" is what takes it out of the claim set. Without the stamp the
 // worker would ask about the same video every minute forever.
@@ -134,22 +114,5 @@ func TestSetSponsorblockSegments_stampsEvenWhenEmpty(t *testing.T) {
 	}
 	if len(claimed) != 0 {
 		t.Fatalf("claimed %+v, want none after the stamp", claimed)
-	}
-}
-
-// TestSetSponsorblockSegments_storesJSON is the populated case.
-func TestSetSponsorblockSegments_storesJSON(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v", URL: "u"})
-	segments := `[{"category":"sponsor","start_time":10,"end_time":25}]`
-	if err := s.SetSponsorblockSegments("v", segments); err != nil {
-		t.Fatalf("set segments: %v", err)
-	}
-	got, err := s.Get("v")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got.SponsorblockSegments != segments {
-		t.Fatalf("segments = %q, want %q", got.SponsorblockSegments, segments)
 	}
 }

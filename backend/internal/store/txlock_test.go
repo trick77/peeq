@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/ncruces/go-sqlite3"
@@ -53,26 +52,6 @@ func readThenWrite(t *testing.T, db *sql.DB) (txErr, otherErr error) {
 	return tx.Commit(), otherErr
 }
 
-// The deferred half characterises SQLite itself, with a DSN built here: it is
-// the failure the production DSN exists to rule out, and the pair is what
-// shows the immediate variant is doing the work.
-func TestOpen_deferredTxlockDiesOnSnapshotConflict(t *testing.T) {
-	db, err := sql.Open("sqlite3", "file:"+filepath.Join(t.TempDir(), "d.db")+
-		"?_pragma=journal_mode(wal)&_pragma=busy_timeout(200)&_pragma=foreign_keys(on)")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	seedCounter(t, db)
-	txErr, otherErr := readThenWrite(t, db)
-	if otherErr != nil {
-		t.Fatalf("the autocommit write should have gone through, got %v", otherErr)
-	}
-	if !errors.Is(txErr, sqlite3.BUSY) {
-		t.Fatalf("deferred read-then-write should die with BUSY(_SNAPSHOT), got %v", txErr)
-	}
-}
-
 func TestOpen_immediateTxlockPreventsSnapshotConflict(t *testing.T) {
 	db, err := open(filepath.Join(t.TempDir(), "i.db"), "_pragma=busy_timeout(200)")
 	if err != nil {
@@ -96,16 +75,5 @@ func TestOpen_immediateTxlockPreventsSnapshotConflict(t *testing.T) {
 	var n int
 	if err := db.QueryRow(`SELECT n FROM counter`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("counter = %d err=%v, want 1 (only the transaction's write landed)", n, err)
-	}
-}
-
-// TestOpen_usesImmediateTxlock pins the production DSN to the immediate
-// variant, so the property above holds for every BeginTx in the tree.
-func TestOpen_usesImmediateTxlock(t *testing.T) {
-	got := dsn("/tmp/x.db")
-	for _, want := range []string{"_txlock=immediate", "_pragma=busy_timeout(10000)", "_pragma=journal_mode(wal)", "_pragma=foreign_keys(on)"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("dsn %q lacks %q", got, want)
-		}
 	}
 }

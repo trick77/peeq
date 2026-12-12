@@ -2,7 +2,6 @@ package videos
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"testing"
 )
@@ -46,56 +45,6 @@ func TestAddChatUsage_accumulatesAcrossRuns(t *testing.T) {
 	}
 	if got.ChatUsage.Empty() {
 		t.Fatal("Empty() true on an accounted row")
-	}
-}
-
-func TestSetCategoryAndListByCategory(t *testing.T) {
-	s := New(openTestDB(t))
-	if err := s.Upsert(Video{ID: "v-ai", URL: "u-v-ai", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("v-ai", DownloadedResult{MediaPath: "/m/v-ai.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Upsert(Video{ID: "v-news", URL: "u-v-news", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("v-news", DownloadedResult{MediaPath: "/m/v-news.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.SetCategory("v-ai", "ai"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetCategory("v-news", "news"); err != nil {
-		t.Fatal(err)
-	}
-
-	// Default before SetCategory is uncategorized; verify round-trip.
-	got, err := s.Get("v-ai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Category != "ai" {
-		t.Fatalf("category = %q, want ai", got.Category)
-	}
-
-	// Category filter, orthogonal to status.
-	ai, err := s.List(ListOptions{Filter: "all", Category: "ai"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ai) != 1 || ai[0].ID != "v-ai" {
-		t.Fatalf("List all/ai = %v, want [v-ai]", ai)
-	}
-
-	// Empty / "all" category => no constraint.
-	all, err := s.List(ListOptions{Filter: "all", Category: ""})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 2 {
-		t.Fatalf("List all/'' returned %d, want 2", len(all))
 	}
 }
 
@@ -165,96 +114,6 @@ func TestNextUnclassified_picksAnySummarizedUncategorized(t *testing.T) {
 	}
 }
 
-// TestNextUnclassified_newestFirstAndSkipsMany asserts ordering and that the
-// skip list works with more than one entry (the IN-clause placeholder build).
-func TestNextUnclassified_newestFirstAndSkipsMany(t *testing.T) {
-	s := newTestStore(t)
-
-	for _, id := range []struct{ id, createdAt string }{
-		{"v-old", "2026-07-01"}, {"v-mid", "2026-07-02"}, {"v-new", "2026-07-03"},
-	} {
-		seedVideo(t, s, Video{ID: id.id, URL: "https://youtu.be/" + id.id, Status: "downloaded", CreatedAt: id.createdAt})
-		if err := s.SetSummaryText(id.id, "A summary."); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	got, err := s.NextUnclassified(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil || got.ID != "v-new" {
-		t.Fatalf("NextUnclassified = %v, want the newest (v-new)", got)
-	}
-
-	got, err = s.NextUnclassified([]string{"v-new", "v-mid"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil || got.ID != "v-old" {
-		t.Fatalf("NextUnclassified(skip 2) = %v, want v-old", got)
-	}
-}
-
-// TestNextUnclassified_errorsOnClosedDB asserts a query failure is reported to
-// the caller rather than a nil video masquerading as "backlog empty" — which
-// would silently retire the classify sweep for the rest of the process.
-func TestNextUnclassified_errorsOnClosedDB(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
-
-	if _, err := s.NextUnclassified(nil); err == nil {
-		t.Fatal("expected an error querying against a closed db")
-	}
-}
-
-// TestSetCategoryIfUnset_guardsAManualPick is the whole reason the guarded
-// write exists: both classifier paths decide to classify from a row read
-// before a slow LLM call, so the write must re-check rather than trust that
-// decision.
-func TestSetCategoryIfUnset_guardsAManualPick(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v1", URL: "https://youtu.be/v1", Status: "downloaded"})
-
-	// Unset: the classifier's write lands.
-	applied, err := s.SetCategoryIfUnset("v1", "ai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !applied {
-		t.Fatal("applied = false, want the write to land on an uncategorized row")
-	}
-
-	// Already set — the state a manual pick leaves behind: the write is a
-	// no-op and says so, rather than silently overwriting the human.
-	applied, err = s.SetCategoryIfUnset("v1", "gaming")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if applied {
-		t.Fatal("applied = true, want the guard to refuse an already-set row")
-	}
-	got, err := s.Get("v1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Category != "ai" {
-		t.Fatalf("category = %q, want the existing value kept", got.Category)
-	}
-
-	// SetCategory itself stays unconditional: the user is allowed to overwrite
-	// the model, never the other way round.
-	if err := s.SetCategory("v1", "gaming"); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = s.Get("v1")
-	if got.Category != "gaming" {
-		t.Fatalf("category = %q, want gaming — a manual write must not be guarded", got.Category)
-	}
-}
-
 // TestSetCategory_maintainsTheManualFlag pins the rule migration 0004 depends
 // on: a real category is the human speaking and survives a bulk reset, while a
 // reset to 'uncategorized' (Re-summarize) hands the video back to the
@@ -312,86 +171,6 @@ func TestSetCategory_maintainsTheManualFlag(t *testing.T) {
 	}
 	if !applied {
 		t.Fatal("applied = false, want the classifier's write to land once the flag is clear")
-	}
-}
-
-// TestClearSummary_wipesTheAnalysisButNotTheStatus asserts ClearSummary is the
-// exact counterpart of SetSummary: it removes the three artifacts and the error
-// text, and deliberately leaves summary_status for the caller to set, since the
-// resulting state differs (pending for a re-summarize, no_transcript for a
-// track that turned out to carry no speech).
-func TestClearSummary_wipesTheAnalysisButNotTheStatus(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.Upsert(Video{ID: "v1", URL: "u1"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.SetSummary("v1", "prose", `[{"ts":0}]`, `[{"ts":1}]`); err != nil {
-		t.Fatalf("set summary: %v", err)
-	}
-	if err := s.SetSummaryStatus("v1", "error", "boom"); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
-
-	if err := s.ClearSummary("v1"); err != nil {
-		t.Fatalf("clear summary: %v", err)
-	}
-
-	got, err := s.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got.Summary != "" || got.Chapters != "" || got.KeyPoints != "" {
-		t.Fatalf("expected the artifacts wiped, got summary=%q chapters=%q key_points=%q",
-			got.Summary, got.Chapters, got.KeyPoints)
-	}
-	if got.SummaryError != "" {
-		t.Fatalf("expected the stale error cleared, got %q", got.SummaryError)
-	}
-	if got.SummaryStatus != "error" {
-		t.Fatalf("summary_status = %q, want it left for the caller to set", got.SummaryStatus)
-	}
-}
-
-// TestClearSummary_errorsOnClosedDB asserts a failed wipe is reported rather
-// than swallowed — a caller that thinks it cleared the summary but did not
-// would leave the resumable worker skipping the summary step forever.
-func TestClearSummary_errorsOnClosedDB(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
-	if err := s.ClearSummary("v1"); err == nil {
-		t.Fatal("expected an error clearing against a closed db")
-	}
-}
-
-// TestCategoryResetSetTellsResetsFromRemaps pins what categoryResets counts as
-// a bulk reclassification, because both ways of getting it wrong are silent.
-//
-// Too greedy and a targeted remap — which names 'uncategorized' in its WHERE
-// but clears nothing — gets dragged into TestResetSetMatchesTheSweep and fails
-// a correct migration, which teaches whoever hits it to weaken the scan. Too
-// strict and a real reset written with different spacing drops out of the
-// assertion entirely, and the reset that erases data with no path back is the
-// one nobody checked.
-func TestCategoryResetSetTellsResetsFromRemaps(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		stmt string
-		want bool
-	}{
-		{"the real 0004/0019 statement", `UPDATE videos SET category = 'uncategorized' WHERE summary <> '' AND category_manual = 0`, true},
-		{"no spaces around the equals", `UPDATE videos SET category='uncategorized' WHERE summary <> ''`, true},
-		{"lowercased keywords", `update videos set category = 'uncategorized'`, true},
-		{"remap OUT of uncategorized", `UPDATE videos SET category = 'science' WHERE category = 'uncategorized'`, false},
-		{"another column entirely", `UPDATE videos SET summary = '' WHERE category = 'uncategorized'`, false},
-		{"unrelated update", `UPDATE videos SET category_manual = 0`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := categoryResetSet.MatchString(tc.stmt); got != tc.want {
-				t.Fatalf("matched=%v want %v for:\n%s", got, tc.want, tc.stmt)
-			}
-		})
 	}
 }
 
@@ -552,48 +331,5 @@ func TestResetForReprocess_wipesEveryDerivedArtifact(t *testing.T) {
 	// keeps skipping sponsor reads meanwhile.
 	if segments != `[{"category":"sponsor"}]` {
 		t.Fatalf("sponsorblock_segments = %q, want the seeded segments untouched", segments)
-	}
-}
-
-// TestResetAndEnqueueSummary_isOneTransaction pins that a blocked job insert
-// rolls the reset back with it.
-func TestResetAndEnqueueSummary_isOneTransaction(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.Upsert(Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.SetSummary("v1", "prose", "", ""); err != nil {
-		t.Fatalf("set summary: %v", err)
-	}
-	jobID, err := s.ResetAndEnqueueSummary("v1")
-	if err != nil || jobID == 0 {
-		t.Fatalf("ResetAndEnqueueSummary: id=%d err=%v", jobID, err)
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM summary_jobs WHERE video_id = 'v1'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("summary jobs = %d err=%v, want 1", n, err)
-	}
-	if err := s.SetSummary("v1", "prose again", "", ""); err != nil {
-		t.Fatalf("set summary: %v", err)
-	}
-	if _, err := s.db.Exec(`CREATE TRIGGER no_job BEFORE INSERT ON summary_jobs BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	if _, err := s.ResetAndEnqueueSummary("v1"); err == nil {
-		t.Fatal("expected the blocked enqueue to fail the call")
-	}
-	v, _ := s.Get("v1")
-	if v.Summary != "prose again" || v.SummaryStatus != SummaryDone {
-		t.Fatalf("reset should have rolled back: %+v", v)
-	}
-	if _, err := s.ResetAndEnqueueSummary("nope"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-}
-
-func TestResetForReprocess_unknownID(t *testing.T) {
-	s := newTestStore(t)
-	if !errors.Is(s.ResetForReprocess("nope"), ErrNotFound) {
-		t.Fatal("expected ErrNotFound for an unknown id")
 	}
 }

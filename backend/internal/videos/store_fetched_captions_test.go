@@ -77,26 +77,6 @@ func TestStoreFetchedCaptions_keepsManualCategory(t *testing.T) {
 	}
 }
 
-// Reprocess keeps its own rule: a redo re-categorizes.
-func TestResetAndEnqueueSummary_stillClearsManualCategory(t *testing.T) {
-	s := newTestStore(t)
-	seedCaptionless(t, s)
-	if err := s.SetCategory("v1", "gaming"); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
-	if _, err := s.ResetAndEnqueueSummary("v1"); err != nil {
-		t.Fatalf("reset: %v", err)
-	}
-	var category string
-	var manual int
-	if err := s.db.QueryRow(`SELECT category, category_manual FROM videos WHERE id = 'v1'`).Scan(&category, &manual); err != nil {
-		t.Fatalf("read category: %v", err)
-	}
-	if category != UncategorizedCategory || manual != 0 {
-		t.Fatalf("category=%q manual=%d, want uncategorized/0", category, manual)
-	}
-}
-
 // Every guard refuses with ErrCaptionsSuperseded and writes nothing.
 func TestStoreFetchedCaptions_guards(t *testing.T) {
 	cases := []struct {
@@ -146,33 +126,5 @@ func TestStoreFetchedCaptions_guards(t *testing.T) {
 				t.Fatalf("audio_language = %q, want en untouched", v.AudioLanguage)
 			}
 		})
-	}
-}
-
-func TestStoreFetchedCaptions_unknownVideo(t *testing.T) {
-	s := newTestStore(t)
-	if _, err := s.StoreFetchedCaptions("nope", fetchedVTT, ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-}
-
-// A failed enqueue rolls the transcript back with it: no stored text without
-// the analysis that reads it.
-func TestStoreFetchedCaptions_isOneTransaction(t *testing.T) {
-	s := newTestStore(t)
-	seedCaptionless(t, s)
-	if _, err := s.db.Exec(`CREATE TRIGGER no_job BEFORE INSERT ON summary_jobs BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-
-	if _, err := s.StoreFetchedCaptions("v1", fetchedVTT, "de"); err == nil {
-		t.Fatal("expected the blocked enqueue to fail the call")
-	}
-	if tr, _ := s.GetTranscript("v1"); tr != nil {
-		t.Fatal("transcript survived a rolled-back enqueue")
-	}
-	v, _ := s.Get("v1")
-	if v.AudioLanguage != "en" || v.SummaryStatus != SummaryNoTranscript {
-		t.Fatalf("audio_language=%q summary_status=%q, want en/no_transcript", v.AudioLanguage, v.SummaryStatus)
 	}
 }

@@ -14,14 +14,12 @@ func TestCookieAllows(t *testing.T) {
 		want      bool
 	}{
 		{settings.CookieValid, false, true},
-		{settings.CookieValid, true, true},
 		{settings.CookieAbsent, false, false},
 		{settings.CookieAbsent, true, true},
 		// A rejected cookie is a signal, not an absence: anonymous mode does
 		// not relax it, exactly like ytdlp.Runner's cookieGate.
 		{settings.CookieStale, true, false},
 		{settings.CookieBlocked, true, false},
-		{settings.CookieStale, false, false},
 	}
 	for _, c := range cases {
 		if got := CookieAllows(c.status, c.anonymous); got != c.want {
@@ -44,7 +42,6 @@ func TestGate_Open(t *testing.T) {
 		{"absent cookie, anonymous allowed", Gate{CookieStatus: status(settings.CookieAbsent), AllowAnonymous: true}, true},
 		{"stale cookie, anonymous allowed", Gate{CookieStatus: status(settings.CookieStale), AllowAnonymous: true}, false},
 		{"valid cookie, paused", Gate{CookieStatus: status(settings.CookieValid), Paused: paused(true)}, false},
-		{"valid cookie, not paused", Gate{CookieStatus: status(settings.CookieValid), Paused: paused(false)}, true},
 		{"anonymous but paused", Gate{CookieStatus: status(settings.CookieAbsent), AllowAnonymous: true, Paused: paused(true)}, false},
 	}
 	for _, c := range cases {

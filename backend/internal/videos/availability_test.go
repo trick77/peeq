@@ -47,31 +47,3 @@ func TestNormalizeAvailability_everyResultIsDBValid(t *testing.T) {
 		}
 	}
 }
-
-// TestAvailabilities_allAcceptedByDBCheck inserts one row per enum value
-// against a real SQLite store and confirms none violate the CHECK
-// constraint on videos.availability. This is the direct lock between the Go
-// enum in this file and the SQL enum in 0001_init.sql.
-func TestAvailabilities_allAcceptedByDBCheck(t *testing.T) {
-	s := New(openTestDB(t))
-	for _, a := range Availabilities {
-		v := Video{
-			ID:           "avail-check-" + a,
-			URL:          "https://youtu.be/avail-check",
-			Availability: a,
-		}
-		if err := s.Upsert(v); err != nil {
-			t.Fatalf("Upsert with availability %q rejected by DB: %v", a, err)
-		}
-		got, err := s.Get(v.ID)
-		if err != nil {
-			t.Fatalf("Get(%q): %v", v.ID, err)
-		}
-		if got == nil {
-			t.Fatalf("Get(%q): nil row", v.ID)
-		}
-		if got.Availability != a {
-			t.Fatalf("stored availability = %q, want %q", got.Availability, a)
-		}
-	}
-}

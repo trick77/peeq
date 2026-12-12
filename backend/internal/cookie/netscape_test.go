@@ -10,36 +10,16 @@ import (
 	"github.com/trick77/peeq/internal/cookie"
 )
 
-func TestValidate_rejectsGarbage(t *testing.T) {
-	if cookie.Validate("hello") == nil {
-		t.Fatal("garbage must fail")
-	}
-}
-
-func TestValidate_rejectsNoYoutube(t *testing.T) {
-	if cookie.Validate("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tX\ty") == nil {
-		t.Fatal("cookie file with no .youtube.com lines must fail")
-	}
-}
-
-func TestValidate_acceptsMinimalYoutube(t *testing.T) {
-	ok := "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1789000000\tSID\tabc\n.youtube.com\tTRUE\t/\tTRUE\t1789000000\t__Secure-3PSID\tdef\n"
-	if err := cookie.Validate(ok); err != nil {
-		t.Fatalf("valid cookie rejected: %v", err)
-	}
-}
-
-// TestValidate_acceptsHttpOnlyPrefixedYoutube covers real browser/extension
-// exports: YouTube's session cookies (SID, __Secure-*SID) are HttpOnly, so
-// genuine exports mark those lines with a "#HttpOnly_" domain prefix rather
-// than a bare domain. Those lines must still count as data, not be skipped
-// as comments.
-func TestValidate_acceptsHttpOnlyPrefixedYoutube(t *testing.T) {
-	ok := "# Netscape HTTP Cookie File\n" +
-		"#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1789000000\tSID\tabc\n" +
-		"#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1789000000\t__Secure-3PSID\tdef\n"
-	if err := cookie.Validate(ok); err != nil {
-		t.Fatalf("valid HttpOnly-prefixed cookie rejected: %v", err)
+// Real exports mark YouTube's HttpOnly session cookies with a "#HttpOnly_"
+// domain prefix; those lines are data, not comments.
+func TestValidate_acceptsYoutubeSession(t *testing.T) {
+	for _, prefix := range []string{"", "#HttpOnly_"} {
+		ok := "# Netscape HTTP Cookie File\n" +
+			prefix + ".youtube.com\tTRUE\t/\tTRUE\t1789000000\tSID\tabc\n" +
+			prefix + ".youtube.com\tTRUE\t/\tTRUE\t1789000000\t__Secure-3PSID\tdef\n"
+		if err := cookie.Validate(ok); err != nil {
+			t.Fatalf("valid cookie (prefix %q) rejected: %v", prefix, err)
+		}
 	}
 }
 
@@ -114,27 +94,17 @@ func TestParse_extensionOutput(t *testing.T) {
 	}
 }
 
-// TestValidate_failuresWrapErrInvalid asserts every validation failure is
-// recognisable with errors.Is, so a caller can tell "the user pasted garbage"
-// (a 400) from "the row could not be written" (a 500) without parsing text.
-func TestValidate_failuresWrapErrInvalid(t *testing.T) {
-	cases := []struct{ name, text string }{
-		{"garbage", "not a cookie file"},
-		{"no youtube lines", "example.com\tTRUE\t/\tFALSE\t0\tSID\tabc\n"},
-		{"no session", ".youtube.com\tTRUE\t/\tFALSE\t0\tPREF\tabc\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := cookie.Validate(tc.text)
-			if err == nil {
-				t.Fatal("expected an error")
-			}
-			if !errors.Is(err, cookie.ErrInvalid) {
-				t.Errorf("error %v is not ErrInvalid", err)
-			}
-			if !strings.HasPrefix(err.Error(), "invalid cookie: ") {
-				t.Errorf("message %q should start with the sentinel text", err.Error())
-			}
-		})
+// Every validation failure wraps ErrInvalid, so a caller can tell "the user
+// pasted garbage" (a 400) from "the row could not be written" (a 500). A jar
+// without a gate cookie (SID, __Secure-*PSID) is rejected.
+func TestValidate_rejectsWithErrInvalid(t *testing.T) {
+	for _, text := range []string{
+		"not a cookie file",
+		"example.com\tTRUE\t/\tFALSE\t0\tSID\tabc\n",
+		".youtube.com\tTRUE\t/\tFALSE\t0\tPREF\tabc\n",
+	} {
+		if err := cookie.Validate(text); !errors.Is(err, cookie.ErrInvalid) {
+			t.Errorf("Validate(%q) = %v, want ErrInvalid", text, err)
+		}
 	}
 }

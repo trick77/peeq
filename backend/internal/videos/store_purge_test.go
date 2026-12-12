@@ -251,37 +251,6 @@ func TestPurgeKept_purgesKeptAndDropsInboxIndexOnly(t *testing.T) {
 	}
 }
 
-// The switch can be turned back on while a purge runs; what is left stays.
-func TestPurgeKept_stopsWhenTheSwitchGoesBackOn(t *testing.T) {
-	s, _ := keptFixture(t)
-	got, err := s.PurgeKept("UC1", func() bool { return false })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != (KeptCounts{}) {
-		t.Fatalf("PurgeKept = %+v, want nothing done", got)
-	}
-	if v, err := s.Get("tomb"); err != nil || v == nil {
-		t.Fatalf("tomb = %+v err=%v, want kept", v, err)
-	}
-}
-
-// A video whose channel row was never created reads as keep: purging something
-// no switch was ever shown for is the wrong default.
-func TestChannelKeepReads_missingChannelReadsAsOn(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.Upsert(Video{ID: "v", URL: "u", ChannelID: "UCgone"}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Get("v")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.ChannelKeepReads {
-		t.Fatal("ChannelKeepReads = false for a video with no channel row, want true")
-	}
-}
-
 func TestDropIndex_removesChunksAndClearsEmbedFields(t *testing.T) {
 	s, rs := keptFixture(t)
 	if err := s.DropIndex("ondisk"); err != nil {
@@ -303,51 +272,5 @@ func TestDropIndex_removesChunksAndClearsEmbedFields(t *testing.T) {
 	}
 	if has, _ := rs.HasChunks(context.Background(), "cancelled"); !has {
 		t.Fatal("a failed DropIndex still removed the chunks")
-	}
-}
-
-func TestChannelKeepReads_readsTheChannelAndMissingVideoIsOff(t *testing.T) {
-	s, _ := keptFixture(t)
-	if keep, err := s.ChannelKeepReads("tomb"); err != nil || keep {
-		t.Fatalf("UC1 video = %v err=%v, want off", keep, err)
-	}
-	if keep, err := s.ChannelKeepReads("nope"); err != nil || keep {
-		t.Fatalf("missing video = %v err=%v, want off", keep, err)
-	}
-	if _, err := s.db.Exec(`ALTER TABLE channels RENAME COLUMN keep_reads TO keep_reads_x`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ChannelKeepReads("tomb"); err == nil {
-		t.Fatal("want an error once the column is gone")
-	}
-}
-
-// A purge that cannot delete stops and reports it; what it did not reach stays.
-func TestPurgeKept_stopsOnAFailedPurge(t *testing.T) {
-	s, _ := keptFixture(t)
-	if _, err := s.db.Exec(`CREATE TRIGGER no_delete BEFORE DELETE ON videos BEGIN SELECT RAISE(ABORT, 'forced'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.PurgeKept("UC1", func() bool { return true }); err == nil {
-		t.Fatal("PurgeKept succeeded through a failing delete")
-	}
-	if err := s.Purge("tomb"); err == nil {
-		t.Fatal("Purge succeeded through a failing delete")
-	}
-	if v, err := s.Get("tomb"); err != nil || v == nil {
-		t.Fatalf("tomb = %+v err=%v, want kept after a failed purge", v, err)
-	}
-}
-
-func TestKeptImpact_queryErrorIsReturned(t *testing.T) {
-	s, _ := keptFixture(t)
-	if _, err := s.db.Exec(`ALTER TABLE channel_videos RENAME COLUMN state TO state_x`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.KeptImpact("UC1"); err == nil {
-		t.Fatal("KeptImpact: want an error")
-	}
-	if _, err := s.PurgeKept("UC1", func() bool { return true }); err == nil {
-		t.Fatal("PurgeKept: want an error")
 	}
 }

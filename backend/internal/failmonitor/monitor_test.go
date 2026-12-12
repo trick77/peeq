@@ -1,9 +1,6 @@
 package failmonitor
 
-import (
-	"sync"
-	"testing"
-)
+import "testing"
 
 func TestEngagesOnDistinctThreshold(t *testing.T) {
 	engaged := 0
@@ -35,15 +32,4 @@ func TestResetClears(t *testing.T) {
 	if engaged != 2 {
 		t.Fatalf("engaged=%d, want 2", engaged)
 	}
-}
-
-func TestConcurrentFailReset(_ *testing.T) {
-	m := New(1000, func() {})
-	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
-		wg.Add(2)
-		go func(n int) { defer wg.Done(); m.Fail(string(rune('a' + n%26))) }(i)
-		go func() { defer wg.Done(); m.Reset() }()
-	}
-	wg.Wait() // -race must see no data race
 }

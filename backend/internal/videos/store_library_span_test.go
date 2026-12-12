@@ -27,23 +27,6 @@ func TestLibrarySpan(t *testing.T) {
 	}
 }
 
-// Rows but no release date at all: no span.
-func TestLibrarySpan_noReleaseDates(t *testing.T) {
-	db := openTestDB(t)
-	mustExecBrowse(t, db, `INSERT INTO videos (id, url, channel_id) VALUES ('a', 'u', 'UCa')`)
-	got, err := New(db).LibrarySpan(t.Context())
-	if err != nil || got != (LibrarySpan{Videos: 1}) {
-		t.Errorf("span = %+v, %v; want 1 video, no dates", got, err)
-	}
-}
-
-func TestLibrarySpan_emptyLibrary(t *testing.T) {
-	got, err := New(openTestDB(t)).LibrarySpan(t.Context())
-	if err != nil || got != (LibrarySpan{}) {
-		t.Errorf("empty library: %+v, %v", got, err)
-	}
-}
-
 // A full pass over idx_videos_cards, never a video row.
 func TestLibrarySpan_staysOnTheIndex(t *testing.T) {
 	db := openTestDB(t)

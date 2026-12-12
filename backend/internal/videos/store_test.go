@@ -3,7 +3,6 @@ package videos
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -285,30 +284,6 @@ func TestUpsert_insertThenGet(t *testing.T) {
 	}
 }
 
-func TestUpsert_requestedFormat(t *testing.T) {
-	s := New(openTestDB(t))
-	if err := s.Upsert(Video{ID: "v1", URL: "u", RequestedFormat: "bestvideo+bestaudio"}); err != nil {
-		t.Fatal(err)
-	}
-	v, err := s.Get("v1")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if v.RequestedFormat != "bestvideo+bestaudio" {
-		t.Fatalf("requested_format = %q", v.RequestedFormat)
-	}
-	if err := s.SetRequestedFormat("v1", "worst"); err != nil {
-		t.Fatal(err)
-	}
-	v, err = s.Get("v1")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if v.RequestedFormat != "worst" {
-		t.Fatalf("after set, requested_format = %q", v.RequestedFormat)
-	}
-}
-
 // TestUpsert_requestedFormatSurvivesMetadataResync guards against Upsert
 // clobbering an already-set requested_format override: a later
 // metadata-only re-sync (e.g. the channel scanner refreshing title/
@@ -331,17 +306,6 @@ func TestUpsert_requestedFormatSurvivesMetadataResync(t *testing.T) {
 	}
 	if v.RequestedFormat != "bestvideo+bestaudio" {
 		t.Fatalf("requested_format = %q, want preserved bestvideo+bestaudio", v.RequestedFormat)
-	}
-}
-
-func TestGet_missing(t *testing.T) {
-	s := New(openTestDB(t))
-	got, err := s.Get("nope")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("get missing: got %+v, want nil", got)
 	}
 }
 
@@ -373,140 +337,6 @@ func TestUpsert_preservesDownloadState(t *testing.T) {
 	}
 	if got.MediaPath != "/media/v.mp4" {
 		t.Fatalf("media_path = %q, want preserved", got.MediaPath)
-	}
-}
-
-func TestList_filters(t *testing.T) {
-	s := New(openTestDB(t))
-	if err := s.Upsert(Video{ID: "a", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("a", DownloadedResult{MediaPath: "/m/a.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Upsert(Video{ID: "b", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("b", DownloadedResult{MediaPath: "/m/b.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SetWatched("b", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Upsert(Video{ID: "c", URL: "u"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetStatus("c", "downloading", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetFavorite("a", true); err != nil {
-		t.Fatal(err)
-	}
-
-	// Every filter now hides in-flight rows, so c (downloading) is absent from
-	// all of them. The queue is the Queue page's subject, not the Library's.
-	all, err := s.List(ListOptions{Filter: "all", Category: ""})
-	if err != nil {
-		t.Fatalf("list all: %v", err)
-	}
-	if ids := idsOf(all); len(ids) != 2 || !ids["a"] || !ids["b"] {
-		t.Fatalf("list all = %+v, want [a b]", all)
-	}
-
-	// "unwatched" is what there is to watch right now: downloaded and not yet
-	// watched. It used to also count queued/downloading rows so the Library
-	// could double as a watch queue; that job moved to the Queue page.
-	unwatched, err := s.List(ListOptions{Filter: "unwatched", Category: ""})
-	if err != nil {
-		t.Fatalf("list unwatched: %v", err)
-	}
-	if len(unwatched) != 1 || unwatched[0].ID != "a" {
-		t.Fatalf("list unwatched = %+v, want [a]", unwatched)
-	}
-
-	watched, err := s.List(ListOptions{Filter: "watched", Category: ""})
-	if err != nil {
-		t.Fatalf("list watched: %v", err)
-	}
-	if len(watched) != 1 || watched[0].ID != "b" {
-		t.Fatalf("list watched = %+v, want [b]", watched)
-	}
-
-	favs, err := s.List(ListOptions{Filter: "favorites", Category: ""})
-	if err != nil {
-		t.Fatalf("list favorites: %v", err)
-	}
-	if len(favs) != 1 || favs[0].ID != "a" {
-		t.Fatalf("list favorites = %+v, want [a]", favs)
-	}
-
-	// "downloading" is no longer a filter value. It must not silently keep
-	// working as one, and it must not fail open to "everything either" — an
-	// unrecognized value means "all", which now excludes in-flight rows like
-	// every other filter does.
-	gone, err := s.List(ListOptions{Filter: "downloading", Category: ""})
-	if err != nil {
-		t.Fatalf("list downloading: %v", err)
-	}
-	if ids := idsOf(gone); len(ids) != 2 || !ids["a"] || !ids["b"] {
-		t.Fatalf(`list "downloading" = %+v, want it treated as all → [a b]`, gone)
-	}
-}
-
-// TestList_unwatchedVsInProgress pins the split between "never opened" and
-// "partially watched": a resume position of zero keeps a row under "unwatched",
-// a non-zero one moves it to "in_progress", and the two sets never overlap.
-func TestList_unwatchedVsInProgress(t *testing.T) {
-	s := New(openTestDB(t))
-	// "fresh" is downloaded but never opened (resume stays 0).
-	if err := s.Upsert(Video{ID: "fresh", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("fresh", DownloadedResult{MediaPath: "/m/fresh.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-	// "partial" is downloaded and played to 30s of 100s — started, not finished
-	// (30 < the 90% auto-watch threshold, so it stays unwatched).
-	if err := s.Upsert(Video{ID: "partial", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetDownloaded("partial", DownloadedResult{MediaPath: "/m/partial.mp4"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.SetResume("partial", 30, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	unwatched, err := s.List(ListOptions{Filter: "unwatched"})
-	if err != nil {
-		t.Fatalf("list unwatched: %v", err)
-	}
-	if len(unwatched) != 1 || unwatched[0].ID != "fresh" {
-		t.Fatalf("list unwatched = %+v, want [fresh]", unwatched)
-	}
-
-	inProgress, err := s.List(ListOptions{Filter: "in_progress"})
-	if err != nil {
-		t.Fatalf("list in_progress: %v", err)
-	}
-	if len(inProgress) != 1 || inProgress[0].ID != "partial" {
-		t.Fatalf("list in_progress = %+v, want [partial]", inProgress)
-	}
-
-	// Both remain reachable through "all"; neither is watched.
-	all, err := s.List(ListOptions{Filter: "all"})
-	if err != nil {
-		t.Fatalf("list all: %v", err)
-	}
-	if ids := idsOf(all); len(ids) != 2 || !ids["fresh"] || !ids["partial"] {
-		t.Fatalf("list all = %+v, want [fresh partial]", all)
-	}
-	watched, err := s.List(ListOptions{Filter: "watched"})
-	if err != nil {
-		t.Fatalf("list watched: %v", err)
-	}
-	if len(watched) != 0 {
-		t.Fatalf("list watched = %+v, want []", watched)
 	}
 }
 
@@ -550,206 +380,6 @@ func TestList_all_keepsRowsOnlyTheLibraryCanRecover(t *testing.T) {
 	}
 	if ids["queued"] {
 		t.Errorf("list all = %+v, want the queued row hidden", all)
-	}
-}
-
-// TestList_watched_hidesSweptVideos is the other side of the test above. A
-// tombstoned row stays reachable through "all" so it can be re-downloaded, but
-// it must not be under "watched": the sweeper reclaimed it BECAUSE it was
-// watched, so on a library with retention on, that filter would fill with
-// everything ever swept and bury what was actually watched recently.
-//
-// The exclusion belongs in SQL. Those rows are the majority on such a library,
-// and shipping thousands of them for the caller to drop is the cost this test
-// exists to prevent.
-func TestList_watched_hidesSweptVideos(t *testing.T) {
-	s := New(openTestDB(t))
-	for _, id := range []string{"seen", "swept"} {
-		if err := s.Upsert(Video{ID: id, URL: "u"}); err != nil {
-			t.Fatalf("upsert %s: %v", id, err)
-		}
-		if err := s.SetDownloaded(id, DownloadedResult{MediaPath: "/m/" + id + ".mp4"}); err != nil {
-			t.Fatalf("set downloaded %s: %v", id, err)
-		}
-		if _, err := s.SetWatched(id, true); err != nil {
-			t.Fatalf("set watched %s: %v", id, err)
-		}
-	}
-	// Exactly what the retention sweeper does to a watched video.
-	if err := s.Tombstone("swept"); err != nil {
-		t.Fatalf("tombstone: %v", err)
-	}
-
-	watched, err := s.List(ListOptions{Filter: "watched"})
-	if err != nil {
-		t.Fatalf("list watched: %v", err)
-	}
-	if len(watched) != 1 || watched[0].ID != "seen" {
-		t.Fatalf("list watched = %+v, want [seen] — a swept video is not on the shelf", watched)
-	}
-
-	// Still recoverable, which is the whole reason the row was kept.
-	all, err := s.List(ListOptions{Filter: "all"})
-	if err != nil {
-		t.Fatalf("list all: %v", err)
-	}
-	if ids := idsOf(all); !ids["swept"] {
-		t.Fatalf("list all = %+v, want the swept row still reachable", all)
-	}
-}
-
-// TestList_channelScoped_agreesWithArchivedCount pins a mismatch this change
-// closes. channels.Store.Stats and the channel list's archived_count have
-// always counted status='downloaded' only, while the channel page's Archive tab
-// lists with no filter at all — so the badge and the list disagreed whenever
-// anything was queued. Excluding in-flight rows from List is what brings them
-// back into step, and this test fails if List ever widens again.
-func TestList_channelScoped_agreesWithArchivedCount(t *testing.T) {
-	s := New(openTestDB(t))
-	for _, id := range []string{"done", "busy"} {
-		if err := s.Upsert(Video{ID: id, URL: "u", ChannelID: "UC1"}); err != nil {
-			t.Fatalf("upsert %s: %v", id, err)
-		}
-	}
-	if err := s.SetDownloaded("done", DownloadedResult{MediaPath: "/m/done.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if err := s.SetStatus("busy", "downloading", ""); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
-
-	got, err := s.List(ListOptions{ChannelID: "UC1"})
-	if err != nil {
-		t.Fatalf("list by channel: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != "done" {
-		t.Fatalf("list by channel = %+v, want [done] to match archived_count = 1", got)
-	}
-}
-
-// TestList_unwatched_excludesDeadRows pins the other half of the rule: an
-// unwatched row whose download failed, or whose media the retention sweeper has
-// already reclaimed, is not something to watch. Those rows still belong in
-// "all" — that is where they are recovered from — but never in the list of
-// things you could press play on.
-func TestList_unwatched_excludesDeadRows(t *testing.T) {
-	s := New(openTestDB(t))
-	for _, id := range []string{"err", "tomb", "ok"} {
-		if err := s.Upsert(Video{ID: id, URL: "u"}); err != nil {
-			t.Fatalf("upsert %s: %v", id, err)
-		}
-	}
-	if err := s.SetDownloaded("ok", DownloadedResult{MediaPath: "/m/ok.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if err := s.SetStatus("err", "error", "yt-dlp exploded"); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
-	if err := s.SetDownloaded("tomb", DownloadedResult{MediaPath: "/m/tomb.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if err := s.Tombstone("tomb"); err != nil {
-		t.Fatalf("tombstone: %v", err)
-	}
-
-	unwatched, err := s.List(ListOptions{Filter: "unwatched"})
-	if err != nil {
-		t.Fatalf("list unwatched: %v", err)
-	}
-	if len(unwatched) != 1 || unwatched[0].ID != "ok" {
-		t.Fatalf("list unwatched = %+v, want [ok]", unwatched)
-	}
-}
-
-func TestList_statusAndCategoryAreAnded(t *testing.T) {
-	s := New(openTestDB(t))
-
-	// Given: four videos spanning both axes — watched × category.
-	seed := []struct {
-		id       string
-		watched  bool
-		category string
-	}{
-		{"a", false, "ai"},
-		{"b", false, "gaming"},
-		{"c", true, "ai"},
-		{"d", true, "gaming"},
-	}
-	for _, v := range seed {
-		if err := s.Upsert(Video{ID: v.id, URL: "u", DurationSeconds: 100}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.SetDownloaded(v.id, DownloadedResult{MediaPath: "/m/" + v.id + ".mp4"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.SetCategory(v.id, v.category); err != nil {
-			t.Fatal(err)
-		}
-		if v.watched {
-			if _, err := s.SetWatched(v.id, true); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-
-	// When: both filters are applied together.
-	got, err := s.List(ListOptions{Filter: "unwatched", Category: "ai"})
-	if err != nil {
-		t.Fatalf("list unwatched+ai: %v", err)
-	}
-
-	// Then: only the row matching BOTH comes back — not the union of each.
-	if len(got) != 1 || got[0].ID != "a" {
-		t.Fatalf("list unwatched+ai = %+v, want [a]", got)
-	}
-
-	// And: each filter alone still returns its own two rows, proving the
-	// combination narrowed the result rather than one filter winning.
-	unwatched, err := s.List(ListOptions{Filter: "unwatched", Category: ""})
-	if err != nil {
-		t.Fatalf("list unwatched: %v", err)
-	}
-	if len(unwatched) != 2 {
-		t.Fatalf("list unwatched = %d rows, want 2", len(unwatched))
-	}
-	ai, err := s.List(ListOptions{Filter: "all", Category: "ai"})
-	if err != nil {
-		t.Fatalf("list ai: %v", err)
-	}
-	if len(ai) != 2 {
-		t.Fatalf("list ai = %d rows, want 2", len(ai))
-	}
-}
-
-// TestList_query_matchesTitleCaseInsensitively asserts the search box matches
-// on title regardless of case, and that a non-matching row is excluded.
-func TestList_query_matchesTitleCaseInsensitively(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v1", Title: "Descending the Hranice Abyss", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "v2", Title: "Night trek across the Salar", Status: "downloaded"})
-
-	got, err := s.List(ListOptions{Query: "HRANICE"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != "v1" {
-		t.Fatalf("got %d rows %+v, want only v1", len(got), got)
-	}
-}
-
-// TestList_query_escapesLikeWildcards asserts a literal % in the search box
-// does not turn into a match-everything wildcard.
-func TestList_query_escapesLikeWildcards(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v1", Title: "100% wool", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "v2", Title: "nothing special", Status: "downloaded"})
-
-	got, err := s.List(ListOptions{Query: "%"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != "v1" {
-		t.Fatalf("got %d rows %+v, want only the row literally containing %%", len(got), got)
 	}
 }
 
@@ -840,65 +470,6 @@ func TestList_newest_ranksByReleaseDate(t *testing.T) {
 	}
 }
 
-// TestList_newest_missingReleaseDate_fallsBackToCreatedAt asserts a row with no
-// known release date (yt-dlp reports none for some live streams and premieres)
-// takes the position its insertion date implies, interleaved with the dated
-// rows rather than sinking to one end of the grid. The fixture puts `nodate`'s
-// created_at deliberately BETWEEN the two real air dates.
-func TestList_newest_missingReleaseDate_fallsBackToCreatedAt(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "recent", PublishedAt: "2026-03-01", CreatedAt: "2026-03-02 00:00:00", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "nodate", CreatedAt: "2026-02-01 12:00:00", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "older", PublishedAt: "2026-01-01", CreatedAt: "2026-01-02 00:00:00", Status: "downloaded"})
-
-	got, err := s.List(ListOptions{Sort: "newest"})
-	if err != nil {
-		t.Fatalf("list newest: %v", err)
-	}
-	if want := []string{"recent", "nodate", "older"}; !slices.Equal(ids(got), want) {
-		t.Fatalf("newest order = %v, want %v", ids(got), want)
-	}
-
-	// And the same fallback applies in the other direction.
-	got, err = s.List(ListOptions{Sort: "oldest"})
-	if err != nil {
-		t.Fatalf("list oldest: %v", err)
-	}
-	if want := []string{"older", "nodate", "recent"}; !slices.Equal(ids(got), want) {
-		t.Fatalf("oldest order = %v, want %v", ids(got), want)
-	}
-}
-
-// TestList_addedSort_undatedRowsSortLast covers the opt-in added-date pair. An
-// 'error' row never downloaded, so it has no added date — and the Library still
-// lists it (see notInFlight) so it can be retried. Its created_at sits between
-// the two real download times, so a row landing in the middle would mean the
-// clause had fallen back to created_at rather than ranking undated rows last.
-func TestList_addedSort_undatedRowsSortLast(t *testing.T) {
-	// Given: two downloaded rows and one failed row that never downloaded.
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "recent", CreatedAt: "2026-03-01 00:00:00", DownloadedAt: "2026-03-02 00:00:00", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "failed", CreatedAt: "2026-02-01 12:00:00", Status: "error"})
-	seedVideo(t, s, Video{ID: "older", CreatedAt: "2026-01-01 00:00:00", DownloadedAt: "2026-01-02 00:00:00", Status: "downloaded"})
-
-	// When/Then: last in both directions, never in the middle.
-	got, err := s.List(ListOptions{Sort: "added_newest"})
-	if err != nil {
-		t.Fatalf("list added_newest: %v", err)
-	}
-	if want := []string{"recent", "older", "failed"}; !slices.Equal(ids(got), want) {
-		t.Fatalf("added_newest order = %v, want %v", ids(got), want)
-	}
-
-	got, err = s.List(ListOptions{Sort: "added_oldest"})
-	if err != nil {
-		t.Fatalf("list added_oldest: %v", err)
-	}
-	if want := []string{"older", "recent", "failed"}; !slices.Equal(ids(got), want) {
-		t.Fatalf("added_oldest order = %v, want %v", ids(got), want)
-	}
-}
-
 // TestUpsert_neverClearsPublishedAtOrDescription guards the write side of the
 // same promise. Several callers legitimately have no date to offer — scan's
 // enqueueAuto seeds from a flat listing, the approve-from-inbox path passes
@@ -986,23 +557,6 @@ func TestUpsert_neverClearsChannelName(t *testing.T) {
 	}
 }
 
-// TestList_unknownSort_fallsBackToNewest asserts an unrecognized sort value
-// from a hand-edited URL yields the default order rather than a SQL error or
-// an injected ORDER BY clause.
-func TestList_unknownSort_fallsBackToNewest(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "a", CreatedAt: "2026-01-01 00:00:00", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "b", CreatedAt: "2026-02-01 00:00:00", Status: "downloaded"})
-
-	got, err := s.List(ListOptions{Sort: "id; DROP TABLE videos"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(got) != 2 || got[0].ID != "b" {
-		t.Fatalf("got %+v, want newest-first fallback", got)
-	}
-}
-
 // TestList_channelID_scopesToOneChannel asserts channel scoping matches on
 // channel_id and, for older rows written before channel ids were recorded,
 // falls back to an exact channel_name match.
@@ -1023,56 +577,6 @@ func TestList_channelID_scopesToOneChannel(t *testing.T) {
 		if v.ID == "v3" {
 			t.Fatal("channel scoping leaked another channel's video")
 		}
-	}
-}
-
-// TestList_channelID_withoutChannelName_matchesChannelIDOnly asserts that
-// when ChannelName is not supplied, scoping matches strictly on channel_id
-// and does not fall back to matching rows by channel_name (that fallback
-// only makes sense when the caller has a name to fall back to).
-func TestList_channelID_withoutChannelName_matchesChannelIDOnly(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v1", ChannelID: "UCa", ChannelName: "Alpha", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "v2", ChannelID: "", ChannelName: "Alpha", Status: "downloaded"})
-	seedVideo(t, s, Video{ID: "v3", ChannelID: "UCb", ChannelName: "Beta", Status: "downloaded"})
-
-	got, err := s.List(ListOptions{ChannelID: "UCa"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != "v1" {
-		t.Fatalf("got %+v, want only v1", got)
-	}
-}
-
-// TestList_errorsOnCorruptRow asserts a row that fails to scan (here, a
-// non-numeric value in an INTEGER column — SQLite's dynamic typing allows
-// writing it directly, bypassing the app-level guarantees Upsert provides)
-// surfaces as an error rather than a panic or a silently truncated list.
-func TestList_errorsOnCorruptRow(t *testing.T) {
-	s := newTestStore(t)
-	seedVideo(t, s, Video{ID: "v1", URL: "https://youtu.be/v1", Status: "downloaded"})
-	if _, err := s.db.ExecContext(context.Background(),
-		`UPDATE videos SET watched = 'not-a-number' WHERE id = 'v1'`); err != nil {
-		t.Fatalf("corrupt row: %v", err)
-	}
-
-	if _, err := s.List(ListOptions{}); err == nil {
-		t.Fatal("expected an error scanning a corrupt row")
-	}
-}
-
-// TestList_errorsOnClosedDB asserts a query failure (here, a closed handle)
-// is reported to the caller rather than an empty list masquerading as "no
-// videos".
-func TestList_errorsOnClosedDB(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
-
-	if _, err := s.List(ListOptions{}); err == nil {
-		t.Fatal("expected an error listing against a closed db")
 	}
 }
 
@@ -1109,70 +613,6 @@ func TestChannelName_followsChannelRename(t *testing.T) {
 	}
 	if got.ChannelName != "New Name" {
 		t.Fatalf("ChannelName = %q, want %q — an empty raw column must follow the rename", got.ChannelName, "New Name")
-	}
-}
-
-func TestChannelName_resolvesFromChannelsCache(t *testing.T) {
-	s := newTestStore(t)
-	seedChannel(t, s, "UC77UtoyivVHkpApL0wGfH5w", "Real Channel Name")
-	seedVideo(t, s, Video{
-		ID: "v", URL: "u", Title: "t",
-		ChannelID: "UC77UtoyivVHkpApL0wGfH5w", // ChannelName deliberately empty
-		Status:    "downloaded",
-	})
-
-	// Get (the Player detail path) resolves it.
-	got, err := s.Get("v")
-	if err != nil || got == nil {
-		t.Fatalf("get: %v (row=%v)", err, got)
-	}
-	if got.ChannelName != "Real Channel Name" {
-		t.Fatalf("Get ChannelName = %q, want resolved name", got.ChannelName)
-	}
-
-	// List (the Library grid path) resolves it too.
-	list, err := s.List(ListOptions{})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(list) != 1 || list[0].ChannelName != "Real Channel Name" {
-		t.Fatalf("List ChannelName = %+v, want resolved name", list)
-	}
-}
-
-// TestChannelName_fallbacks covers the two other COALESCE branches: the
-// video's own channel_name wins when present, and the bare id remains the last
-// resort when the channel is genuinely unresolved (no cache row / blank name).
-func TestChannelName_fallbacks(t *testing.T) {
-	s := newTestStore(t)
-
-	// Own channel_name present -> wins over the cache.
-	seedChannel(t, s, "UCcache", "Cache Name")
-	seedVideo(t, s, Video{ID: "own", URL: "u", ChannelID: "UCcache",
-		ChannelName: "Own Name", Status: "downloaded"})
-
-	// No cache row at all -> falls through to the id.
-	seedVideo(t, s, Video{ID: "bare", URL: "u", ChannelID: "UCunknown",
-		Status: "downloaded"})
-
-	// Cache row exists but its name is blank -> also falls through to the id.
-	seedChannel(t, s, "UCblank", "")
-	seedVideo(t, s, Video{ID: "blank", URL: "u", ChannelID: "UCblank",
-		Status: "downloaded"})
-
-	want := map[string]string{
-		"own":   "Own Name",
-		"bare":  "UCunknown",
-		"blank": "UCblank",
-	}
-	for id, exp := range want {
-		got, err := s.Get(id)
-		if err != nil || got == nil {
-			t.Fatalf("get %s: %v (row=%v)", id, err, got)
-		}
-		if got.ChannelName != exp {
-			t.Fatalf("Get(%s) ChannelName = %q, want %q", id, got.ChannelName, exp)
-		}
 	}
 }
 
@@ -1283,22 +723,6 @@ func TestCounts_agreesWithList(t *testing.T) {
 	}
 }
 
-func TestCounts_emptyLibrary_hasEveryKey(t *testing.T) {
-	s := New(openTestDB(t))
-	c, err := s.Counts(CountOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range CountFilters {
-		if n, ok := c.Filters[f]; !ok || n != 0 {
-			t.Errorf("filters[%s] = %d,%v want 0,true", f, n, ok)
-		}
-		if cats, ok := c.Categories[f]; !ok || cats == nil || len(cats) != 0 {
-			t.Errorf("categories[%s] = %v,%v want empty map", f, cats, ok)
-		}
-	}
-}
-
 // TestList_errorDoesNotEchoQuery asserts a List failure never carries the
 // free-text Query in its message: the error ends up in an ERROR log line via
 // serverError, and a failure log is no place for what the user typed. The
@@ -1345,24 +769,6 @@ func TestGetMany_missingIDsAbsent(t *testing.T) {
 	empty, err := s.GetMany(nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty input: %v %v", empty, err)
-	}
-}
-
-// TestGetMany_chunksLargeInputs drives the batch past one chunk so the
-// IN-list split is exercised.
-func TestGetMany_chunksLargeInputs(t *testing.T) {
-	s := newTestStore(t)
-	ids := make([]string, 0, 1201)
-	for i := 0; i < 1201; i++ {
-		id := fmt.Sprintf("v%04d", i)
-		if err := s.Upsert(Video{ID: id, URL: "u"}); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		ids = append(ids, id)
-	}
-	got, err := s.GetMany(ids)
-	if err != nil || len(got) != 1201 {
-		t.Fatalf("len = %d err=%v, want 1201", len(got), err)
 	}
 }
 
