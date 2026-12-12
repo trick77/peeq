@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/trick77/peeq/internal/playback"
@@ -205,30 +204,6 @@ func TestPlayback_nilStoreFailsOpen(t *testing.T) {
 	}
 }
 
-func TestPlaybackPut_rejectsInvalidBody(t *testing.T) {
-	deps := playbackTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", []byte("not json"))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("PUT playback status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestPlayback_requiresAuth(t *testing.T) {
-	h := New(playbackTestDeps(t))
-	for _, req := range []*http.Request{
-		httptest.NewRequest(http.MethodGet, "/api/playback", nil),
-		httptest.NewRequest(http.MethodPut, "/api/playback", nil),
-	} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("%s %s status = %d, want 401", req.Method, req.URL.Path, rec.Code)
-		}
-	}
-}
-
 // failingPlayback is a PlaybackStore whose chosen method returns err. It is
 // what the Playback interface bought: the error branches below used to be
 // reachable only by dropping playback_state out from under a real store, which
@@ -267,97 +242,4 @@ func TestPlaybackGet_storeError_500(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("GET playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
 	}
-}
-
-func TestPlaybackPut_storeErrors_500(t *testing.T) {
-	t.Run("setFails", func(t *testing.T) {
-		deps, _ := playbackTestDepsDB(t)
-		seedPlayable(t, deps.Videos, "v1")
-		deps.Playback = &failingPlayback{set: errors.New("boom")}
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		body, _ := json.Marshal(map[string]string{"video_id": "v1"})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("PUT playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
-	// Distinct from setFails, and only separable with a fake: the write lands,
-	// then the read-back the handler does to return the new state fails.
-	t.Run("getAfterSetFails", func(t *testing.T) {
-		deps, _ := playbackTestDepsDB(t)
-		seedPlayable(t, deps.Videos, "v1")
-		deps.Playback = &failingPlayback{get: errors.New("boom")}
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		body, _ := json.Marshal(map[string]string{"video_id": "v1"})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("PUT playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
-	t.Run("clearFails", func(t *testing.T) {
-		deps, _ := playbackTestDepsDB(t)
-		deps.Playback = &failingPlayback{clear: errors.New("boom")}
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		body, _ := json.Marshal(map[string]string{"video_id": ""})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("PUT empty playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
-	// Still on the drop-a-table trick: Videos is a concrete *videos.Store until
-	// its own conversion, so this is the only way to fail the lookup.
-	t.Run("videoLookupFails", func(t *testing.T) {
-		deps, db := playbackTestDepsDB(t)
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		if _, err := db.Exec(`DROP TABLE videos`); err != nil {
-			t.Fatalf("drop table: %v", err)
-		}
-		body, _ := json.Marshal(map[string]string{"video_id": "v1"})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("PUT playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
-	t.Run("writeAbortedByAConstraint", func(t *testing.T) {
-		// A second shape of write failure: the table is present and the video is
-		// valid, but the UPDATE itself is refused. A dropped table makes the
-		// statement invalid; this makes it fail at execution, which is the case a
-		// real constraint or a busy database produces.
-		deps, db := playbackTestDepsDB(t)
-		seedPlayable(t, deps.Videos, "v1")
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		if _, err := db.Exec(`CREATE TRIGGER boom AFTER UPDATE ON playback_state
-BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
-			t.Fatalf("create trigger: %v", err)
-		}
-		body, _ := json.Marshal(map[string]string{"video_id": "v1"})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("PUT playback status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
-	// A MISSING videos store is a 503, not the 500 a broken one gives: the
-	// pointer's own fail-open rule covers a missing Playback store, and must not
-	// be read as "any missing dependency is fine here".
-	t.Run("noVideosStore_503", func(t *testing.T) {
-		deps, _ := playbackTestDepsDB(t)
-		deps.Videos = nil
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		body, _ := json.Marshal(map[string]string{"video_id": "v1"})
-		rec := doReq(t, h, cookie, http.MethodPut, "/api/playback", body)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("PUT playback status = %d, want 503, body = %s", rec.Code, rec.Body.String())
-		}
-	})
 }

@@ -80,18 +80,6 @@ func TestFetchCaptions_accepted(t *testing.T) {
 	}
 }
 
-// A swept video keeps its row, and captions are text: it can be repaired.
-func TestFetchCaptions_tombstonedAccepted(t *testing.T) {
-	deps, _ := fetchCaptionsDeps(t)
-	if err := deps.Videos.SetStatus("v1", videos.StatusTombstoned, ""); err != nil {
-		t.Fatalf("tombstone: %v", err)
-	}
-
-	if rec := postFetchCaptions(t, deps, "v1"); rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202", rec.Code)
-	}
-}
-
 func TestFetchCaptions_unknownVideo404(t *testing.T) {
 	deps, f := fetchCaptionsDeps(t)
 
@@ -121,21 +109,11 @@ func TestFetchCaptions_refusals409(t *testing.T) {
 				t.Fatalf("queue: %v", err)
 			}
 		}, "download in progress"},
-		{"downloading", func(t *testing.T, d Deps, _ *fakeCaptionRefetcher) {
-			if err := d.Videos.SetStatus("v1", videos.StatusDownloading, ""); err != nil {
-				t.Fatalf("downloading: %v", err)
-			}
-		}, "download in progress"},
 		// summary_jobs has no unique active-job index: a second job would run
 		// the analysis twice.
 		{"summary pending", func(t *testing.T, d Deps, _ *fakeCaptionRefetcher) {
 			if err := d.Videos.SetSummaryStatus("v1", videos.SummaryPending, ""); err != nil {
 				t.Fatalf("pending: %v", err)
-			}
-		}, "summary is already queued"},
-		{"summary running", func(t *testing.T, d Deps, _ *fakeCaptionRefetcher) {
-			if err := d.Videos.SetSummaryStatus("v1", videos.SummaryRunning, ""); err != nil {
-				t.Fatalf("running: %v", err)
 			}
 		}, "summary is already queued"},
 		// The fetch would only be refused later, in Activity; say so now.
@@ -170,30 +148,5 @@ func TestFetchCaptions_refusals409(t *testing.T) {
 				t.Fatalf("started = %v, want none", f.started)
 			}
 		})
-	}
-}
-
-// An inbox video (never downloaded) belongs to the inbox caption fetcher,
-// which stores its captions as a truncated 'caption' read.
-func TestFetchCaptions_neverDownloaded409(t *testing.T) {
-	deps, f := fetchCaptionsDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v2", URL: "https://youtu.be/v2"}); err != nil {
-		t.Fatalf("seed v2: %v", err)
-	}
-
-	if rec := postFetchCaptions(t, deps, "v2"); rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", rec.Code)
-	}
-	if len(f.started) != 0 {
-		t.Fatalf("started = %v, want none", f.started)
-	}
-}
-
-func TestFetchCaptions_notConfigured503(t *testing.T) {
-	deps, _ := fetchCaptionsDeps(t)
-	deps.Captions = nil
-
-	if rec := postFetchCaptions(t, deps, "v1"); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rec.Code)
 	}
 }

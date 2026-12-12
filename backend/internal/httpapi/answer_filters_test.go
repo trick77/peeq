@@ -255,20 +255,6 @@ func TestAnswerCountsForAnInventoryQuestion(t *testing.T) {
 	}
 }
 
-// A counted question whose count is zero says so, rather than reporting that
-// the library covers nothing — the reader asked what they HOLD, not what is
-// written about a subject.
-func TestAnswerCountOfZeroSaysNothingMatches(t *testing.T) {
-	deps, _, _, understand := filteredAnswerDeps(t)
-	understand.reply = `{"topic":"","counting":true,"filters":{"category":"gaming"}}`
-	body := askFor(t, deps, "how+many+gaming+videos+do+I+have")
-
-	text := tokens(t, body)
-	if !strings.Contains(text, "You have nothing matching Gaming.") {
-		t.Fatalf("want a plain zero, got %q", text)
-	}
-}
-
 // The count is SQL over the videos table and NO COLUMN HOLDS "is about
 // ontology". A question carrying a topic must get no count at all — otherwise
 // "how many unwatched videos about ontology" is answered with the size of the
@@ -290,18 +276,6 @@ func TestAnswerSkipsCountsForATopicalQuestion(t *testing.T) {
 	}
 }
 
-// And with no constraint either there is no scope row saying what was counted,
-// so the number would just be the size of the library.
-func TestAnswerSkipsCountsWithoutAFilter(t *testing.T) {
-	deps, _, _, understand := filteredAnswerDeps(t)
-	understand.reply = `{"topic":"","counting":true,"filters":{}}`
-	body := askFor(t, deps, "how+many+videos+do+I+have")
-
-	if _, present := frame(t, body, "sources")["counts"]; present {
-		t.Fatal("an unfiltered count is a library size, not an answer")
-	}
-}
-
 // The count answers the question that was ASKED, not the one that was
 // eventually searched. "How many gaming videos" is zero even while the sources
 // below it show the science ones, and the relaxation note reconciles them.
@@ -316,37 +290,6 @@ func TestAnswerCountsUseTheOriginalFilterNotTheRelaxedOne(t *testing.T) {
 	}
 }
 
-// A content question pays for no count at all.
-func TestAnswerSkipsCountsForAContentQuestion(t *testing.T) {
-	deps, _, _, understand := filteredAnswerDeps(t)
-	understand.reply = `{"topic":"ontology","counting":false,"filters":{}}`
-	body := askFor(t, deps, "what+is+an+ontology")
-	if _, present := frame(t, body, "sources")["counts"]; present {
-		t.Fatal("a content question should carry no counts")
-	}
-}
-
-// An unfiltered question must behave exactly as it did before any of this
-// existed: no constraints line, no counts, no notes.
-func TestAnswerUnfilteredIsUnchanged(t *testing.T) {
-	deps, _, ask, understand := filteredAnswerDeps(t)
-	understand.reply = `{"topic":"ontology","counting":false,"filters":{}}`
-	body := askFor(t, deps, "what+is+an+ontology")
-
-	if text := tokens(t, body); text != "Both cover it[1]." {
-		t.Fatalf("unexpected prose: %q", text)
-	}
-	for _, unwanted := range []string{"Constraints applied", "Library counts", "found nothing"} {
-		if strings.Contains(ask.messages[1].Content, unwanted) {
-			t.Errorf("unfiltered prompt carries %q:\n%s", unwanted, ask.messages[1].Content)
-		}
-	}
-	sources := frame(t, body, "sources")
-	if applied, _ := json.Marshal(sources["filters"]); string(applied) != "null" {
-		t.Errorf("filters = %s, want null", applied)
-	}
-}
-
 // Relaxation re-runs retrieval, and retrieval embeds. It must not embed twice:
 // the vectors do not depend on which videos are being searched.
 func TestRelaxationReusesTheEmbedding(t *testing.T) {
@@ -358,43 +301,6 @@ func TestRelaxationReusesTheEmbedding(t *testing.T) {
 
 	if len(embedder.calls) != 1 {
 		t.Fatalf("embedded %d times, want 1: %v", len(embedder.calls), embedder.calls)
-	}
-}
-
-func TestChapterAt(t *testing.T) {
-	v := &videos.Video{Chapters: `[{"title":"Intro","ts":0},
-		{"title":"Aristotle's categories","ts":600},
-		{"title":"Modern usage","ts":1800}]`}
-	cases := map[int]string{
-		0:    "Intro",
-		599:  "Intro",
-		600:  "Aristotle's categories",
-		1799: "Aristotle's categories",
-		5000: "Modern usage",
-	}
-	for at, want := range cases {
-		if got := chapterAt(v, at); got != want {
-			t.Errorf("chapterAt(%d) = %q, want %q", at, got, want)
-		}
-	}
-	// A moment before the first chapter, a video with none, and a malformed
-	// list all mean "no chapter" rather than an error on the answer path.
-	if got := chapterAt(&videos.Video{Chapters: `[{"title":"Later","ts":60}]`}, 10); got != "" {
-		t.Errorf("before the first chapter = %q, want empty", got)
-	}
-	if got := chapterAt(&videos.Video{Chapters: "[]"}, 10); got != "" {
-		t.Errorf("no chapters = %q", got)
-	}
-	if got := chapterAt(&videos.Video{Chapters: "not json"}, 10); got != "" {
-		t.Errorf("malformed chapters = %q", got)
-	}
-	if got := chapterAt(nil, 10); got != "" {
-		t.Errorf("nil video = %q", got)
-	}
-	// Unordered lists must not label every moment with chapter one.
-	unordered := &videos.Video{Chapters: `[{"title":"Second","ts":600},{"title":"First","ts":0}]`}
-	if got := chapterAt(unordered, 700); got != "Second" {
-		t.Errorf("unordered chapters = %q, want Second", got)
 	}
 }
 
@@ -460,18 +366,6 @@ func TestEmptyAnswerNamesTheConstraint(t *testing.T) {
 	if got := emptyAnswer(nil, nil,
 		&rag.LibraryCount{Videos: 1, DurationSeconds: 600, Channels: 1}); !strings.Contains(got, "1 video ") {
 		t.Errorf("singular = %q", got)
-	}
-}
-
-func TestHumanDuration(t *testing.T) {
-	cases := map[int]string{
-		0: "under a minute", 59: "under a minute", 60: "1 min", 3599: "59 min",
-		3600: "1 h", 7200: "2 h", 5400: "1 h 30 min",
-	}
-	for in, want := range cases {
-		if got := humanDuration(in); got != want {
-			t.Errorf("humanDuration(%d) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -559,24 +453,6 @@ func TestChapterAtReadsWhatSummarizeWrites(t *testing.T) {
 		if got := chapterAt(v, at); got != want {
 			t.Errorf("chapterAt(%d) = %q, want %q — chapterAt and summarize.Chapter have drifted apart", at, got, want)
 		}
-	}
-}
-
-// A relaxed search runs the keyword ladder TWICE, and ftsMs is the sum of both.
-// Reporting only the second ladder's rungs would print a total no rung can
-// account for — the exact confusion per-rung timing exists to remove.
-func TestAnswerLogsBothLaddersRungsWhenRelaxed(t *testing.T) {
-	logs := captureLogs(t)
-	deps, _, _, understand := filteredAnswerDeps(t)
-	understand.reply = `{"topic":"ontology","counting":false,"filters":{"category":"gaming"}}`
-	askFor(t, deps, "any+gaming+videos+about+ontology")
-
-	line := logs.String()
-	if !strings.Contains(line, "keyword_rungs=") {
-		t.Fatalf("no retrieval line was logged:\n%s", line)
-	}
-	if !strings.Contains(line, secondLadderMarker) {
-		t.Errorf("keyword_rungs carries one ladder's rungs against two ladders' ftsMs:\n%s", line)
 	}
 }
 

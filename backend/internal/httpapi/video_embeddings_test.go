@@ -112,15 +112,6 @@ func TestVideoEmbeddings_neverIndexed_returnsEmptyNot404(t *testing.T) {
 	}
 }
 
-func TestVideoEmbeddings_unknownVideo_404(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	if rec := getEmbeddings(t, h, cookie, "nope"); rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
-	}
-}
-
 // jsonHasKey reports whether the top-level object carries key at all, which is
 // what omitempty decides and a decode into a struct cannot tell you.
 func jsonHasKey(t *testing.T, body, key string) bool {

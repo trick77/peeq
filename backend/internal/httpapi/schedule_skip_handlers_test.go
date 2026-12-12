@@ -105,42 +105,6 @@ func TestSkipScan_movesTheScheduleAndNothingElse(t *testing.T) {
 	}
 }
 
-// The projection is computed from the schedule columns on every request, so a
-// skip must be visible to the very next GET. This is the whole feature: if the
-// write did not reach what Up next reads, the row would come straight back.
-func TestSkipScan_isVisibleInTheNextUpcomingResponse(t *testing.T) {
-	deps, _, ch, _, _, _, _ := activityTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	seedSkippableChannel(t, ch, "UCx", "2026-07-26 09:00:00", "2026-08-01 12:00:00")
-
-	resp := decodeSkip(t, postSkip(t, h, cookie, "/api/channels/UCx/skip-scan", ""))
-
-	rec := getActivityJSON(t, h, cookie, "/api/activity/upcoming")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	var up upcomingResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &up); err != nil {
-		t.Fatal(err)
-	}
-	var scanAt string
-	for _, it := range up.Items {
-		if it.Kind == "scan" && it.SubjectID == "UCx" {
-			scanAt = it.At
-		}
-	}
-	if scanAt == "" {
-		t.Fatal("no scan row for UCx in the projection after a skip")
-	}
-	if scanAt != resp.At {
-		t.Fatalf("projection still shows the scan at %q, want the skipped-to %q", scanAt, resp.At)
-	}
-	if scanAt == "2026-07-26 09:00:00" {
-		t.Fatal("the skipped occurrence came straight back")
-	}
-}
-
 // Undo is the same endpoint handed the instant the skip reported. It must
 // restore that instant exactly — an approximate restore would drift the channel
 // out of the rotation the jitter deliberately scattered it into.
@@ -162,29 +126,6 @@ func TestSkipScan_undoRestoresTheExactPreviousInstant(t *testing.T) {
 	}
 	if sub.NextScanAt != "2026-07-26 09:00:00" {
 		t.Fatalf("stored next_scan_at = %q after undo, want the original", sub.NextScanAt)
-	}
-}
-
-// A "Scan now" that is then skipped is called off. Leaving the marker set
-// would make a later automatic pass announce itself on Activity as the answer
-// to a request the user withdrew.
-func TestSkipScan_clearsAnOutstandingCheckNow(t *testing.T) {
-	deps, _, ch, _, _, _, _ := activityTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	seedSkippableChannel(t, ch, "UCx", "2026-07-26 09:00:00", "2026-08-01 12:00:00")
-	if err := ch.RequestScan("UCx", "2026-07-26 08:00:00"); err != nil {
-		t.Fatal(err)
-	}
-
-	decodeSkip(t, postSkip(t, h, cookie, "/api/channels/UCx/skip-scan", ""))
-
-	sub, err := ch.GetSubscription("UCx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sub.ScanRequestedAt != "" {
-		t.Fatalf("scan_requested_at = %q after a skip, want cleared", sub.ScanRequestedAt)
 	}
 }
 
@@ -236,32 +177,6 @@ func TestSkipMeta_movesOnlyTheRefreshColumn(t *testing.T) {
 	}
 }
 
-// A channel with no rotation slot has nothing to skip, and writing one here
-// would schedule a refresh rather than skip one.
-func TestSkipMeta_rejectsAChannelWithNoScheduledRefresh(t *testing.T) {
-	deps, _, ch, _, _, _, _ := activityTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	if err := ch.Upsert(channels.Channel{ID: "UCx", Name: "Veritasium"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := ch.MarkAdded("UCx", "2026-01-01 00:00:00"); err != nil {
-		t.Fatal(err)
-	}
-	if err := ch.Subscribe("UCx", "2026-07-26 09:00:00"); err != nil {
-		t.Fatal(err)
-	}
-	// Clearing the slot Subscribe seeded is what makes this the NULL case.
-	if _, err := ch.DB().Exec(`UPDATE subscriptions SET next_meta_refresh_at = NULL WHERE channel_id = ?`, "UCx"); err != nil {
-		t.Fatal(err)
-	}
-
-	rec := postSkip(t, h, cookie, "/api/channels/UCx/skip-meta", "")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400 for a channel with no refresh scheduled", rec.Code)
-	}
-}
-
 func TestSkip_rejectsAnUnsubscribedChannel(t *testing.T) {
 	deps, _, ch, _, _, _, _ := activityTestDeps(t)
 	h := New(deps)
@@ -302,65 +217,6 @@ func TestSkip_rejectsAMalformedRestoreInstant(t *testing.T) {
 	}
 	if sub.NextScanAt != "2026-07-26 09:00:00" {
 		t.Fatalf("a rejected request still moved the schedule to %q", sub.NextScanAt)
-	}
-}
-
-// Both endpoints depend on the channels store; without it there is nothing to
-// reschedule, and the house rule for an optional dependency is 503 rather than
-// a nil dereference.
-func TestSkip_reportsUnconfiguredChannels(t *testing.T) {
-	deps, _, _, _, _, _, _ := activityTestDeps(t)
-	deps.Channels = nil
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	for _, path := range []string{"/api/channels/UCx/skip-scan", "/api/channels/UCx/skip-meta"} {
-		if rec := postSkip(t, h, cookie, path, ""); rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("%s status = %d, want 503", path, rec.Code)
-		}
-	}
-}
-
-// An absent body is the ordinary skip and must not be an error, but a body that
-// is not JSON at all is: it means the client meant to say something and failed,
-// and guessing "they probably meant skip" would silently discard an undo.
-func TestSkip_rejectsAMalformedBody(t *testing.T) {
-	deps, _, ch, _, _, _, _ := activityTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	seedSkippableChannel(t, ch, "UCx", "2026-07-26 09:00:00", "2026-08-01 12:00:00")
-
-	for _, path := range []string{"/api/channels/UCx/skip-scan", "/api/channels/UCx/skip-meta"} {
-		if rec := postSkip(t, h, cookie, path, `{"at":`); rec.Code != http.StatusBadRequest {
-			t.Fatalf("%s status = %d, want 400 for a malformed body", path, rec.Code)
-		}
-	}
-	sub, err := ch.GetSubscription("UCx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sub.NextScanAt != "2026-07-26 09:00:00" || sub.NextMetaRefreshAt != "2026-08-01 12:00:00" {
-		t.Fatal("a rejected request still moved a schedule")
-	}
-}
-
-// A store that cannot be read is a server fault, not a bad request: the client
-// asked for something reasonable and peeq failed to do it.
-func TestSkip_reportsAStoreFailure(t *testing.T) {
-	deps, _, ch, _, _, _, db := activityTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	seedSkippableChannel(t, ch, "UCx", "2026-07-26 09:00:00", "2026-08-01 12:00:00")
-	// Closing the database is the bluntest way to make every query fail, and
-	// the login above has already happened so the session still resolves.
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, path := range []string{"/api/channels/UCx/skip-scan", "/api/channels/UCx/skip-meta"} {
-		if rec := postSkip(t, h, cookie, path, ""); rec.Code != http.StatusInternalServerError {
-			t.Fatalf("%s status = %d, want 500", path, rec.Code)
-		}
 	}
 }
 

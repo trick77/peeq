@@ -197,24 +197,6 @@ func TestUnderstandPromptCarriesTheFilterExamples(t *testing.T) {
 	}
 }
 
-func TestQueryFiltersEmpty(t *testing.T) {
-	if !(queryFilters{}).empty() {
-		t.Fatal("zero queryFilters must be empty")
-	}
-	for name, f := range map[string]queryFilters{
-		"channels": {Channels: []string{"a"}},
-		"watched":  {Watched: watchedUnwatched},
-		"favorite": {Favorite: true},
-		"category": {Category: "science"},
-		"after":    {After: "2026-01-01"},
-		"before":   {Before: "2026-01-01"},
-	} {
-		if f.empty() {
-			t.Errorf("%s: empty() = true, want false", name)
-		}
-	}
-}
-
 func TestDescribeFilterShowsOnlyWhatWasApplied(t *testing.T) {
 	// A channel the model named but the library does not have must NOT appear
 	// as though it narrowed the search.

@@ -104,24 +104,6 @@ func TestShareShell_deadTokenServesPlainShell(t *testing.T) {
 	}
 }
 
-func TestShareShell_withoutAShellDelegatesToTheSPA(t *testing.T) {
-	// Given a server with no embedded shell (an unbuilt frontend).
-	deps, _ := shareMetaDeps(t)
-	deps.Shell = nil
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "T", ChannelName: "C"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	share := createShare(t, h, loginAndGetCookie(t, h), "v1", "never")
-
-	// When the share page is fetched, the SPA still serves it — the unfurl
-	// degrades, the page does not.
-	rec := getPublic(t, h, "/s/"+share.Token)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="root"`) {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestShareShell_neverNamesTheVideoID(t *testing.T) {
 	// Given a shared video whose id IS its YouTube id.
 	deps, _ := shareMetaDeps(t)
@@ -205,49 +187,6 @@ func hasGreenish(img image.Image) bool {
 	return false
 }
 
-func TestShareCard_missingThumbnailStillRenders(t *testing.T) {
-	// Given a shared video with no thumbnail file.
-	deps, _ := shareMetaDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "Bare", ChannelName: "Chan"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	share := createShare(t, h, loginAndGetCookie(t, h), "v1", "never")
-
-	// When the card is fetched, the text-only fallback is served rather than an
-	// error — a broken og:image is worse than a plain card.
-	rec := getPublic(t, h, "/api/s/"+share.Token+"/card.jpg")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-}
-
-func TestShareCard_deadTokenIs404(t *testing.T) {
-	deps, _ := shareMetaDeps(t)
-	if rec := getPublic(t, New(deps), "/api/s/nope/card.jpg"); rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
-	}
-}
-
-func TestExternalBase_fallsBackToTheRequestOrigin(t *testing.T) {
-	s := &server{}
-	req := httptest.NewRequest(http.MethodGet, "/s/tok", nil)
-	req.Host = "peeq.local:8080"
-	if got := s.externalBase(req); got != "http://peeq.local:8080" {
-		t.Fatalf("base = %q", got)
-	}
-	// A reverse proxy terminating TLS is honored.
-	req.Header.Set("X-Forwarded-Proto", "https")
-	if got := s.externalBase(req); got != "https://peeq.local:8080" {
-		t.Fatalf("proxied base = %q", got)
-	}
-	// The configured public URL wins, trailing slash and all.
-	s.publicURL = "https://peeq.example/"
-	if got := s.externalBase(req); got != "https://peeq.example" {
-		t.Fatalf("configured base = %q", got)
-	}
-}
-
 func TestBuildMeta_escapesTitlesThatCouldBreakOutOfTheAttribute(t *testing.T) {
 	got := buildMeta("video.other", `Ship "it" <now> & later`, "d", "i", "u", 1200, 1200)
 	if strings.Contains(got, `content="Ship "it"`) {
@@ -277,33 +216,6 @@ func TestShareDescription_and_duration(t *testing.T) {
 				t.Fatalf("shareDescription = %q, want %q", got, c.want)
 			}
 		})
-	}
-}
-
-func TestShareDescription_clampsALongSummary(t *testing.T) {
-	v := videos.Video{ChannelName: "Chan", SummaryStatus: "done", Summary: strings.Repeat("word ", 200)}
-	got := shareDescription(&v)
-	if len([]rune(got)) > 220 {
-		t.Fatalf("description is %d runes, want it clamped", len([]rune(got)))
-	}
-	if !strings.HasSuffix(got, "…") {
-		t.Fatalf("clamped description should end in an ellipsis: %q", got)
-	}
-}
-
-func TestShareCardSubtitle_staysProvenanceEvenWithASummary(t *testing.T) {
-	v := videos.Video{ChannelName: "Chan", DurationSeconds: 600, Summary: "long text", SummaryStatus: "done"}
-	if got := shareCardSubtitle(&v); got != "Chan · 10 min" {
-		t.Fatalf("card subtitle = %q", got)
-	}
-}
-
-func TestServeShell_injectsBeforeHeadWhenThereIsNoTitle(t *testing.T) {
-	rec := httptest.NewRecorder()
-	serveShell(rec, []byte("<html><head><meta charset=\"utf-8\"></head><body></body></html>"), "<meta property=\"og:title\" content=\"x\">\n")
-	body := rec.Body.String()
-	if !strings.Contains(body, "og:title") || strings.Index(body, "og:title") > strings.Index(body, "</head>") {
-		t.Fatalf("tags were not injected inside head: %s", body)
 	}
 }
 

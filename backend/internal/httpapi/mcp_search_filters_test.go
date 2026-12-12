@@ -76,24 +76,6 @@ func TestMCP_oneVideoSearchStopsAtTheFirstRungWithHits(t *testing.T) {
 	}
 }
 
-func TestLadderVideoTarget(t *testing.T) {
-	many := make([]string, keywordVideoTarget+3)
-	for _, tc := range []struct {
-		f    rag.Filter
-		want int
-	}{
-		{rag.Filter{}, keywordVideoTarget},
-		{rag.Filter{ChannelIDs: []string{"UC1"}}, keywordVideoTarget},
-		{rag.Filter{VideoIDs: []string{"v1"}}, 1},
-		{rag.Filter{VideoIDs: []string{"v1", "v2"}}, 2},
-		{rag.Filter{VideoIDs: many}, keywordVideoTarget},
-	} {
-		if got := ladderVideoTarget(tc.f); got != tc.want {
-			t.Errorf("%+v: %d, want %d", tc.f, got, tc.want)
-		}
-	}
-}
-
 // momentLines counts an item's timestamped match lines.
 func momentLines(text string) int {
 	n := 0

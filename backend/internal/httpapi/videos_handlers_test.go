@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/jobs"
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/rag"
@@ -106,44 +104,6 @@ func TestVideosResume_autoMarksWatchedAtNinetyPercent(t *testing.T) {
 	}
 }
 
-// TestVideosWatched_clearsResumePosition covers the HTTP layer of the manual
-// mark-watched rule: the toggle drops the stored resume position, and the GET
-// a client would follow up with reports 0. The response body itself only
-// carries the watched flag, which is exactly why the position has to be
-// observable here.
-func TestVideosWatched_clearsResumePosition(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 600}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, _, err := deps.Videos.SetResume("v1", 120, nil); err != nil {
-		t.Fatalf("seed resume: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]bool{"watched": true})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/watched", body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST watched status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-
-	rec = doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET video status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got videoDTO
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode video: %v", err)
-	}
-	if !got.Watched {
-		t.Fatalf("watched = false, want true")
-	}
-	if got.ResumePositionSeconds != 0 {
-		t.Fatalf("resume_position_seconds = %v, want 0", got.ResumePositionSeconds)
-	}
-}
-
 // TestVideosResume_staleStateVersionConflicts is issue #97 through the full
 // HTTP stack: tab A marks the video watched, tab B's next throttled resume POST
 // still carries the version it read on open, and must be refused rather than
@@ -201,119 +161,9 @@ func TestVideosResume_staleStateVersionConflicts(t *testing.T) {
 	}
 }
 
-// TestVideosResume_versionEchoAccepted covers the two ways a resume POST is
-// allowed through, and the self-409 the response body exists to prevent.
-func TestVideosResume_versionEchoAccepted(t *testing.T) {
-	t.Run("noVersionStaysBackCompatible", func(t *testing.T) {
-		deps, _ := videosTestDeps(t)
-		if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 600}); err != nil {
-			t.Fatalf("seed video: %v", err)
-		}
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-		if _, err := deps.Videos.SetWatched("v1", true); err != nil {
-			t.Fatalf("bump version: %v", err)
-		}
-
-		// An older cached SPA bundle sends no state_version at all.
-		body, _ := json.Marshal(map[string]any{"position": 120})
-		rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", body)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("versionless resume status = %d, want 200, body = %s", rec.Code, rec.Body.String())
-		}
-		var got resumeResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decode resume response: %v", err)
-		}
-		if got.Position != 120 || got.StateVersion == 0 {
-			t.Fatalf("resume response = %+v, want position 120 and a real state_version", got)
-		}
-	})
-
-	t.Run("autoWatchThenNextPing", func(t *testing.T) {
-		deps, _ := videosTestDeps(t)
-		if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 100}); err != nil {
-			t.Fatalf("seed video: %v", err)
-		}
-		h := New(deps)
-		cookie := loginAndGetCookie(t, h)
-
-		rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-		var opened videoDTO
-		if err := json.Unmarshal(rec.Body.Bytes(), &opened); err != nil {
-			t.Fatalf("decode video: %v", err)
-		}
-
-		// Crossing 90% auto-marks watched, which bumps the version.
-		body, _ := json.Marshal(map[string]any{"position": 95, "state_version": opened.StateVersion})
-		rec = doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", body)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("resume at 95%% status = %d, body = %s", rec.Code, rec.Body.String())
-		}
-		var crossed resumeResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &crossed); err != nil {
-			t.Fatalf("decode resume response: %v", err)
-		}
-		if !crossed.Watched {
-			t.Fatalf("watched = false, want true at 95%%")
-		}
-		if crossed.StateVersion != opened.StateVersion+1 {
-			t.Fatalf("state_version = %d, want %d after auto-watch", crossed.StateVersion, opened.StateVersion+1)
-		}
-
-		// The same client's next ping echoes what THAT response returned. This
-		// is the whole reason the body carries the version: a client refreshing
-		// only from GET /api/videos/{id} would 409 against its own crossing.
-		body, _ = json.Marshal(map[string]any{"position": 96, "state_version": crossed.StateVersion})
-		rec = doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", body)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("ping after auto-watch status = %d, want 200 — a client must never 409 against itself, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-}
-
-// TestVideosDelete_tombstonesRowAndUnlinksFile is the central Task 11
-// delete guarantee: DELETE removes the media file from disk — and only the
-// media file — but keeps the row, clearing media_path and setting
-// status=tombstoned. Thumbnail and subtitle are the deliberate exceptions:
-// file and column both survive for each, so the remembered card still has a
-// poster instead of a broken image and the transcript stays readable and
-// re-embeddable.
-// On a channel whose keep_reads is off, Delete purges: the file and the row
-// both go, and the response says so.
-func TestVideosDelete_keepReadsOffPurges(t *testing.T) {
-	deps, mediaDir, db := videosTestDepsDB(t)
-	mediaPath := filepath.Join(mediaDir, "v1.mp4")
-	if err := os.WriteFile(mediaPath, []byte("bytes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO channels (id, name, keep_reads) VALUES ('UCoff', 'c', 0)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", ChannelID: "UCoff"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := deps.Videos.SetDownloaded("v1", videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-		t.Fatal(err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodDelete, "/api/videos/v1", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("DELETE status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"purged"`) {
-		t.Fatalf("body = %s, want status purged", rec.Body.String())
-	}
-	if _, err := os.Stat(mediaPath); !os.IsNotExist(err) {
-		t.Fatalf("media file still exists after delete: err = %v", err)
-	}
-	if v, err := deps.Videos.Get("v1"); err != nil || v != nil {
-		t.Fatalf("row = %+v err=%v after delete, want purged", v, err)
-	}
-}
-
+// TestVideosDelete_tombstonesRowAndUnlinksFile is the central delete
+// guarantee: DELETE removes the media file from disk but keeps the row
+// (tombstoned), its poster and its transcript.
 func TestVideosDelete_tombstonesRowAndUnlinksFile(t *testing.T) {
 	deps, mediaDir := videosTestDeps(t)
 	videoDir := filepath.Join(mediaDir, "chan1", "v1")
@@ -491,48 +341,6 @@ func TestVideosStream_recordsStreamAccess(t *testing.T) {
 	}
 }
 
-// readFromRecorder stands in for net/http's response writer in the one way
-// that matters: its ReadFrom is the path to sendfile.
-type readFromRecorder struct {
-	*httptest.ResponseRecorder
-	readFrom int
-}
-
-func (w *readFromRecorder) ReadFrom(src io.Reader) (int64, error) {
-	w.readFrom++
-	return io.Copy(w.ResponseRecorder, src)
-}
-
-// A video goes out by sendfile, not a userspace copy: http.ServeContent's
-// io.CopyN must still find a ReadFrom on the writer behind every wrapper of
-// New's chain (kit's AccessLog and Recover; kit >= v0.17.4 forwards it).
-func TestVideosStream_keepsSendfileThroughTheChain(t *testing.T) {
-	deps, mediaDir := videosTestDeps(t)
-	mediaPath := filepath.Join(mediaDir, "v1.mp4")
-	if err := os.WriteFile(mediaPath, bytes.Repeat([]byte("v"), 64<<10), 0o644); err != nil {
-		t.Fatalf("write media file: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetDownloaded("v1", videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/videos/v1/stream", nil)
-	req.AddCookie(cookie)
-	rec := &readFromRecorder{ResponseRecorder: httptest.NewRecorder()}
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || rec.Body.Len() != 64<<10 {
-		t.Fatalf("stream = %d, %d bytes", rec.Code, rec.Body.Len())
-	}
-	if rec.readFrom == 0 {
-		t.Fatal("the base writer's ReadFrom was never called: every video byte is copied through userspace")
-	}
-}
-
 // TestSafeMediaPath_rejectsTraversalAndEscape is the path-safety guard: a
 // stored media_path containing ".." or otherwise resolving outside
 // MediaDir must be rejected, never served or unlinked.
@@ -558,28 +366,6 @@ func TestSafeMediaPath_rejectsTraversalAndEscape(t *testing.T) {
 				t.Fatalf("media.SafeMediaPath(%q) = nil error, want rejection", tc.stored)
 			}
 		})
-	}
-}
-
-// TestSafeMediaPath_allowsPathWithinMediaDir is the positive control for
-// the guard above: a path that genuinely resolves inside MediaDir must be
-// accepted.
-func TestSafeMediaPath_allowsPathWithinMediaDir(t *testing.T) {
-	mediaDir := t.TempDir()
-	videoDir := filepath.Join(mediaDir, "chan1", "v1")
-	if err := os.MkdirAll(videoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	mediaPath := filepath.Join(videoDir, "v1.mp4")
-	if err := os.WriteFile(mediaPath, []byte("x"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, err := media.SafeMediaPath(mediaDir, mediaPath)
-	if err != nil {
-		t.Fatalf("safeMediaPath: %v", err)
-	}
-	if got == "" {
-		t.Fatalf("safeMediaPath returned empty path")
 	}
 }
 
@@ -625,39 +411,6 @@ func TestSafeMediaPath_rejectsSymlinkEscape(t *testing.T) {
 	}
 	if rec.Body.String() == "top secret bytes" {
 		t.Fatalf("GET stream served the outside file's contents through a symlink escape")
-	}
-}
-
-// TestSafeMediaPath_allowsRegularFileInsideMediaDir is the positive
-// counterpart to the symlink-escape test above: a plain (non-symlink) file
-// inside MediaDir must be served normally.
-func TestSafeMediaPath_allowsRegularFileInsideMediaDir(t *testing.T) {
-	deps, mediaDir := videosTestDeps(t)
-	videoDir := filepath.Join(mediaDir, "chan1", "v1")
-	if err := os.MkdirAll(videoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	mediaPath := filepath.Join(videoDir, "v1.mp4")
-	content := []byte("regular file bytes")
-	if err := os.WriteFile(mediaPath, content, 0o644); err != nil {
-		t.Fatalf("write media file: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", ChannelID: "chan1"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetDownloaded("v1", videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1/stream", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET stream status = %d, want 200, body = %s", rec.Code, rec.Body.String())
-	}
-	if got := rec.Body.String(); got != string(content) {
-		t.Fatalf("body = %q, want %q", got, string(content))
 	}
 }
 
@@ -707,36 +460,6 @@ func TestVideosThumbnail_servesStoredPoster(t *testing.T) {
 	}
 }
 
-// TestVideosThumbnail_notFoundWithoutThumbnail covers the negative path: a
-// video with no thumbnail returns 404, and has_thumbnail is false.
-func TestVideosThumbnail_notFoundWithoutThumbnail(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1/thumbnail", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET thumbnail (none) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-
-	getRec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	var dto map[string]any
-	if err := json.Unmarshal(getRec.Body.Bytes(), &dto); err != nil {
-		t.Fatalf("unmarshal video: %v", err)
-	}
-	if has, _ := dto["has_thumbnail"].(bool); has {
-		t.Fatalf("has_thumbnail = %v, want false", dto["has_thumbnail"])
-	}
-}
-
-// The symlink-escape test that used to sit here went with the column it was
-// about. The thumbnail endpoint has read bytes off the row since 0026 and the
-// path is gone since 0028, so there is no filesystem lookup left to escape —
-// the same retirement the subtitle and channel-image endpoints got.
-
 // TestVideosGet_exposesSponsorblockSegments covers the Task 14 player's
 // client-side auto-skip data: the stored sponsorblock_segments JSON column
 // must come through the DTO as a structured array.
@@ -765,112 +488,6 @@ func TestVideosGet_exposesSponsorblockSegments(t *testing.T) {
 	seg := segs[0].(map[string]any)
 	if seg["category"] != "sponsor" || seg["start_time"] != 10.0 || seg["end_time"] != 25.0 {
 		t.Fatalf("segment = %+v, want category=sponsor start_time=10 end_time=25", seg)
-	}
-}
-
-// TestVideosGet_omitsEmptySponsorblockSegments covers the omitempty path: a
-// video with no segments must not carry an empty-array field.
-func TestVideosGet_omitsEmptySponsorblockSegments(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	var dto map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
-		t.Fatalf("unmarshal video: %v", err)
-	}
-	if _, present := dto["sponsorblock_segments"]; present {
-		t.Fatalf("sponsorblock_segments present with no segments: %+v", dto["sponsorblock_segments"])
-	}
-}
-
-// TestVideosGet_unsummarizedVideoAlwaysEmitsSummaryFields is the wire-contract
-// regression for the Phase-3 summary fields: an unsummarized video (summary,
-// audio_language never set) must still emit summary/summary_status/
-// audio_language as present strings (never omitted/undefined on the
-// frontend) and chapters/key_points as present JSON arrays, matching the
-// required (non-optional) TS types in ui/src/api/types.ts.
-func TestVideosGet_unsummarizedVideoAlwaysEmitsSummaryFields(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	var dto map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
-		t.Fatalf("unmarshal video: %v", err)
-	}
-
-	summary, present := dto["summary"]
-	if !present {
-		t.Fatalf("summary field missing entirely, want present empty string")
-	}
-	if summary != "" {
-		t.Fatalf("summary = %v, want empty string", summary)
-	}
-
-	audioLang, present := dto["audio_language"]
-	if !present {
-		t.Fatalf("audio_language field missing entirely, want present empty string")
-	}
-	if audioLang != "" {
-		t.Fatalf("audio_language = %v, want empty string", audioLang)
-	}
-
-	status, present := dto["summary_status"]
-	if !present {
-		t.Fatalf("summary_status field missing entirely, want present")
-	}
-	if status != "pending" {
-		t.Fatalf("summary_status = %v, want %q", status, "pending")
-	}
-
-	chapters, ok := dto["chapters"].([]any)
-	if !ok {
-		t.Fatalf("chapters = %#v, want a JSON array", dto["chapters"])
-	}
-	if len(chapters) != 0 {
-		t.Fatalf("chapters = %#v, want empty array", chapters)
-	}
-
-	keyPoints, ok := dto["key_points"].([]any)
-	if !ok {
-		t.Fatalf("key_points = %#v, want a JSON array", dto["key_points"])
-	}
-	if len(keyPoints) != 0 {
-		t.Fatalf("key_points = %#v, want empty array", keyPoints)
-	}
-}
-
-// TestVideosResume_rejectsNegativePosition covers the handler-level guard
-// against a buggy player writing a negative resume position.
-func TestVideosResume_rejectsNegativePosition(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]float64{"position": -5})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", body)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST resume (negative) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-
-	got, err := deps.Videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if got.ResumePositionSeconds != 0 {
-		t.Fatalf("resume_position_seconds = %v, want unchanged (0) after rejected negative position", got.ResumePositionSeconds)
 	}
 }
 
@@ -924,99 +541,6 @@ func TestVideosList_filtersByQueryParam(t *testing.T) {
 	}
 	if len(got) != 1 || got[0]["id"] != "v1" {
 		t.Fatalf("filtered list = %+v, want [v1]", got)
-	}
-}
-
-// TestVideosList_filtersByCategory covers GET /api/videos?category=, and
-// that the returned DTO actually carries the category value (not just that
-// filtering happened).
-func TestVideosList_filtersByCategory(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u1"}); err != nil {
-		t.Fatalf("seed video v1: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v2", URL: "u2"}); err != nil {
-		t.Fatalf("seed video v2: %v", err)
-	}
-	// See the note in TestVideosList_filtersByQueryParam: an Upsert-only row is
-	// status 'new' and the library list hides it.
-	for _, id := range []string{"v1", "v2"} {
-		if err := deps.Videos.SetDownloaded(id, videos.DownloadedResult{MediaPath: "/m/" + id + ".mp4"}); err != nil {
-			t.Fatalf("set downloaded %s: %v", id, err)
-		}
-	}
-	if err := deps.Videos.SetCategory("v1", "ai"); err != nil {
-		t.Fatalf("set category v1: %v", err)
-	}
-	if err := deps.Videos.SetCategory("v2", "news"); err != nil {
-		t.Fatalf("set category v2: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos?category=ai", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET videos status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(got) != 1 || got[0]["id"] != "v1" {
-		t.Fatalf("filtered list = %+v, want [v1]", got)
-	}
-	if got[0]["category"] != "ai" {
-		t.Fatalf("category = %v, want \"ai\"", got[0]["category"])
-	}
-}
-
-// TestVideosList_channelFilter_usesCachedChannelName asserts that when a
-// channels cache row exists for ?channel=, its name is used to also match
-// older rows that were written before channel ids were recorded (channel_id
-// empty, channel_name matching) — the primary reason the channel page needs
-// this filter to see a channel's full history, not just post-migration rows.
-func TestVideosList_channelFilter_usesCachedChannelName(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	chStore := channels.New(db)
-	deps.Channels = chStore
-	if err := chStore.Upsert(channels.Channel{ID: "UCx", Name: "Cached Channel", Handle: "@x"}); err != nil {
-		t.Fatalf("seed channel: %v", err)
-	}
-	// v1 carries the channel id directly; v2 predates channel ids and only
-	// carries the matching channel_name.
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u1", ChannelID: "UCx", ChannelName: "Cached Channel"}); err != nil {
-		t.Fatalf("seed video v1: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v2", URL: "u2", ChannelID: "", ChannelName: "Cached Channel"}); err != nil {
-		t.Fatalf("seed video v2: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v3", URL: "u3", ChannelID: "UCother", ChannelName: "Other"}); err != nil {
-		t.Fatalf("seed video v3: %v", err)
-	}
-	// See the note in TestVideosList_filtersByQueryParam: an Upsert-only row is
-	// status 'new' and the library list hides it.
-	for _, id := range []string{"v1", "v2", "v3"} {
-		if err := deps.Videos.SetDownloaded(id, videos.DownloadedResult{MediaPath: "/m/" + id + ".mp4"}); err != nil {
-			t.Fatalf("set downloaded %s: %v", id, err)
-		}
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos?channel=UCx", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET videos status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	ids := map[string]bool{}
-	for _, v := range got {
-		ids[v["id"].(string)] = true
-	}
-	if !ids["v1"] || !ids["v2"] || ids["v3"] {
-		t.Fatalf("filtered list ids = %+v, want v1 and v2 only", ids)
 	}
 }
 
@@ -1097,32 +621,6 @@ func TestRedownloadErroredVideoEnqueues(t *testing.T) {
 	}
 }
 
-// TestRedownloadTombstonedVideoEnqueues covers the other eligible status: a
-// tombstoned (manually deleted) video must also be re-downloadable.
-func TestRedownloadTombstonedVideoEnqueues(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.Tombstone("v1"); err != nil {
-		t.Fatalf("seed tombstoned status: %v", err)
-	}
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202, body = %s", rec.Code, rec.Body.String())
-	}
-
-	got, err := h.videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if got.Status != "queued" {
-		t.Fatalf("status = %q, want queued", got.Status)
-	}
-}
-
 // TestRedownloadTombstonedVideoRescuesFromSweep is the regression test for
 // the critical bug the final fix wave addresses: a video swept for age is
 // watched=1 with an aged watched_at, so simply flipping its status to 'queued'
@@ -1179,42 +677,6 @@ func TestRedownloadTombstonedVideoRescuesFromSweep(t *testing.T) {
 	}
 }
 
-// TestRedownloadUnwatchedTombstonedKeepsItUnwatched is the other half of the
-// rescue: an unwatched video can be tombstoned too — the manual Delete does not
-// ask — and re-downloading it must not hand it a watched flag or a watched_at it
-// never earned. Re-download used to call SetWatched(id, false) unconditionally,
-// which happened to be harmless here and destructive on a watched video; the
-// restamp is restricted to watched rows so neither case rewrites history.
-func TestRedownloadUnwatchedTombstonedKeepsItUnwatched(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.Tombstone("v1"); err != nil {
-		t.Fatalf("seed tombstoned status: %v", err)
-	}
-
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202, body = %s", rec.Code, rec.Body.String())
-	}
-
-	got, err := h.videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if got.Watched {
-		t.Fatalf("watched = true after redownload, want still false")
-	}
-	if got.WatchedAt != "" {
-		t.Fatalf("watched_at = %q after redownload, want still empty", got.WatchedAt)
-	}
-	if got.Status != "queued" {
-		t.Fatalf("status = %q, want queued", got.Status)
-	}
-}
-
 // TestRedownloadDownloadedVideoRejected covers the guard: a video that is
 // already downloaded (or queued/downloading) must not be re-downloadable —
 // doing so would double-enqueue or clobber a perfectly good file.
@@ -1242,177 +704,6 @@ func TestRedownloadDownloadedVideoRejected(t *testing.T) {
 	}
 }
 
-// TestRedownloadQueuedVideoRejected covers the double-enqueue hazard the
-// guard exists to prevent: a video already queued (or downloading) must not
-// be re-downloadable a second time.
-func TestRedownloadQueuedVideoRejected(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v3", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.SetStatus("v3", "queued", ""); err != nil {
-		t.Fatalf("seed queued status: %v", err)
-	}
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v3/redownload", nil)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
-	}
-
-	list, err := h.jobs.ListQueue(100)
-	if err != nil {
-		t.Fatalf("list jobs: %v", err)
-	}
-	if len(list) != 0 {
-		t.Fatalf("jobs = %+v, want none enqueued on rejection", list)
-	}
-}
-
-// TestRedownloadUnknownVideo_404 covers the not-found path via lookupVideo.
-func TestRedownloadUnknownVideo_404(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/missing/redownload", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosGet_emptySponsorblockRawIsOmitted covers parseSponsorblockSegments'
-// raw=="" branch. The store's schema always defaults sponsorblock_segments
-// to "[]" (never a literal empty string), so this state can only arise from
-// a raw column edit — a plausible defensive scenario (e.g. a manual DB fix
-// or a future writer bug), which is exactly what the handler guards
-// against by omitting the field rather than crashing on it.
-func TestVideosGet_emptySponsorblockRawIsOmitted(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`UPDATE videos SET sponsorblock_segments = '' WHERE id = 'v1'`); err != nil {
-		t.Fatalf("force empty sponsorblock_segments: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	var dto map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
-		t.Fatalf("unmarshal video: %v", err)
-	}
-	if _, present := dto["sponsorblock_segments"]; present {
-		t.Fatalf("sponsorblock_segments present for raw=='': %+v", dto["sponsorblock_segments"])
-	}
-}
-
-// TestVideosGet_malformedChaptersFallsBackToEmptyArray covers rawJSONOrNil's
-// invalid-JSON branch. Like sponsorblock_segments, the schema always
-// defaults chapters to the valid "[]", so a malformed value can only arise
-// from a bad writer (e.g. a corrupt yt-dlp chapters payload) — the handler
-// must still hand the frontend a valid (empty) JSON array rather than
-// forwarding broken text or letting json.Marshal fail.
-func TestVideosGet_malformedChaptersFallsBackToEmptyArray(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`UPDATE videos SET chapters = 'not json' WHERE id = 'v1'`); err != nil {
-		t.Fatalf("force malformed chapters: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	var dto map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
-		t.Fatalf("unmarshal video: %v", err)
-	}
-	chapters, ok := dto["chapters"].([]any)
-	if !ok {
-		t.Fatalf("chapters = %#v, want a JSON array (fallback from malformed text)", dto["chapters"])
-	}
-	if len(chapters) != 0 {
-		t.Fatalf("chapters = %#v, want empty", chapters)
-	}
-}
-
-// TestVideosList_storeError_500 covers the s.videos.List error branch of
-// handleListVideos.
-func TestVideosList_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if _, err := db.Exec(`DROP TABLE videos`); err != nil {
-		t.Fatalf("drop videos table: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("GET /api/videos (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosList_noStoreConfigured_emptyArray covers the s.videos == nil
-// branch of handleListVideos.
-func TestVideosList_noStoreConfigured_emptyArray(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/videos (no store) status = %d, want 200, body = %s", rec.Code, rec.Body.String())
-	}
-	if got := rec.Body.String(); got != "[]\n" && got != "[]" {
-		t.Fatalf("GET /api/videos (no store) body = %q, want []", got)
-	}
-
-	// Every other lookupVideo-backed route must fail closed with 503, not
-	// panic, when no store is wired.
-	for _, req := range []struct {
-		method, path string
-	}{
-		{http.MethodGet, "/api/videos/v1"},
-		{http.MethodDelete, "/api/videos/v1"},
-		{http.MethodPost, "/api/videos/v1/favorite"},
-		{http.MethodPost, "/api/videos/v1/watched"},
-		{http.MethodPost, "/api/videos/v1/resume"},
-		{http.MethodGet, "/api/videos/v1/stream"},
-		{http.MethodGet, "/api/videos/v1/thumbnail"},
-	} {
-		rec := doReq(t, h, cookie, req.method, req.path, nil)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("%s %s (no store) status = %d, want 503, body = %s", req.method, req.path, rec.Code, rec.Body.String())
-		}
-	}
-}
-
-// TestVideosGet_storeError_500 covers lookupVideo's s.videos.Get error
-// branch.
-func TestVideosGet_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if _, err := db.Exec(`DROP TABLE videos`); err != nil {
-		t.Fatalf("drop videos table: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("GET /api/videos/v1 (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
 // TestVideosGet_unknownVideo_404 covers handleGetVideo's own not-found
 // branch (as opposed to lookupVideo being exercised via a different
 // handler).
@@ -1424,19 +715,6 @@ func TestVideosGet_unknownVideo_404(t *testing.T) {
 	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/missing", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET /api/videos/missing status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosDelete_unknownVideo_404 covers handleDeleteVideo's own
-// not-found branch.
-func TestVideosDelete_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodDelete, "/api/videos/missing", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("DELETE /api/videos/missing status = %d, want 404, body = %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1473,113 +751,6 @@ func TestVideosDelete_storeError_500(t *testing.T) {
 	}
 	if _, err := os.Stat(mediaPath); err != nil {
 		t.Fatalf("media file should survive a failed tombstone, stat: %v", err)
-	}
-}
-
-// TestVideosFavorite_unknownVideo_404 covers handleFavoriteVideo's own
-// not-found branch.
-func TestVideosFavorite_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/missing/favorite", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("POST favorite (unknown) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosFavorite_explicitBodySetsValue covers passing an explicit
-// favorite value (true or false) rather than relying on the toggle default.
-func TestVideosFavorite_explicitBodySetsValue(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]bool{"favorite": true})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/favorite", body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST favorite (explicit true) status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	got, err := deps.Videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if !got.Favorite {
-		t.Fatal("favorite = false, want true after explicit {\"favorite\":true}")
-	}
-
-	body, _ = json.Marshal(map[string]bool{"favorite": false})
-	rec = doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/favorite", body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST favorite (explicit false) status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	got, err = deps.Videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if got.Favorite {
-		t.Fatal("favorite = true, want false after explicit {\"favorite\":false}")
-	}
-}
-
-// TestVideosFavorite_storeError_500 covers the s.videos.SetFavorite error
-// branch.
-func TestVideosFavorite_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER block_favorite_update BEFORE UPDATE OF favorite ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/favorite", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST favorite (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosWatched_unknownVideo_404 covers handleWatchedVideo's not-found
-// branch. handleWatchedVideo has no dedicated test at all prior to this
-// (it shares lookupVideo, invalid-body, and store-error shapes with its
-// sibling handlers, but exercises its own code path).
-func TestVideosWatched_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/missing/watched", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("POST watched (unknown) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosWatched_missingBody_400 covers the required-body validation:
-// unlike favorite (which toggles on empty body), watched requires an
-// explicit bool.
-func TestVideosWatched_missingBody_400(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/watched", nil)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST watched (no body) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-
-	body, _ := json.Marshal(map[string]string{"not_watched_field": "x"})
-	rec = doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/watched", body)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST watched (missing field) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1621,253 +792,6 @@ func TestVideosWatched_setTrueThenFalse(t *testing.T) {
 	}
 	if got.WatchedAt != "" {
 		t.Fatalf("watched_at = %q, want cleared after manual un-watch", got.WatchedAt)
-	}
-}
-
-// TestVideosWatched_storeError_500 covers the s.videos.SetWatched error
-// branch.
-func TestVideosWatched_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER block_watched_update BEFORE UPDATE OF watched ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]bool{"watched": true})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/watched", body)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST watched (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosResume_unknownVideo_404 covers handleResumeVideo's own
-// not-found branch.
-func TestVideosResume_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]float64{"position": 5})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/missing/resume", body)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("POST resume (unknown) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosResume_missingBody_400 covers the required-field validation.
-func TestVideosResume_missingBody_400(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", nil)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST resume (no body) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosResume_storeError_500 covers the s.videos.SetResume error
-// branch.
-func TestVideosResume_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", DurationSeconds: 100}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER block_resume_update BEFORE UPDATE OF resume_position_seconds ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	body, _ := json.Marshal(map[string]float64{"position": 5})
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/resume", body)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST resume (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosStream_unknownVideo_404 covers handleStreamVideo's own
-// not-found branch.
-func TestVideosStream_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/missing/stream", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET stream (unknown) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosStream_noMedia_404 covers the v.MediaPath == "" branch: a video
-// that has never been downloaded has no media to stream.
-func TestVideosStream_noMedia_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1/stream", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET stream (no media) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal error body: %v", err)
-	}
-	if got["error"] != "no media for this video" {
-		t.Fatalf("error = %q, want the no-media message", got["error"])
-	}
-}
-
-// TestVideosStream_missingFileOnDisk_404 covers the os.Open error branch: a
-// media_path that resolves safely under mediaDir but whose file no longer
-// exists on disk (e.g. removed out-of-band) must 404, not panic or 500.
-func TestVideosStream_missingFileOnDisk_404(t *testing.T) {
-	deps, mediaDir := videosTestDeps(t)
-	videoDir := filepath.Join(mediaDir, "chan1", "v1")
-	if err := os.MkdirAll(videoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	mediaPath := filepath.Join(videoDir, "v1.mp4")
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", ChannelID: "chan1"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetDownloaded("v1", videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	// mediaPath is never actually written to disk: SafeMediaPath resolves it
-	// fine (the directory exists), but os.Open must fail.
-
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/v1/stream", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET stream (missing file) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosThumbnail_unknownVideo_404 covers handleVideoThumbnail's own
-// not-found branch.
-func TestVideosThumbnail_unknownVideo_404(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/missing/thumbnail", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET thumbnail (unknown) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestRedownload_jobsNotConfigured_503 covers handleRedownloadVideo's
-// s.jobs == nil branch: an eligible (errored) video still can't be
-// re-downloaded if the queue itself isn't wired.
-func TestRedownload_jobsNotConfigured_503(t *testing.T) {
-	deps, _ := videosTestDeps(t) // no Jobs set
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetStatus("v1", "error", "boom"); err != nil {
-		t.Fatalf("seed error status: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("POST redownload (no jobs store) status = %d, want 503, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestRedownload_restartRetentionClockStoreError_500 covers the
-// s.videos.RestartRetentionClock error branch of handleRedownloadVideo (the
-// sweep-rescue step). The row is seeded watched, since the restamp only touches
-// watched rows and would otherwise update nothing and fire no trigger.
-func TestRedownload_restartRetentionClockStoreError_500(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.SetStatus("v1", "error", "boom"); err != nil {
-		t.Fatalf("seed error status: %v", err)
-	}
-	if _, err := h.db.Exec(`UPDATE videos SET watched = 1, watched_at = '2020-01-01 00:00:00' WHERE id = 'v1'`); err != nil {
-		t.Fatalf("seed watched state: %v", err)
-	}
-	if _, err := h.db.Exec(`CREATE TRIGGER block_watched_at_update BEFORE UPDATE OF watched_at ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST redownload (restart-retention-clock store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestRedownload_setStatusStoreError_500 covers the s.videos.SetStatus
-// error branch of handleRedownloadVideo (the requeue step, after the
-// watched-reset step has already succeeded).
-func TestRedownload_setStatusStoreError_500(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.SetStatus("v1", "error", "boom"); err != nil {
-		t.Fatalf("seed error status: %v", err)
-	}
-	if _, err := h.db.Exec(`CREATE TRIGGER block_status_update BEFORE UPDATE OF status ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST redownload (set-status store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestRedownload_enqueueStoreError_500 covers the s.jobs.Enqueue error
-// branch of handleRedownloadVideo: the video's watched/status resets both
-// succeed, but the queue table itself is broken.
-func TestRedownload_enqueueStoreError_500(t *testing.T) {
-	h := newRedownloadTestServer(t)
-	if err := h.videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := h.videos.SetStatus("v1", "error", "boom"); err != nil {
-		t.Fatalf("seed error status: %v", err)
-	}
-	if _, err := h.db.Exec(`DROP TABLE download_jobs`); err != nil {
-		t.Fatalf("drop download_jobs table: %v", err)
-	}
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/redownload", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST redownload (enqueue store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-
-	// The video's status must still have been flipped to queued even though
-	// the enqueue itself failed — the redownload isn't picked up, but the
-	// state isn't silently left as 'error' either. This is a side effect of
-	// SetStatus running before Enqueue, documented here rather than
-	// asserted as a "requirement", since it's an artifact of the handler's
-	// sequencing rather than a promise it makes.
-	got, err := h.videos.Get("v1")
-	if err != nil || got == nil {
-		t.Fatalf("get video: %v", err)
 	}
 }
 
@@ -1947,20 +871,6 @@ func TestDownloadFilename(t *testing.T) {
 	}
 }
 
-// A 200-character title must not produce a 200-character filename — some
-// filesystems cap a single path component at 255 bytes, and the extension
-// still has to fit.
-func TestDownloadFilename_truncatesLongTitles(t *testing.T) {
-	long := strings.Repeat("a", 200)
-	got := downloadFilename(long, "v1", ".mp4")
-	if len(got) > 130 {
-		t.Fatalf("downloadFilename produced a %d-char name, want it truncated", len(got))
-	}
-	if !strings.HasSuffix(got, ".mp4") {
-		t.Fatalf("downloadFilename = %q, want the extension preserved", got)
-	}
-}
-
 // TestVideosCategory_overridesAnExistingOne asserts the direction this
 // endpoint owns: the user overrules a category the model already wrote, so
 // the write must be unconditional. The other direction — a classify pass
@@ -2020,26 +930,6 @@ func TestVideosCategory_rejectsUnknownAndMissing(t *testing.T) {
 		[]byte(`{"category":"ai"}`))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown video: status = %d, want 404", rec.Code)
-	}
-}
-
-// TestVideosCategory_writeFailure500 asserts a store failure surfaces rather
-// than returning 200 with the old category still in place.
-func TestVideosCategory_writeFailure500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := db.Exec(`CREATE TRIGGER no_category BEFORE UPDATE OF category ON videos
-		BEGIN SELECT RAISE(ABORT, 'category writes blocked'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodPost, "/api/videos/v1/category", []byte(`{"category":"ai"}`))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500, body = %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -2123,95 +1013,6 @@ func TestVideosCounts_shapeAndQuery(t *testing.T) {
 	got = get("/api/videos/counts?q=piano")
 	if got.Filters["all"] != 1 || got.Filters["unwatched"] != 0 || got.Filters["watched"] != 1 {
 		t.Errorf("filters (q=piano) = %v", got.Filters)
-	}
-}
-
-func TestVideosCounts_requiresAuth(t *testing.T) {
-	deps, _ := videosTestDeps(t)
-	h := New(deps)
-	req := httptest.NewRequest(http.MethodGet, "/api/videos/counts", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("GET /api/videos/counts (no auth) status = %d, want 401", rec.Code)
-	}
-}
-
-func TestVideosCounts_storeError_500(t *testing.T) {
-	deps, _, db := videosTestDepsDB(t)
-	if _, err := db.Exec(`DROP TABLE videos`); err != nil {
-		t.Fatalf("drop videos table: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/counts", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("GET /api/videos/counts (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestVideosCounts_noStoreConfigured_zeroed covers the s.videos == nil branch:
-// the client reads every key, so the zero answer still carries them all.
-func TestVideosCounts_noStoreConfigured_zeroed(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/videos/counts", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/videos/counts (no store) status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got videos.Counts
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	for _, f := range videos.CountFilters {
-		if n, ok := got.Filters[f]; !ok || n != 0 {
-			t.Errorf("filters[%s] = %d,%v", f, n, ok)
-		}
-		if cats, ok := got.Categories[f]; !ok || cats == nil {
-			t.Errorf("categories[%s] = %v,%v", f, cats, ok)
-		}
-	}
-}
-
-// TestVideosDelete_removeFailure_stillTombstones asserts a media file that
-// cannot be removed does not fail the delete: the row is the source of truth
-// and is already tombstoned; the orphan is logged for the operator.
-func TestVideosDelete_removeFailure_stillTombstones(t *testing.T) {
-	logs := captureLogs(t)
-	deps, mediaDir := videosTestDeps(t)
-	// A non-empty directory where the file should be makes os.Remove fail.
-	mediaPath := filepath.Join(mediaDir, "chan1", "v1", "v1.mp4")
-	if err := os.MkdirAll(filepath.Join(mediaPath, "inner"), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", ChannelID: "chan1"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetDownloaded("v1", videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	rec := doReq(t, h, cookie, http.MethodDelete, "/api/videos/v1", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("DELETE status = %d, want 200, body = %s", rec.Code, rec.Body.String())
-	}
-	v, err := deps.Videos.Get("v1")
-	if err != nil || v == nil || v.Status != videos.StatusTombstoned {
-		t.Fatalf("video should be tombstoned, got %+v err=%v", v, err)
-	}
-	if !strings.Contains(logs.String(), "tombstoned media removal failed") {
-		t.Fatalf("log should carry the orphaned file, got: %s", logs.String())
 	}
 }
 

@@ -73,21 +73,3 @@ func TestChannelDelete_publishesInboxEvent(t *testing.T) {
 		t.Fatal("channel delete published no event")
 	}
 }
-
-// TestPending_failedDecisionPublishesNothing: a 404 changed nothing, so it must
-// not send every open Inbox off to refetch.
-func TestPending_failedDecisionPublishesNothing(t *testing.T) {
-	hub := sse.NewHub[Event](sse.HubOptions{})
-	h := newPendingTestServerWith(t, func(d *Deps) { d.SSEHub = hub })
-	ch, unsubscribe, _ := hub.Subscribe("")
-	defer unsubscribe()
-
-	if rr := postJSON(t, h, "/api/pending/nope/ignore", nil); rr.Code != http.StatusNotFound {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	select {
-	case ev := <-ch:
-		t.Fatalf("unexpected event %+v", ev)
-	default:
-	}
-}

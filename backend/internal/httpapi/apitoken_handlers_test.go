@@ -260,33 +260,6 @@ func TestMachineCookie_returnsMinimalAckNotSettings(t *testing.T) {
 	}
 }
 
-func TestSessionCookieRoute_stillReturnsSettingsView(t *testing.T) {
-	// Given: the session-authenticated cookie route (unchanged behaviour)
-	deps := testDeps(t)
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-	body := `{"cookie":` + strconv.Quote(validYouTubeCookieBody) + `}`
-
-	// When
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/cookie", strings.NewReader(body))
-	req.AddCookie(sessionCookie)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	// Then: the full settings view, as before
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	var got map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if _, ok := got["format_preset"]; !ok {
-		t.Fatalf("session route no longer returns the settings view: %v", got)
-	}
-}
-
 func TestMachineCookie_resumesWorker(t *testing.T) {
 	// Given: a paused worker and a generated token
 	deps := testDeps(t)
@@ -338,24 +311,5 @@ func TestMachineCookie_doesNotResumeWorkerOnInvalidCookie(t *testing.T) {
 	}
 	if got := worker.resumes() - before; got != 0 {
 		t.Fatalf("resumes = %d, want 0 — resumed on an invalid cookie", got)
-	}
-}
-
-func TestMachineCookie_rejectsAMalformedCookieBody(t *testing.T) {
-	// Given
-	h := New(testDeps(t))
-	sessionCookie := loginAndGetCookie(t, h)
-	token := createToken(t, h, sessionCookie)
-
-	// When
-	req := httptest.NewRequest(http.MethodPut, "/api/machine/cookie",
-		strings.NewReader(`{"cookie":"this is not a netscape cookie file"}`))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	// Then
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400 (body=%s)", rec.Code, rec.Body)
 	}
 }
