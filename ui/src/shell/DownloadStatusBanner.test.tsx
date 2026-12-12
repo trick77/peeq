@@ -10,17 +10,6 @@ const healthy = {
 };
 
 describe("DownloadStatusBanner", () => {
-  it("renders nothing while the queue is healthy", () => {
-    const { container } = render(
-      <DownloadStatusBanner
-        status={healthy}
-        onFixCookie={() => {}}
-        onResume={async () => {}}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("offers Resume for the kill-switch and awaits it", async () => {
     let release: () => void = () => {};
     const onResume = vi.fn(

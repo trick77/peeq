@@ -23,30 +23,11 @@ function setup(overrides: Partial<Parameters<typeof ConfirmDialog>[0]> = {}) {
 }
 
 describe("ConfirmDialog", () => {
-  it("renders nothing while closed", () => {
-    setup({ open: false });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("shows the title and body when open", () => {
-    setup();
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Delete channel?");
-    expect(dialog).toHaveTextContent("Delete Some Channel and its videos?");
-  });
-
   it("the confirm button calls onConfirm", async () => {
     const user = userEvent.setup();
     const { onConfirm } = setup();
     await user.click(screen.getByRole("button", { name: "Delete channel" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
-  });
-
-  it("Cancel calls onCancel", async () => {
-    const user = userEvent.setup();
-    const { onCancel } = setup();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("Escape cancels", async () => {

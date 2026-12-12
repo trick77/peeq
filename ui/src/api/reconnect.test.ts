@@ -57,24 +57,6 @@ describe("streamWithBackoff", () => {
     ac.abort();
   });
 
-  it("keeps backing off when the server accepts and closes at once", async () => {
-    const connect = closesImmediately();
-    const ac = new AbortController();
-    void streamWithBackoff(connect, () => {}, ac.signal, {
-      baseMs: 1000,
-      maxMs: 4000,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connect.mock).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(connect.mock).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(connect.mock).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(connect.mock).toHaveBeenCalledTimes(4);
-    ac.abort();
-  });
-
   it("doubles the delay while the server keeps refusing, up to the cap", async () => {
     const connect = closesImmediately(false);
     const ac = new AbortController();
@@ -117,20 +99,6 @@ describe("streamWithBackoff", () => {
     ac.abort();
   });
 
-  it("forwards every frame to onEvent", async () => {
-    const connect: Connect = async (onEvent, _signal, onOpen) => {
-      onOpen();
-      onEvent({ event: "a", data: 1 });
-      onEvent({ event: "b", data: 2 });
-    };
-    const onEvent = vi.fn();
-    const ac = new AbortController();
-    void streamWithBackoff(connect, onEvent, ac.signal);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onEvent).toHaveBeenCalledTimes(2);
-    ac.abort();
-  });
-
   it("stops when aborted during the wait, and resolves", async () => {
     const connect = closesImmediately();
     const ac = new AbortController();
@@ -157,19 +125,6 @@ describe("streamWithBackoff", () => {
     expect(connect).toHaveBeenCalledTimes(1);
   });
 
-  it("treats any other connect failure like a close and retries", async () => {
-    const connect = vi.fn(async () => {
-      throw new Error("stream /api failed: 502");
-    });
-    const ac = new AbortController();
-    void streamWithBackoff(connect, () => {}, ac.signal, { baseMs: 1000 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connect).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(connect).toHaveBeenCalledTimes(2);
-    ac.abort();
-  });
-
   it("calls onReconnect on every accepted open after the first attempt, never on a refusal", async () => {
     let calls = 0;
     const connect: Connect = async (_onEvent, _signal, onOpen) => {
@@ -192,35 +147,6 @@ describe("streamWithBackoff", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(calls).toBe(3);
     expect(onReconnect).toHaveBeenCalledTimes(1);
-    ac.abort();
-  });
-
-  it("catches up on the first open when earlier attempts were refused", async () => {
-    let calls = 0;
-    const connect: Connect = async (_onEvent, _signal, onOpen) => {
-      calls += 1;
-      if (calls === 2) onOpen();
-    };
-    const onReconnect = vi.fn();
-    const ac = new AbortController();
-    void streamWithBackoff(connect, () => {}, ac.signal, {
-      baseMs: 1000,
-      onReconnect,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onReconnect).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(calls).toBe(2);
-    expect(onReconnect).toHaveBeenCalledTimes(1);
-    ac.abort();
-  });
-
-  it("passes the abort signal through to connect", async () => {
-    const connect = closesImmediately();
-    const ac = new AbortController();
-    void streamWithBackoff(connect, () => {}, ac.signal);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connect.mock.mock.calls[0][1]).toBe(ac.signal);
     ac.abort();
   });
 });

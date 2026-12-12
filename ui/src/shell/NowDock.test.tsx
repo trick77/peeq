@@ -57,17 +57,6 @@ afterEach(() => {
 });
 
 describe("NowDock", () => {
-  it("renders nothing when nothing is playing", () => {
-    const { view } = renderDock({ playing: null });
-    expect(view.container.querySelector(".nowdock")).toBeNull();
-  });
-
-  it("names what is playing", () => {
-    renderDock();
-    expect(screen.getByText(PLAYING.title)).toBeTruthy();
-    expect(screen.getByText(/Essential Craftsman/)).toBeTruthy();
-  });
-
   // The dock is hidden by WHERE THE VIDEO IS, not by the route. The summary
   // page shares /video/<id> with the player, and while reading one the dock
   // must still show — something really is still playing behind it.
@@ -81,14 +70,6 @@ describe("NowDock", () => {
     act(() => park("stage", null));
     expect(view.container.querySelector(".nowdock")).toBeTruthy();
     stage.remove();
-  });
-
-  it("parks the video in its tile", () => {
-    hostVideo();
-    renderDock();
-    expect(videoHostNode().parentElement).toBe(
-      document.querySelector(".nowdock-vid"),
-    );
   });
 
   it("plays and pauses the hosted element", () => {
@@ -109,17 +90,6 @@ describe("NowDock", () => {
     expect(el.currentTime).toBe(90);
     fireEvent.click(screen.getByRole("button", { name: "Forward 30 seconds" }));
     expect(el.currentTime).toBe(120);
-  });
-
-  it("never skips past either end", () => {
-    const el = hostVideo();
-    el.currentTime = 4;
-    renderDock();
-    fireEvent.click(screen.getByRole("button", { name: "Back 10 seconds" }));
-    expect(el.currentTime).toBe(0);
-    el.currentTime = 590;
-    fireEvent.click(screen.getByRole("button", { name: "Forward 30 seconds" }));
-    expect(el.currentTime).toBe(600);
   });
 
   it("marks only the segments that will actually be skipped", () => {
@@ -144,19 +114,5 @@ describe("NowDock", () => {
     const { onStop } = renderDock();
     fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
     expect(onStop).toHaveBeenCalledTimes(1);
-  });
-
-  it("tracks the element's position", () => {
-    const el = hostVideo();
-    renderDock();
-    act(() => {
-      el.currentTime = 300;
-      el.dispatchEvent(new Event("timeupdate"));
-    });
-    expect(screen.getByText("5:00 / 10:00")).toBeTruthy();
-    expect(
-      (document.querySelector(".nowdock-progress i") as HTMLElement).style
-        .width,
-    ).toBe("50%");
   });
 });

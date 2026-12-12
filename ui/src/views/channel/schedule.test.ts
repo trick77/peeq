@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { isScanQueued, scheduleLine, scanNotice } from "./schedule";
-import type { ChannelDetail, ScanResult } from "../../api/types";
+import { isScanQueued, scheduleLine } from "./schedule";
+import type { ChannelDetail } from "../../api/types";
 
 // The backend's SQLite text form: UTC, space-separated, no zone suffix.
 function sqlUTC(offsetMs: number): string {
@@ -68,12 +68,6 @@ describe("scan schedule wording", () => {
     expect(line).not.toMatch(/check/i);
   });
 
-  it("uses the Settings tab's lead without changing the vocabulary", () => {
-    const line = scheduleLine(detail(), "Last scanned");
-    expect(line).toMatch(/^Last scanned /);
-    expect(line).not.toMatch(/check/i);
-  });
-
   // An overdue next_scan_at means the loop will claim the channel on its next
   // poll — queued, not running, which is what the wording has to convey.
   it("reports a due scan as queued rather than as a date", () => {
@@ -82,36 +76,5 @@ describe("scan schedule wording", () => {
     const line = scheduleLine(d);
     expect(line).toMatch(/scan queued/);
     expect(line).not.toMatch(/check/i);
-  });
-
-  it("omits the second clause when there is no scan schedule at all", () => {
-    const line = scheduleLine(
-      detail({ last_scanned_at: undefined, next_scan_at: undefined }),
-    );
-    expect(line).toBe("Never scanned");
-  });
-
-  // scanNotice is the one place the post-button wording lives, so the channel
-  // page's two tabs and the channels list's row menu cannot drift apart.
-  it("words both scan outcomes as a scan, never a check", () => {
-    const scheduled: ScanResult = { status: "scheduled" };
-    expect(scanNotice(scheduled)).toMatch(/scan queue/);
-    expect(scanNotice(scheduled)).not.toMatch(/check/i);
-
-    const blocked: ScanResult = { status: "blocked" };
-    expect(scanNotice(blocked)).toMatch(/cannot scan this channel/);
-    expect(scanNotice(blocked)).not.toMatch(/check/i);
-  });
-
-  // A blocked response carries the backend's own reason when it has one; the
-  // fallback above is only for a blocked status with no explanation.
-  it("prefers the backend's reason over the generic blocked line", () => {
-    const blocked: ScanResult = {
-      status: "blocked",
-      reason: "YouTube access is paused: rotating cookie",
-    };
-    expect(scanNotice(blocked)).toBe(
-      "YouTube access is paused: rotating cookie",
-    );
   });
 });

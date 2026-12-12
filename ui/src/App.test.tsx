@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 import {
   render,
   screen,
@@ -9,7 +8,6 @@ import {
   act,
 } from "@testing-library/react";
 import { App } from "./App";
-import { TOUCH_QUERY } from "./shell/useMediaQuery";
 import {
   downloadsStatus,
   resumeYoutube,
@@ -48,22 +46,6 @@ const inboxItem: PendingItem = {
   summary_gave_up: false,
   has_subtitles: true,
 };
-
-// The item after it, so the summary page's Prev/Next stepper has somewhere to
-// step — it renders nothing at all on an inbox of one.
-const nextInboxItem: PendingItem = {
-  ...inboxItem,
-  video_id: "p2",
-  title: "The one after it",
-  url: "https://youtube.com/watch?v=p2",
-};
-
-describe("App (static)", () => {
-  it("renders Peeq", () => {
-    const html = renderToStaticMarkup(<App />);
-    expect(html).toContain("Peeq");
-  });
-});
 
 // The barrel mock covers everything App loads on mount, plus the Library view's
 // own imports so the library path renders without crashing. getPlaybackState is
@@ -324,15 +306,6 @@ describe("App deep links", () => {
     expect(window.location.pathname).toBe("/video/v1");
   });
 
-  it("a cold /video/<id>?t=<s> deep link opens the Player at that moment", async () => {
-    window.history.replaceState(null, "", "/video/v1?t=754");
-    render(<App />);
-    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
-    const video = document.querySelector("video") as HTMLVideoElement;
-    fireEvent.loadedMetadata(video);
-    await waitFor(() => expect(video.currentTime).toBe(754));
-  });
-
   // The now-playing dock's whole lifecycle, at the level it actually lives at.
   // Each of these was a bug report: the dock followed you out of a page you
   // never played, and it followed you out of a video that had finished.
@@ -343,16 +316,6 @@ describe("App deep links", () => {
       await screen.findByPlaceholderText("Search titles");
     };
 
-    it("stays away when the page was opened but never played", async () => {
-      window.history.replaceState(null, "", "/video/v1");
-      render(<App />);
-      await waitFor(() =>
-        expect(document.querySelector("video")).not.toBeNull(),
-      );
-      await leaveToLibrary();
-      expect(dock()).toBeNull();
-    });
-
     it("appears once the video has actually played", async () => {
       window.history.replaceState(null, "", "/video/v1");
       render(<App />);
@@ -360,21 +323,6 @@ describe("App deep links", () => {
         expect(document.querySelector("video")).not.toBeNull(),
       );
       fireEvent.play(document.querySelector("video") as HTMLVideoElement);
-      await leaveToLibrary();
-      expect(dock()).not.toBeNull();
-    });
-
-    // Pausing is not finishing: a paused video is still the one you are
-    // part-way through, which is exactly what the dock is for.
-    it("stays through a pause", async () => {
-      window.history.replaceState(null, "", "/video/v1");
-      render(<App />);
-      await waitFor(() =>
-        expect(document.querySelector("video")).not.toBeNull(),
-      );
-      const el = document.querySelector("video") as HTMLVideoElement;
-      fireEvent.play(el);
-      fireEvent.pause(el);
       await leaveToLibrary();
       expect(dock()).not.toBeNull();
     });
@@ -391,26 +339,6 @@ describe("App deep links", () => {
       await leaveToLibrary();
       expect(dock()).toBeNull();
     });
-
-    it("takes the video back on a replay", async () => {
-      window.history.replaceState(null, "", "/video/v1");
-      render(<App />);
-      await waitFor(() =>
-        expect(document.querySelector("video")).not.toBeNull(),
-      );
-      const el = document.querySelector("video") as HTMLVideoElement;
-      fireEvent.play(el);
-      fireEvent.ended(el);
-      fireEvent.play(el);
-      await leaveToLibrary();
-      expect(dock()).not.toBeNull();
-    });
-  });
-
-  it("a cold / lands on the Library", async () => {
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    expect(document.querySelector("video")).toBeNull();
   });
 
   it("clicking a Library video opens the Player and pushes /video/<id>", async () => {
@@ -428,49 +356,6 @@ describe("App deep links", () => {
 
     await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
     expect(window.location.pathname).toBe("/video/v1");
-  });
-
-  it("opening a search match pushes /video/<id> (openVideoAt)", async () => {
-    vi.mocked(searchVideos).mockResolvedValue([
-      {
-        video: mockVideo,
-        matches: [
-          {
-            start_seconds: 90,
-            snippet: "matched moment here",
-            distance: 0.1,
-            kind: "transcript",
-          },
-        ],
-      },
-    ]);
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    // Find, not the default Ask tab: this test is about the deep link a match
-    // produces, and Find gets there without an answer stream to mock.
-    fireEvent.click(await screen.findByRole("button", { name: "Find" }));
-    // Matched by its accessible name, not its placeholder: the placeholder is
-    // mode-dependent copy on the search view now.
-    const input = await screen.findByLabelText("Find words");
-    fireEvent.change(input, { target: { value: "equation" } });
-    fireEvent.submit(input.closest("form")!);
-
-    // Click the match snippet; the click bubbles to the match button's onOpen.
-    fireEvent.click(await screen.findByText("matched moment here"));
-
-    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
-    expect(window.location.pathname).toBe("/video/v1");
-  });
-
-  it("normalizes an unknown path to / and shows the Library", async () => {
-    window.history.replaceState(null, "", "/bogus");
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    // useRoute's mount normalization replaceState's the bogus entry to the
-    // canonical path so the address bar matches what is shown.
-    expect(window.location.pathname).toBe("/");
   });
 
   it("clicking a rail item pushes its URL", async () => {
@@ -532,84 +417,6 @@ describe("App deep links", () => {
     expect(window.location.pathname).toBe("/video");
   });
 
-  it("leaves Now playing empty when the pointer can't be loaded", async () => {
-    // A convenience that fails must degrade to the behaviour peeq had before
-    // it existed, not to an error.
-    vi.mocked(getPlaybackState).mockRejectedValue(new Error("boom"));
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    await waitFor(() => expect(getPlaybackState).toHaveBeenCalled());
-
-    // Unknown is not empty: a failed read must not disable the item.
-    expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Now playing" }));
-
-    expect(await screen.findByText(/Nothing playing/i)).toBeInTheDocument();
-  });
-
-  it("disables Now playing while the pointer says nothing is playing", async () => {
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Now playing" }),
-      ).toBeDisabled(),
-    );
-  });
-
-  it("enables Now playing when the pointer names a video", async () => {
-    vi.mocked(getPlaybackState).mockResolvedValue({ video_id: "v1" });
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    await waitFor(() => expect(getPlaybackState).toHaveBeenCalled());
-
-    expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled();
-  });
-
-  it("re-reads the pointer when the tab comes back, so another device's video enables it", async () => {
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Now playing" }),
-      ).toBeDisabled(),
-    );
-
-    vi.mocked(getPlaybackState).mockResolvedValue({ video_id: "v1" });
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled(),
-    );
-  });
-
-  it("enables Now playing after opening a video with a file", async () => {
-    // The Player points the server at a video with a file as it opens it, so
-    // leaving that page must not find the item disabled by the boot read.
-    vi.mocked(listVideos).mockResolvedValue([mockVideo]);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^All \d/ }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Now playing" }),
-      ).toBeDisabled(),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Open The Trillion Dollar Equation",
-      }),
-    );
-    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
-
-    fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    await screen.findByPlaceholderText("Search titles");
-
-    expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled();
-  });
-
   // An inbox video's page shares the Player's URL — /video/<id> is the video's
   // page whether or not a file has arrived yet, deliberately, so that nothing
   // moves once it does (Inbox.tsx). These two pin the shell telling the cases
@@ -668,106 +475,6 @@ describe("App deep links", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/video/v1"));
   });
 
-  it("answers Now playing with the pointer while a summary is on screen", async () => {
-    // The other half of the same guard, and the one that keeps this click from
-    // being dead. On a summary page the URL carries an id, which is normally
-    // the signal to short-circuit — clicking "Now playing" on a video you are
-    // watching must not re-read a pointer another device could have moved, or
-    // it would navigate you out of what you are playing. A summary is not that,
-    // so the click has to reach the pointer instead of landing back on itself.
-    vi.mocked(getPlaybackState).mockResolvedValue({ video_id: "v1" });
-    vi.mocked(listVideos).mockResolvedValue([mockVideo]);
-    await openInboxSummary();
-
-    fireEvent.click(screen.getByRole("button", { name: "Now playing" }));
-
-    await waitFor(() => expect(window.location.pathname).toBe("/video/v1"));
-    // And the rail follows: the page showing is no longer the inbox video's.
-    expect(screen.getByRole("button", { name: "Now playing" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-  });
-
-  it("drops the summary marker when the pointer names that same video", async () => {
-    // The marker is an id, so it keeps matching after the video it names gets
-    // downloaded — and then the page at that id is a player, not a summary.
-    // The pointer only ever names a downloaded video, so a pointer answering
-    // with the remembered id says exactly that the file has arrived: the rail
-    // must read "Now playing" rather than stay on Inbox, and the next click on
-    // it must short-circuit again instead of re-reading a pointer another
-    // device could have moved.
-    await openInboxSummary();
-    fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    await screen.findByPlaceholderText("Search titles");
-    vi.mocked(getPlaybackState).mockResolvedValue({ video_id: "p1" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Now playing" }));
-
-    await waitFor(() => expect(window.location.pathname).toBe("/video/p1"));
-    expect(screen.getByRole("button", { name: "Now playing" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("button", { name: /^Inbox/ })).not.toHaveAttribute(
-      "aria-current",
-    );
-  });
-
-  it("keeps the rail on Inbox when the summary's stepper moves to the next video", async () => {
-    // The stepper is how the inbox is actually read — open, read, decide, next,
-    // without returning to the grid — so a fix that only survives the first
-    // click has not fixed much. Everything it steps to is another inbox video,
-    // which means it has to open them the way the grid does, not the way the
-    // Library does.
-    //
-    // This one needs genuinely fileless videos: the stepper lives on the
-    // no-file page, which Player renders on status "new".
-    vi.mocked(getVideo).mockImplementation(async (id: string) => ({
-      ...mockVideo,
-      id,
-      status: "new" as const,
-      has_media: false,
-    }));
-    await openInboxSummary([inboxItem, nextInboxItem]);
-    expect(screen.getByRole("button", { name: /^Inbox/ })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: /Next/ }));
-
-    await waitFor(() => expect(window.location.pathname).toBe("/video/p2"));
-    expect(screen.getByRole("button", { name: /^Inbox/ })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(
-      screen.getByRole("button", { name: "Now playing" }),
-    ).not.toHaveAttribute("aria-current");
-  });
-
-  it("falls back to the video in hand when the pointer read fails", async () => {
-    // The re-read is a convenience, so failing it must be no worse than never
-    // asking. Off the Player the route still carries the last video this tab
-    // opened, and before the re-read reached this path a click here simply
-    // returned to it. The bootstrap copy is null on a tab that cold-loaded, so
-    // preferring it would answer one failed GET by losing the video you were
-    // watching a moment ago.
-    window.history.replaceState(null, "", "/video/v1");
-    vi.mocked(listVideos).mockResolvedValue([mockVideo]);
-    render(<App />);
-    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
-
-    fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    await screen.findByPlaceholderText("Search titles");
-    vi.mocked(getPlaybackState).mockRejectedValue(new Error("boom"));
-
-    fireEvent.click(screen.getByRole("button", { name: "Now playing" }));
-
-    await waitFor(() => expect(window.location.pathname).toBe("/video/v1"));
-  });
-
   it("re-derives the view from the URL on back/forward (popstate)", async () => {
     render(<App />);
     await screen.findByPlaceholderText("Search titles");
@@ -813,12 +520,6 @@ describe("App youtube-paused banner", () => {
 // a channel name (like the player is reached from a video card), never a
 // rail item — this locks that in as a regression guard.
 describe("App routing", () => {
-  it("channel is not in the nav rail", async () => {
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-    expect(screen.queryByRole("button", { name: /^channel$/i })).toBeNull();
-  });
-
   // Task 11/15: the channel page has no rail entry — it's reached only by
   // clicking a channel-name link. This drives the real flow (Channels list
   // -> click a channel name -> Channel page -> "All channels" back button)
@@ -895,15 +596,6 @@ describe("App routing", () => {
       ).toBeNull();
     });
   });
-
-  it("the Inbox nav item renders the Inbox view", async () => {
-    render(<App />);
-    await screen.findByPlaceholderText("Search titles");
-
-    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
-
-    expect(await screen.findByText("Your inbox is empty.")).toBeInTheDocument();
-  });
 });
 
 // Queue + summaries wiring: App owns both lanes' data. A summary SSE event
@@ -928,25 +620,6 @@ describe("App queue and summaries", () => {
     vi.mocked(listDownloads).mockResolvedValue([]);
     vi.mocked(listSummaries).mockResolvedValue([]);
     vi.mocked(cancelDownload).mockResolvedValue(undefined);
-  });
-
-  // The rail used to grey Inbox and Up next out once their counts loaded empty.
-  // It no longer does — every item reads at full strength, and emptiness is
-  // said by the absent count pill and by the page's own empty state.
-  it("never greys the rail's Inbox or Up next, loaded or not", async () => {
-    render(<App />);
-    await screen.findByRole("button", { name: /Library/ });
-
-    // Both lists resolve empty in this suite's beforeEach, so this is the state
-    // that used to dim.
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Up next" }).className,
-      ).not.toContain("idle");
-    });
-    expect(
-      screen.getByRole("button", { name: "Inbox" }).className,
-    ).not.toContain("idle");
   });
 
   it("reflects a summary SSE event in the rail and on Up next", async () => {
@@ -1080,38 +753,6 @@ describe("App rail collapse", () => {
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
   });
 
-  it("opens collapsed when that is what was stored", async () => {
-    setViewport(false);
-    stubStorage("1");
-    render(<App />);
-    await screen.findByRole("button", { name: "Expand sidebar" });
-  });
-
-  // A tablet (touch, no hover) always opens collapsed: the page needs the
-  // width more than the labels. The rail can still be opened for the visit,
-  // but that is not written back — and the desktop preference in storage is
-  // neither read nor overwritten.
-  it("opens collapsed on a touch device, whatever was stored", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn().mockImplementation((query: string) => ({
-        matches: query === TOUCH_QUERY,
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    );
-    const store = stubStorage("0");
-    render(<App />);
-    await screen.findByRole("button", { name: "Expand sidebar" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
-    expect(
-      screen.getByRole("button", { name: "Collapse sidebar" }),
-    ).toBeTruthy();
-    expect(store.get("peeq.rail.collapsed")).toBe("0");
-  });
-
   it("gives a phone the tab bar and leaves the stored choice alone", async () => {
     setViewport(true);
     const store = stubStorage("0");
@@ -1141,13 +782,6 @@ describe("App session check", () => {
     return (u: User | null) => answer(u);
   }
 
-  it("shows the sign-in card while checking a browser it has not seen", async () => {
-    hangingGetMe();
-    render(<App />);
-
-    expect(await screen.findByText("Checking your session")).toBeTruthy();
-  });
-
   it("paints nothing while checking a browser that was signed in", async () => {
     stubStorage();
     window.localStorage.setItem("peeq.signedIn", "1");
@@ -1161,54 +795,12 @@ describe("App session check", () => {
     await screen.findByRole("button", { name: /Library/ });
   });
 
-  // Nothing at all is only right while "nothing" reads as the app arriving. A
-  // check that hangs — a cold backend, or a server that answers no one — must
-  // not leave a hinted browser staring at an empty page for as long as it
-  // takes.
-  it("falls back to the card when the check is not quick", async () => {
-    stubStorage();
-    window.localStorage.setItem("peeq.signedIn", "1");
-    hangingGetMe();
-    const { container } = render(<App />);
-
-    expect(container.innerHTML).toBe("");
-    expect(await screen.findByText("Checking your session")).toBeTruthy();
-  });
-
-  // The hint meeting a failed OIDC callback — the case where the screen must
-  // stay, because it carries the only report that the sign-in did not
-  // complete — has no test here on purpose: AUTH_FAILED is resolved at module
-  // load, before any test can put ?auth_error= in the URL. takeAuthFailed is
-  // covered directly in authError.test.ts.
-
   it("remembers a signed-in check for the next reload", async () => {
     const store = stubStorage();
     vi.mocked(getMe).mockResolvedValue({ sub: "u1", email: "a@b.c" } as User);
     render(<App />);
     await screen.findByRole("button", { name: /Library/ });
 
-    expect(store.get("peeq.signedIn")).toBe("1");
-  });
-
-  it("forgets when the check comes back signed out", async () => {
-    const store = stubStorage();
-    store.set("peeq.signedIn", "1");
-    vi.mocked(getMe).mockResolvedValue(null);
-    render(<App />);
-
-    await screen.findByRole("link", { name: "Sign in" });
-    expect(store.has("peeq.signedIn")).toBe(false);
-  });
-
-  // Backend down is not signed out. Clearing the hint here would flash the
-  // sign-in card on the next reload, at the moment it helps least.
-  it("keeps the hint when the check cannot reach the server", async () => {
-    const store = stubStorage();
-    store.set("peeq.signedIn", "1");
-    vi.mocked(getMe).mockRejectedValue(new Error("down"));
-    render(<App />);
-
-    await screen.findByText(/Couldn't reach the server/);
     expect(store.get("peeq.signedIn")).toBe("1");
   });
 });

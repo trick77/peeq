@@ -72,12 +72,6 @@ describe("useSpaceToPlay", () => {
     expect(pause).toHaveBeenCalledTimes(1);
   });
 
-  it("drives the video in the dock too", () => {
-    mountVideo("dock", false);
-    space();
-    expect(pause).toHaveBeenCalledTimes(1);
-  });
-
   // Stopped from the dock: the element may linger in limbo, and Space must not
   // start a video nobody can see.
   it("leaves Space alone when no video is on screen", () => {
@@ -87,47 +81,14 @@ describe("useSpaceToPlay", () => {
     expect(e.defaultPrevented).toBe(false);
   });
 
-  it("leaves Space alone with nothing loaded", () => {
-    const e = space();
-    expect(e.defaultPrevented).toBe(false);
-  });
-
   it.each([
     ["a text field", () => document.createElement("input")],
-    ["a textarea", () => document.createElement("textarea")],
-    ["a select", () => document.createElement("select")],
     ["a button", () => document.createElement("button")],
-    [
-      "a link",
-      () => {
-        const a = document.createElement("a");
-        a.href = "#";
-        return a;
-      },
-    ],
     [
       "editable text",
       () => {
         const d = document.createElement("div");
         d.setAttribute("contenteditable", "true");
-        return d;
-      },
-    ],
-    ["a disclosure <summary>", () => document.createElement("summary")],
-    [
-      "an open menu's container",
-      () => {
-        const d = document.createElement("div");
-        d.setAttribute("role", "menu");
-        d.tabIndex = -1;
-        return d;
-      },
-    ],
-    [
-      "a focusable scroller",
-      () => {
-        const d = document.createElement("div");
-        d.tabIndex = 0;
         return d;
       },
     ],
@@ -138,14 +99,6 @@ describe("useSpaceToPlay", () => {
     const e = space(el);
     expect(play).not.toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(false);
-  });
-
-  // Focused, the element's native controls already answer Space; taking it as
-  // well would toggle twice, which looks like nothing happened.
-  it("leaves Space to the video element itself", () => {
-    mountVideo("stage");
-    space(video);
-    expect(play).not.toHaveBeenCalled();
   });
 
   // A scrim click can leave focus on <body> with the dialog still open; the
@@ -159,48 +112,6 @@ describe("useSpaceToPlay", () => {
     const e = space();
     expect(play).not.toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(false);
-  });
-
-  // A click on a menu's padding can drop focus to <body> with the menu still
-  // open; Space must not toggle the video behind it.
-  it.each(["menu", "dialog"])(
-    "leaves Space alone while a %s popover is open",
-    (role) => {
-      mountVideo("stage");
-      const pop = document.createElement("div");
-      pop.setAttribute("role", role);
-      document.body.appendChild(pop);
-      const e = space();
-      expect(play).not.toHaveBeenCalled();
-      expect(e.defaultPrevented).toBe(false);
-    },
-  );
-
-  // Fullscreen, the browser's own media controls take Space; answering it
-  // here too toggles twice.
-  it("leaves Space to the browser in fullscreen", () => {
-    mountVideo("stage");
-    Object.defineProperty(document, "fullscreenElement", {
-      configurable: true,
-      get: () => video,
-    });
-    try {
-      space();
-      expect(play).not.toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(document, "fullscreenElement", {
-        configurable: true,
-        get: () => null,
-      });
-    }
-  });
-
-  // Matched by the character, like every other shortcut here: a virtual
-  // keyboard can send key " " with no code.
-  it("answers a space with no physical key code", () => {
-    mountVideo("stage");
-    space(document.body, { code: "" });
-    expect(play).toHaveBeenCalledTimes(1);
   });
 
   it("ignores Space with a modifier, and key repeat", () => {

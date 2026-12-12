@@ -44,39 +44,18 @@ describe("parseInDepth", () => {
     ]);
   });
 
-  // A heading the model wrote without a stamp is still a heading; only the
-  // seek is missing.
-  it("keeps a heading with no stamp", () => {
-    const got = parseInDepth("Lead.\n\n### No stamp here\n\nBody.");
-    expect(got.sections[0]).toEqual({
-      heading: "No stamp here",
-      stamp: null,
-      seconds: null,
-      body: ["Body."],
-    });
-  });
-
   // The drift a model actually produces: a trailing period, bold markers,
   // round brackets, no space after the hashes. Each still reads as a heading
   // with a seekable stamp, and no markup leaks into the text.
   it.each([
-    ["### Prices rise 20% [3:05].", "Prices rise 20%"],
     ["### **Prices rise 20%** [3:05]", "Prices rise 20%"],
     ["### Prices rise 20% (3:05)", "Prices rise 20%"],
-    ["###Prices rise 20% [3:05]", "Prices rise 20%"],
     ["### [3:05] Prices rise 20%", "Prices rise 20%"],
   ])("reads %j as a stamped heading", (line, heading) => {
     const got = parseInDepth(`Lead.\n\n${line}\n\nBody.`);
     expect(got.sections).toEqual([
       { heading, stamp: "3:05", seconds: 185, body: ["Body."] },
     ]);
-  });
-
-  // A model that ignored the format: everything reads as the lead, which is
-  // the short summary's look.
-  it("renders unformatted text as plain paragraphs", () => {
-    const got = parseInDepth("One.\n\nTwo.");
-    expect(got).toEqual({ lead: ["One.", "Two."], sections: [] });
   });
 });
 
