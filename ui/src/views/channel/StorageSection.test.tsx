@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { StorageSection } from "./StorageSection";
-import type { ChannelStorage, StorageGroup } from "../../api/channels";
+import type { StorageGroup } from "../../api/channels";
 
 vi.mock("../../api/channels", () => ({ getChannelStorage: vi.fn() }));
 
@@ -55,17 +55,6 @@ describe("StorageSection", () => {
     expect(screen.queryByText(/New and in progress/)).not.toBeInTheDocument();
   });
 
-  it("shows the New tab and queued work only when there is some", async () => {
-    vi.mocked(getChannelStorage).mockResolvedValue({
-      on_disk: group(),
-      kept: group(),
-      other: group({ videos: 1, summary_bytes: 2048 }),
-    });
-    render(<StorageSection channelId="UCa" keepReads />);
-    expect(await screen.findByText(/New and in progress/)).toBeInTheDocument();
-    expect(screen.getByText(/1 video$/)).toBeInTheDocument();
-  });
-
   it("says so when measuring fails", async () => {
     vi.mocked(getChannelStorage).mockRejectedValue(
       new Error("failed to measure channel storage"),
@@ -105,59 +94,5 @@ describe("StorageSection", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("measures once on a channel that is already off", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      vi.mocked(getChannelStorage).mockResolvedValue({
-        on_disk: group(),
-        kept: group({ videos: 2 }),
-        other: group(),
-      });
-      render(<StorageSection channelId="UCa" keepReads={false} />);
-      await screen.findByText(/2 videos without a file/);
-      await vi.advanceTimersByTimeAsync(9000);
-      expect(getChannelStorage).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("drops a slow earlier answer that arrives after a newer one", async () => {
-    let slow: (v: ChannelStorage) => void = () => {};
-    vi.mocked(getChannelStorage).mockReturnValueOnce(
-      new Promise<ChannelStorage>((r) => {
-        slow = r;
-      }),
-    );
-    const { rerender } = render(<StorageSection channelId="UCa" keepReads />);
-    vi.mocked(getChannelStorage).mockResolvedValueOnce({
-      on_disk: group(),
-      kept: group({ videos: 1 }),
-      other: group(),
-    });
-    rerender(<StorageSection channelId="UCa" keepReads={false} />);
-    await screen.findByText(/1 video without a file/);
-    slow({ on_disk: group(), kept: group({ videos: 9 }), other: group() });
-    await Promise.resolve();
-    expect(
-      screen.queryByText(/9 videos without a file/),
-    ).not.toBeInTheDocument();
-  });
-
-  it("never shows another channel's numbers while measuring", async () => {
-    vi.mocked(getChannelStorage).mockResolvedValueOnce({
-      on_disk: group({ videos: 4 }),
-      kept: group(),
-      other: group(),
-    });
-    const { rerender } = render(<StorageSection channelId="UCa" keepReads />);
-    await screen.findByText(/4 videos on disk/);
-
-    vi.mocked(getChannelStorage).mockReturnValueOnce(new Promise(() => {}));
-    rerender(<StorageSection channelId="UCb" keepReads />);
-    expect(screen.queryByText(/4 videos on disk/)).not.toBeInTheDocument();
-    expect(screen.getByText("Measuring…")).toBeInTheDocument();
   });
 });

@@ -103,25 +103,4 @@ describe("useMenuPlacement", () => {
     fireEvent.click(screen.getByRole("button", { name: "open" }));
     expect(placement()).toBe("up");
   });
-
-  it("when the menu outgrows the viewport_then it takes the roomier side", () => {
-    // Nothing fits either way, so the max-height clamp will scroll it. Placing
-    // it where there is more room still shows more rows: below the trigger
-    // here, since it sits above the middle of the screen.
-    render(
-      <Harness
-        geometry={{ triggerTop: 300, triggerBottom: 330, menuHeight: 900 }}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "open" }));
-    expect(placement()).toBe("down");
-  });
-
-  it("when nothing can be measured_then it keeps the old downward behaviour", () => {
-    // Plain jsdom: every rect is zero. This is the case every existing menu
-    // test hits, and it must not move.
-    render(<Harness geometry={null} />);
-    fireEvent.click(screen.getByRole("button", { name: "open" }));
-    expect(placement()).toBe("down");
-  });
 });

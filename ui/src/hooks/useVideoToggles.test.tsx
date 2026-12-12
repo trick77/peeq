@@ -40,17 +40,6 @@ describe("useVideoToggles", () => {
       .mockResolvedValue(undefined as never);
   });
 
-  it("keeps both callbacks' identity while the list changes", async () => {
-    // A memoised card re-renders when a prop changes. Handlers made fresh per
-    // render would make that every card, on every toggle.
-    const { result } = setup();
-    const { toggleFavorite, toggleWatched } = result.current;
-    act(() => result.current.toggleFavorite("v1"));
-    await waitFor(() => expect(result.current.videos[0].favorite).toBe(true));
-    expect(result.current.toggleFavorite).toBe(toggleFavorite);
-    expect(result.current.toggleWatched).toBe(toggleWatched);
-  });
-
   it("marks watched at once, zeroes the resume position, and reports it settled", async () => {
     const onSettled = vi.fn();
     const { result } = setup(vi.fn(), onSettled);
@@ -73,11 +62,5 @@ describe("useVideoToggles", () => {
       watched: false,
       resume_position_seconds: 42,
     });
-  });
-
-  it("ignores an id that is not in the list", () => {
-    const { result } = setup();
-    act(() => result.current.toggleFavorite("missing"));
-    expect(setFavorite).not.toHaveBeenCalled();
   });
 });

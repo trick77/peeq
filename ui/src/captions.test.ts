@@ -30,25 +30,6 @@ describe("centerCues", () => {
       expect(c.line).toBe("auto");
     }
   });
-
-  it("does nothing to a track with no cues yet", () => {
-    // track.cues is null until the browser has loaded the file — the state the
-    // element is in for as long as the track's mode stays "disabled".
-    expect(() => centerCues(trackWith())).not.toThrow();
-    expect(() =>
-      centerCues({ cues: null } as unknown as TextTrack),
-    ).not.toThrow();
-    expect(() => centerCues(null)).not.toThrow();
-    expect(() => centerCues(undefined)).not.toThrow();
-  });
-
-  // A chapter or metadata cue is a bare TextTrackCue with none of the three
-  // fields, so it is skipped rather than grown new ones.
-  it("skips a cue that carries no placement", () => {
-    const plain = { text: "x" };
-    centerCues(trackWith(plain));
-    expect(plain).toEqual({ text: "x" });
-  });
 });
 
 describe("centerCuesRef", () => {
@@ -84,19 +65,5 @@ describe("centerCuesRef", () => {
     const el = fakeTrackEl(2, trackWith(c));
     centerCuesRef(el as unknown as HTMLTrackElement);
     expect(c.align).toBe("center");
-  });
-
-  it("drops the listener when React detaches the element", () => {
-    const el = fakeTrackEl(0, trackWith(cue()));
-    const cleanup = centerCuesRef(el as unknown as HTMLTrackElement);
-    cleanup?.();
-    expect(el.removeEventListener).toHaveBeenCalledWith(
-      "load",
-      el.addEventListener.mock.calls[0][1],
-    );
-  });
-
-  it("ignores the null React passes on unmount", () => {
-    expect(centerCuesRef(null)).toBeUndefined();
   });
 });

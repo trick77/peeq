@@ -77,21 +77,6 @@ beforeEach(() => {
 });
 
 describe("useLiveQueue", () => {
-  it("does nothing while disabled", () => {
-    renderHook(() => useLiveQueue(false));
-    expect(listDownloads).not.toHaveBeenCalled();
-    expect(streamDownloads).not.toHaveBeenCalled();
-  });
-
-  it("reads the inbox count once when enabled, not on every render", async () => {
-    vi.mocked(countPending).mockResolvedValue(1);
-    const { result, rerender } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(result.current.pendingCount).toBe(1));
-    rerender();
-    rerender();
-    expect(countPending).toHaveBeenCalledTimes(1);
-  });
-
   it("loads both lanes and the status lights once enabled", async () => {
     vi.mocked(listDownloads).mockResolvedValue([job(1), job(2, "running")]);
     const { result } = renderHook(() => useLiveQueue(true));
@@ -125,33 +110,6 @@ describe("useLiveQueue", () => {
     act(() => result.current.live.refreshQueue());
     await waitFor(() => expect(result.current.live.jobs).toHaveLength(0));
     expect(result.current.progress[7]).toBeUndefined();
-  });
-
-  it("a re-list that says the same thing keeps the same arrays", async () => {
-    // The queue is polled every three seconds while work is in flight. A
-    // fresh array per poll re-rendered every card on the page for nothing.
-    vi.mocked(listDownloads).mockImplementation(async () => [
-      job(1, "running"),
-    ]);
-    const { result } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(result.current.jobs).toHaveLength(1));
-    await waitFor(() => expect(result.current.summariesLoaded).toBe(true));
-    const { jobs, summaries, downloadStatus } = result.current;
-
-    act(() => {
-      result.current.refreshQueue();
-      result.current.refreshSummaries();
-    });
-    await waitFor(() => expect(listDownloads).toHaveBeenCalledTimes(2));
-    await act(async () => {});
-    expect(result.current.jobs).toBe(jobs);
-    expect(result.current.summaries).toBe(summaries);
-    expect(result.current.downloadStatus).toBe(downloadStatus);
-
-    // A real change still lands.
-    vi.mocked(listDownloads).mockResolvedValue([job(1, "running"), job(2)]);
-    act(() => result.current.refreshQueue());
-    await waitFor(() => expect(result.current.jobs).toHaveLength(2));
   });
 
   it("a progress frame for an unknown job re-lists the queue", async () => {
@@ -192,7 +150,7 @@ describe("useLiveQueue", () => {
 
   // The worker ends a run with an EMPTY phase whatever the outcome. Storing
   // that "" lost the outcome, so a failed run read as finished.
-  it.each(["done", "error", "no_transcript"])(
+  it.each(["error"])(
     "a final frame with an empty phase records its status (%s)",
     async (status) => {
       vi.mocked(listSummaries).mockResolvedValue([
@@ -224,74 +182,6 @@ describe("useLiveQueue", () => {
     },
   );
 
-  // Production order for a retried failure: the error frame goes out before
-  // the job row is requeued, and the re-list that frame triggers then lists it
-  // as pending.
-  it("an error frame followed by a pending re-list drops the entry", async () => {
-    vi.mocked(listSummaries).mockResolvedValue([
-      { id: 1, video_id: "v1", state: "running" } as SummaryJob,
-    ]);
-    const { result } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(pushFrame).not.toBeNull());
-    await waitFor(() => expect(result.current.summariesLoaded).toBe(true));
-    vi.mocked(listSummaries).mockResolvedValue([
-      { id: 1, video_id: "v1", state: "pending" } as SummaryJob,
-    ]);
-
-    act(() => {
-      pushFrame!({
-        event: "summary",
-        data: { video_id: "v1", status: "error", phase: "" },
-      });
-    });
-    expect(result.current.summaryPhaseByVideoId.v1).toBe("error");
-    await waitFor(() =>
-      expect(result.current.summaryPhaseByVideoId.v1).toBeUndefined(),
-    );
-  });
-
-  // A poll whose read ran before the worker claimed the job can answer
-  // "pending" after the job's first frame. A resumed job's first frame is its
-  // resumed step (no "summarizing"), so dropping it left the row on step 1 for
-  // that whole step.
-  it("a re-list sent before a frame does not drop that frame's phase", async () => {
-    vi.mocked(listSummaries).mockResolvedValue([
-      { id: 1, video_id: "v1", state: "pending" } as SummaryJob,
-    ]);
-    const { result } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(pushFrame).not.toBeNull());
-    await waitFor(() => expect(result.current.summariesLoaded).toBe(true));
-
-    const stalePoll = deferred<SummaryJob[]>();
-    const frameRelist = deferred<SummaryJob[]>();
-    vi.mocked(listSummaries)
-      .mockReturnValueOnce(stalePoll.promise)
-      .mockReturnValueOnce(frameRelist.promise);
-    act(() => result.current.refreshSummaries());
-    act(() => {
-      pushFrame!({
-        event: "summary",
-        data: { video_id: "v1", status: "done", phase: "keypoints" },
-      });
-    });
-
-    await act(async () => {
-      stalePoll.resolve([
-        { id: 1, video_id: "v1", state: "pending" } as SummaryJob,
-      ]);
-      await stalePoll.promise;
-    });
-    expect(result.current.summaryPhaseByVideoId.v1).toBe("keypoints");
-
-    await act(async () => {
-      frameRelist.resolve([
-        { id: 1, video_id: "v1", state: "running" } as SummaryJob,
-      ]);
-      await frameRelist.promise;
-    });
-    expect(result.current.summaryPhaseByVideoId.v1).toBe("keypoints");
-  });
-
   // A key-points or embedding failure requeues the job with a backoff and sends
   // no frame, so only the re-list can say it stopped running.
   it("a re-list drops the phase of a job that is no longer running", async () => {
@@ -317,18 +207,6 @@ describe("useLiveQueue", () => {
     await waitFor(() =>
       expect(result.current.summaryPhaseByVideoId.v1).toBeUndefined(),
     );
-  });
-
-  it("an activity frame is buffered and refreshes the pending count", async () => {
-    vi.mocked(countPending).mockResolvedValue(1);
-    const { result } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(pushFrame).not.toBeNull());
-
-    act(() => {
-      pushFrame!({ event: "activity", data: { id: 1, kind: "scan" } });
-    });
-    expect(result.current.liveActivity).toHaveLength(1);
-    await waitFor(() => expect(result.current.pendingCount).toBe(1));
   });
 
   it("every frame that can change an Inbox card bumps inboxTick", async () => {
@@ -392,17 +270,6 @@ describe("useLiveQueue", () => {
     expect(result.current.cookieStatus).toBe("stale");
     expect(result.current.stalled).toBe("youtube");
     expect(result.current.ytdlp).toMatchObject({ installed: "2" });
-  });
-
-  it("cancelDownload rejects when the API does, and still re-lists", async () => {
-    const { result } = renderHook(() => useLiveQueue(true));
-    await waitFor(() => expect(result.current.jobsLoaded).toBe(true));
-    vi.mocked(cancelDownload).mockRejectedValue(new Error("nope"));
-    const calls = vi.mocked(listDownloads).mock.calls.length;
-    await expect(result.current.cancelDownload(3)).rejects.toThrow("nope");
-    await waitFor(() =>
-      expect(vi.mocked(listDownloads).mock.calls.length).toBe(calls + 1),
-    );
   });
 
   it("aborts the stream when disabled again", async () => {

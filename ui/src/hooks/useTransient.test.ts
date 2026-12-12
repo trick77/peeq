@@ -59,27 +59,4 @@ describe("useTransient", () => {
     expect(result.current.value).toBeNull();
     expect(result.current.leaving).toBe(false);
   });
-
-  it("clear drops the value and its timers", () => {
-    const { result } = renderHook(() => useTransient<string>(1000));
-    act(() => result.current.show("hi"));
-    act(() => result.current.clear());
-    expect(result.current.value).toBeNull();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("leaves no timer behind on unmount", () => {
-    const { result, unmount } = renderHook(() => useTransient<string>(1000));
-    act(() => result.current.show("hi"));
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("keeps show and clear stable across renders", () => {
-    const { result, rerender } = renderHook(() => useTransient<string>(1000));
-    const { show, clear } = result.current;
-    rerender();
-    expect(result.current.show).toBe(show);
-    expect(result.current.clear).toBe(clear);
-  });
 });

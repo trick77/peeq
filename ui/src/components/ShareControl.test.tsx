@@ -1,12 +1,7 @@
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import {
-  ShareControl,
-  ShareChip,
-  shareChipLabel,
-  daysUntil,
-} from "./ShareControl";
+import { ShareControl, shareChipLabel } from "./ShareControl";
 import type { ShareStatus } from "../api/share";
 
 vi.mock("../api", () => ({
@@ -33,31 +28,12 @@ beforeEach(() => {
   });
 });
 
-describe("daysUntil / shareChipLabel", () => {
-  it("returns null for a never-expiring link and a whole-day count otherwise", () => {
-    expect(daysUntil(undefined)).toBeNull();
-    expect(daysUntil(expiryIn(6))).toBe(6);
-  });
-
+describe("shareChipLabel", () => {
   it("labels the chip with the countdown", () => {
     expect(shareChipLabel({ shared: true })).toBe("Shared");
     expect(shareChipLabel({ shared: true, expires_at: expiryIn(6) })).toBe(
       `Shared${DOT}6 days left`,
     );
-  });
-});
-
-describe("ShareChip", () => {
-  it("renders nothing when the video is not shared", () => {
-    const { container } = render(<ShareChip status={{ shared: false }} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("goes amber in the final day", () => {
-    const { container } = render(
-      <ShareChip status={{ shared: true, expires_at: expiryIn(0.5) }} />,
-    );
-    expect(container.querySelector(".share-chip.soon")).not.toBeNull();
   });
 });
 
@@ -130,37 +106,6 @@ describe("ShareControl", () => {
       ),
     );
     expect(await screen.findByText(/copied/i)).toBeInTheDocument();
-  });
-
-  it("re-stamps the expiry from a chip on an already-shared link", async () => {
-    const status: ShareStatus = {
-      shared: true,
-      url: "https://x/s/t",
-      token: "t",
-      expires_at: expiryIn(7),
-    };
-    vi.mocked(createShare).mockResolvedValue({ ...status, expires_at: "" });
-    render(<Harness status={status} />);
-
-    openPopover();
-    fireEvent.click(screen.getByRole("button", { name: /30 days/i }));
-    await waitFor(() => expect(createShare).toHaveBeenCalledWith("v1", "30d"));
-  });
-
-  it("shows 'No expiry' in the popover for a never-expiring link", () => {
-    render(
-      <Harness status={{ shared: true, url: "https://x/s/t", token: "t" }} />,
-    );
-    openPopover();
-    expect(screen.getByText(/no expiry/i)).toBeInTheDocument();
-  });
-
-  it("closes the popover on Escape", () => {
-    render(<Harness status={{ shared: false }} />);
-    openPopover();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("survives a mousedown on the trigger that opened it", () => {

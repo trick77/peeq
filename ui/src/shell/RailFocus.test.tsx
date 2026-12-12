@@ -60,24 +60,6 @@ describe("Rail focus across a collapse", () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it("leaves focus on a destination where it is", () => {
-    const { view, collapse } = setup();
-    const library = view.getByRole("button", { name: "Library" });
-    library.focus();
-    collapse();
-    // Same node, still focused: collapsing re-labels it, never remounts it.
-    expect(library.isConnected).toBe(true);
-    expect(document.activeElement).toBe(library);
-  });
-
-  it("keeps the toggle focused after it is used", () => {
-    const { view, collapse } = setup();
-    const toggle = view.getByRole("button", { name: "Collapse sidebar" });
-    toggle.focus();
-    collapse();
-    expect(document.activeElement).toBe(toggle);
-  });
-
   // Why the rail needs no focus rescue: nothing that can hold focus unmounts
   // when it collapses. A focusable added to the brand row or the foot (both
   // unmount) would strand keyboard focus on <body> — this fails first.

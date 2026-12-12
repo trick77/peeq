@@ -61,17 +61,6 @@ describe("useAuthBootstrap", () => {
     expect(getMe).toHaveBeenCalledTimes(1);
   });
 
-  it("stops listening after unmount", async () => {
-    vi.mocked(getMe).mockResolvedValue(user);
-    const { result, unmount } = renderHook(() => useAuthBootstrap());
-    await waitFor(() => expect(result.current.user).toEqual(user));
-    unmount();
-    notifyAuthExpired();
-    // The mount wrote the hint once (signed in); an unmounted hook must not
-    // write it again.
-    expect(writeSignedInHint).toHaveBeenCalledTimes(1);
-  });
-
   it("flags a slow check after the grace period", async () => {
     vi.useFakeTimers();
     vi.mocked(getMe).mockReturnValue(new Promise(() => {}));

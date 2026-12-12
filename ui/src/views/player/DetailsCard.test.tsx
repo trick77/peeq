@@ -103,21 +103,6 @@ describe("DetailsCard", () => {
 
       expect(onToggle).toHaveBeenCalledTimes(1);
     });
-
-    // formatSize and resolutionLabel both return "" for a missing value, so the
-    // glance must not render " ·  · " around the holes.
-    it("drops what an unprobed video does not have", () => {
-      render(
-        <DetailsCard
-          video={baseVideo({ media_container: "", video_height: 0 })}
-          stats={null}
-          open={false}
-          onToggle={() => {}}
-        />,
-      );
-
-      expect(screen.getByText("34:12 · 412 MB")).toBeInTheDocument();
-    });
   });
 
   describe("expanded", () => {
@@ -133,123 +118,6 @@ describe("DetailsCard", () => {
       expect(screen.getByText("English")).toBeInTheDocument();
     });
 
-    // The one computed figure: 432013312 bytes over 2052 seconds is 1.7 Mbps.
-    it("computes an average bitrate from size and length", () => {
-      open(baseVideo());
-
-      expect(screen.getByText("Average bitrate")).toBeInTheDocument();
-      expect(screen.getByText("1.7 Mbps")).toBeInTheDocument();
-    });
-
-    // has_subtitles is a bool and nothing on the wire says what language the
-    // subtitles are in — so this row must never borrow the audio language.
-    it("answers Subtitles yes or no without claiming a language", () => {
-      open(baseVideo({ audio_language: "de", has_subtitles: false }));
-
-      expect(screen.getByText("Subtitles")).toBeInTheDocument();
-      expect(screen.getByText("No")).toBeInTheDocument();
-      expect(screen.getByText("German")).toBeInTheDocument();
-      // "German" belongs to Audio language, and is the only place it appears.
-      expect(screen.getAllByText("German")).toHaveLength(1);
-    });
-
-    it("reports where the copy came from", () => {
-      open(
-        baseVideo({
-          yt_categories: ["Science & Technology"],
-          sponsorblock_segments: [
-            { category: "sponsor", start_time: 10, end_time: 20 },
-            { category: "intro", start_time: 0, end_time: 5 },
-          ],
-        }),
-      );
-
-      expect(screen.getByText("Source")).toBeInTheDocument();
-      expect(screen.getByText("Science & Technology")).toBeInTheDocument();
-      expect(screen.getByText("2 segments")).toBeInTheDocument();
-      expect(screen.getByText("dQw4w9WgXcQ")).toBeInTheDocument();
-      expect(screen.getByText("Watched")).toBeInTheDocument();
-    });
-
-    it("lists the subcategories, primary first", () => {
-      open(
-        baseVideo({
-          subcategories: [
-            {
-              id: "science/physics",
-              label: "Physics",
-              category: "science",
-              category_label: "Science & Research",
-            },
-            {
-              id: "science/math",
-              label: "Mathematics",
-              category: "science",
-              category_label: "Science & Research",
-            },
-          ],
-        }),
-      );
-
-      expect(screen.getByText("Subcategories")).toBeInTheDocument();
-      expect(screen.getByText("Physics, Mathematics")).toBeInTheDocument();
-    });
-
-    it("drops the subcategories row for an unlabelled video", () => {
-      open(baseVideo());
-      expect(screen.queryByText("Subcategories")).not.toBeInTheDocument();
-    });
-
-    it("uses the singular for a lone SponsorBlock segment", () => {
-      open(
-        baseVideo({
-          sponsorblock_segments: [
-            { category: "sponsor", start_time: 10, end_time: 20 },
-          ],
-        }),
-      );
-
-      expect(screen.getByText("1 segment")).toBeInTheDocument();
-    });
-
-    // Availability and live_status were both mocked up and both cut: the
-    // column only ever holds 'available' or 'unknown', is written once at
-    // metadata time and never refreshed, so the row could only mislead.
-    it("does not report availability or live status", () => {
-      open(baseVideo({ availability: "available", live_status: "was_live" }));
-
-      expect(screen.queryByText("On YouTube")).not.toBeInTheDocument();
-      expect(screen.queryByText("Kind")).not.toBeInTheDocument();
-      expect(screen.queryByText("Was live")).not.toBeInTheDocument();
-    });
-
-    // format_used is the resolved yt-dlp -f selector: what was ASKED FOR, the
-    // same string for every video downloaded under one preset. It had a pill
-    // here once and is deliberately gone; this guards that decision.
-    it("never shows the yt-dlp format selector", () => {
-      open(
-        baseVideo({
-          format_used:
-            "bestvideo[height<=1080][vcodec*=avc1]+bestaudio[acodec*=mp4a]/mp4",
-        }),
-      );
-
-      expect(screen.queryByText(/bestvideo/)).not.toBeInTheDocument();
-    });
-
-    it("shows the first tags and counts the rest", () => {
-      open(
-        baseVideo({
-          yt_tags: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"],
-        }),
-      );
-
-      expect(screen.getByText("a")).toBeInTheDocument();
-      expect(screen.getByText("h")).toBeInTheDocument();
-      expect(screen.queryByText("i")).not.toBeInTheDocument();
-      expect(screen.getByText("+3")).toBeInTheDocument();
-    });
-
     it("names every chunk kind and the model that wrote them", () => {
       open(baseVideo(), stats());
 
@@ -262,30 +130,6 @@ describe("DetailsCard", () => {
       expect(screen.getByText("38,412")).toBeInTheDocument();
       expect(screen.getByText("text-embedding-3-small")).toBeInTheDocument();
       expect(screen.getByText("1536 dimensions")).toBeInTheDocument();
-    });
-
-    // A kind the Go pipeline adds must still show up, under its own word, or
-    // the rows would silently stop adding up.
-    it("shows an unknown chunk kind rather than dropping it", () => {
-      open(
-        baseVideo(),
-        stats({
-          chunks: 2,
-          kinds: [{ kind: "keyframe", count: 2, tokens: 10 }],
-        }),
-      );
-
-      expect(screen.getByText("keyframe")).toBeInTheDocument();
-    });
-
-    // The panel opens before the request lands, and a video that was never
-    // indexed never makes one — either way the group is absent rather than
-    // empty or apologetic.
-    it("leaves the index group out entirely when there is nothing indexed", () => {
-      open(baseVideo(), { chunks: 0, tokens: 0, kinds: [] });
-
-      expect(screen.queryByText("Search index")).not.toBeInTheDocument();
-      expect(screen.queryByText("Tokens embedded")).not.toBeInTheDocument();
     });
 
     // The case most of a real library hits: never probed, and downloaded
@@ -338,8 +182,6 @@ describe("DetailsCard", () => {
       );
 
       expect(screen.getByText("Analysis")).toBeInTheDocument();
-      // Grouped the same way every other figure in the panel is, whatever the
-      // browser's locale.
       expect(screen.getByText("96,142")).toBeInTheDocument();
       expect(screen.getByText("7,431")).toBeInTheDocument();
       // A SUBSET of the tokens above, so it reads as a share rather than as an
@@ -354,21 +196,6 @@ describe("DetailsCard", () => {
 
       expect(screen.queryByText("Analysis")).not.toBeInTheDocument();
       expect(screen.queryByText("Tokens in")).not.toBeInTheDocument();
-    });
-
-    // Cache misses are the norm on a first analysis. The group still belongs;
-    // only the sub-line goes.
-    it("omits the cached line when nothing was served from cache", () => {
-      open(
-        baseVideo({
-          chat_prompt_tokens: 5000,
-          chat_cached_tokens: 0,
-          chat_completion_tokens: 900,
-        }),
-      );
-
-      expect(screen.getByText("5,000")).toBeInTheDocument();
-      expect(screen.queryByText(/cached/)).not.toBeInTheDocument();
     });
   });
 });

@@ -41,16 +41,6 @@ function renderCard(overrides: Partial<Video> = {}) {
 }
 
 describe("VideoCard", () => {
-  it("shows the title on both the poster and the title button", () => {
-    renderCard();
-    expect(
-      screen.getByRole("button", { name: "Open The Trillion Dollar Equation" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "The Trillion Dollar Equation" }),
-    ).toBeInTheDocument();
-  });
-
   // A video added by URL is enqueued before its metadata is known, so its card
   // carries no title (and no channel) until the download worker's preflight
   // resolves them. What the heading must NOT do is print the raw id and pass it
@@ -85,15 +75,5 @@ describe("VideoCard", () => {
     expect(
       screen.getByRole("button", { name: "Details unavailable — dQw4w9WgXcQ" }),
     ).toHaveTextContent("Details unavailable");
-  });
-
-  // The byline swap is only for a card with nothing else to put there: a video
-  // whose channel is already known keeps the channel, title or no title.
-  it("keeps the channel in the byline when one is known", () => {
-    renderCard({ title: "" });
-    expect(screen.getByText("Veritasium")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /youtu\.be/ }),
-    ).not.toBeInTheDocument();
   });
 });

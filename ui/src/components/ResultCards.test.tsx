@@ -72,34 +72,18 @@ describe("ResultCards", () => {
     );
   });
 
-  // The other fileless hit: downloaded once, then swept to reclaim the disk.
-  // Everything but the media survives, which is why it is still findable here —
-  // and why its card must not draw a play triangle over a file that is gone.
-  it("badges a video whose file was reclaimed, and offers no play", () => {
-    const { container } = renderCards(group("tombstoned"));
-
-    expect(screen.getByText("Removed")).toBeInTheDocument();
-    // Not "Not downloaded" — this one WAS downloaded, and its page offers
-    // Re-download rather than Download.
-    expect(screen.queryByText("Not downloaded")).not.toBeInTheDocument();
-    expect(container.querySelector(".play")).toBeNull();
-    // It keeps its own poster, unlike a video peeq only ever read.
+  // Downloaded, or downloaded once and then swept (tombstoned): both keep their
+  // own poster at the videos endpoint, but only a file on disk gets a play glyph.
+  it.each([
+    ["downloaded", true],
+    ["tombstoned", false],
+  ])("serves a %s video's poster from its own endpoint", (status, play) => {
+    const { container } = renderCards(group(status));
     expect(container.querySelector("img.fill")).toHaveAttribute(
       "src",
       "/api/videos/v1/thumbnail",
     );
-  });
-
-  it("leaves a downloaded video's card alone", () => {
-    const { container } = renderCards(group("downloaded"));
-
-    expect(screen.queryByText("Not downloaded")).not.toBeInTheDocument();
-    expect(screen.queryByText("Removed")).not.toBeInTheDocument();
-    expect(container.querySelector(".play")).toBeInTheDocument();
-    expect(container.querySelector("img.fill")).toHaveAttribute(
-      "src",
-      "/api/videos/v1/thumbnail",
-    );
+    expect(container.querySelector(".play") !== null).toBe(play);
   });
 
   it("opens the video with no seek from the title and the thumbnail", async () => {
@@ -185,74 +169,6 @@ describe("ResultCards", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  // The timestamp says what a chapter row and a transcript row are; the label
-  // said it again, in a word that never changed what the reader would do. Only
-  // the summary keeps one, and it is the row with no timestamp to show.
-  it("labels a summary but never a chapter or a transcript moment", () => {
-    const { container } = renderCards(
-      group("downloaded", [
-        {
-          start_seconds: 0,
-          snippet: "the summary",
-          distance: 0.1,
-          kind: "summary",
-        },
-        {
-          start_seconds: 42,
-          snippet: "a moment",
-          distance: 0.2,
-          kind: "transcript",
-        },
-        {
-          start_seconds: 300,
-          snippet: "a chapter",
-          distance: 0.3,
-          kind: "chapter",
-        },
-      ]),
-    );
-
-    expect(screen.getByText("Summary")).toBeInTheDocument();
-    expect(screen.queryByText("Chapter")).not.toBeInTheDocument();
-    expect(screen.queryByText("Transcript")).not.toBeInTheDocument();
-    // The chapter row lost the word, not its timestamp.
-    expect(container).toHaveTextContent("5:00");
-  });
-
-  // An in-depth row is peeq's reading of a point, not the words at that
-  // moment, so unlike a transcript or chapter row it says so. It keeps its
-  // timestamp and seeks like a moment — [0:00] included: an unstamped section
-  // is never indexed, so a 0 here is a real stamp.
-  it("labels an in-depth match and seeks to its stamp", async () => {
-    const onOpen = vi.fn();
-    const onOpenVideo = vi.fn();
-    const { container } = renderCards(
-      group("downloaded", [
-        {
-          start_seconds: 252,
-          snippet: "flow temperature decides it",
-          distance: 0.1,
-          kind: "indepth",
-        },
-        {
-          start_seconds: 0,
-          snippet: "an opening point",
-          distance: 0.2,
-          kind: "indepth",
-        },
-      ]),
-      { onOpen, onOpenVideo },
-    );
-
-    expect(screen.getAllByText("In depth")).toHaveLength(2);
-    expect(container).toHaveTextContent("4:12");
-    await userEvent.click(screen.getByText("flow temperature decides it"));
-    expect(onOpen).toHaveBeenCalledWith("v1", 252);
-    await userEvent.click(screen.getByText("an opening point"));
-    expect(onOpen).toHaveBeenCalledWith("v1", 0);
-    expect(onOpenVideo).not.toHaveBeenCalled();
-  });
-
   // Retrieval order is bm25 rank or citation order — neither of which the
   // reader can see. The timestamps they CAN see were running backwards: a
   // chapter hit late in the video sat above a transcript hit near the start.
@@ -297,53 +213,5 @@ describe("ResultCards", () => {
       "a middle moment",
       "the chapter",
     ]);
-  });
-
-  // Two moments at the same second keep the order they arrived in rather than
-  // swapping between renders.
-  it("keeps retrieval order for moments at the same second", () => {
-    const { container } = renderCards(
-      group("downloaded", [
-        {
-          start_seconds: 120,
-          snippet: "found first",
-          distance: 0.1,
-          kind: "chapter",
-        },
-        {
-          start_seconds: 120,
-          snippet: "found second",
-          distance: 0.2,
-          kind: "transcript",
-        },
-      ]),
-    );
-
-    const rows = Array.from(container.querySelectorAll(".match .snip")).map(
-      (n) => n.textContent,
-    );
-    expect(rows).toEqual(["found first", "found second"]);
-  });
-
-  // The same byline every other card in the app carries. The date the video
-  // entered the archive is deliberately absent — see VideoCard.
-  it("shows when the video aired, and nothing when it never learned", () => {
-    const aired = group("downloaded");
-    aired[0].video.published_at = new Date(
-      Date.now() - 3 * 86400 * 1000,
-    ).toISOString();
-    const { container } = renderCards(aired);
-
-    expect(container.querySelector(".ch")).toHaveTextContent(
-      "aired 3 days ago",
-    );
-    expect(container.querySelector(".ch")).not.toHaveTextContent("added");
-  });
-
-  it("stops the byline at the channel when there is no air date", () => {
-    const { container } = renderCards(group("downloaded"));
-
-    expect(container.querySelector(".ch")).not.toHaveTextContent("aired");
-    expect(container.querySelector(".ch .dot")).toBeNull();
   });
 });

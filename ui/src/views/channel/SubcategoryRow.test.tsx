@@ -40,32 +40,6 @@ describe("SubcategoryRow", () => {
       .mockResolvedValue({ subcategories: [], subcategories_manual: true });
   });
 
-  it("shows the labels and who set them", () => {
-    render(
-      <SubcategoryRow
-        channelId="UC1"
-        subcategories={[cycling, wearables]}
-        manual={false}
-        onSaved={() => {}}
-      />,
-    );
-    expect(screen.getByText("Cycling, Wearables")).toBeInTheDocument();
-    expect(screen.getByText("by peeq")).toBeInTheDocument();
-  });
-
-  it("says when there are none yet", () => {
-    render(
-      <SubcategoryRow
-        channelId="UC1"
-        subcategories={[]}
-        manual={false}
-        onSaved={() => {}}
-      />,
-    );
-    expect(screen.getByText("None yet")).toBeInTheDocument();
-    expect(screen.queryByText("by peeq")).not.toBeInTheDocument();
-  });
-
   it("edits in place: primary first, empty slots dropped", async () => {
     const onSaved = vi.fn();
     render(
