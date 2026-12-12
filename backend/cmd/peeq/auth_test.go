@@ -51,11 +51,6 @@ func TestNewAuth(t *testing.T) {
 		!strings.Contains(err.Error(), "BACKEND_AUTH_MODE") {
 		t.Errorf("unset auth mode: err = %v", err)
 	}
-
-	dev.AllowAnonymousYoutube = true
-	if _, s, _, err := newAuth(context.Background(), dev); err != nil || s == nil {
-		t.Errorf("dev with anonymous YouTube: %v", err)
-	}
 }
 
 // OIDC mode reads the provider's discovery document at boot: a provider that

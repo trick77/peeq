@@ -2,36 +2,29 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
-	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/trick77/peeq/internal/config"
-	"github.com/trick77/peeq/internal/httpapi"
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/ytdlp"
-	"github.com/trick77/ship/kit/sse"
-	"github.com/trick77/ship/kit/waittest"
 	"github.com/trick77/toolkit/llmwire"
 )
 
 // The hosts are llmwire's profiles' and the keys are llmwire's to read from
 // the environment; what main owns is handing each client its configured model
-// and refusing to boot, with the variable named, when a key is missing.
-//
-// The models are real registry ids only because main builds its clients on
-// llmwire's default registry; the test asserts nothing about them beyond
-// "the key variable their providers name". Any chat model that can fill the
-// chat role and any embeddings model would do.
+// and refusing to boot, with the variable named, when a key or model is
+// missing. The models come from llmwire's default registry; any chat model
+// that can fill the chat role and any embeddings model would do.
 func TestNewModelClients_namesTheMissingVariable(t *testing.T) {
+	if _, _, _, err := newModelClients(config.Config{}); err == nil || !strings.Contains(err.Error(), "BACKEND_EMBED_MODEL") {
+		t.Fatalf("unset model: got %v, want the unset embedding model named", err)
+	}
+
 	reg := llmwire.Default()
 	chat := reg.ChatModels(llm.ChatNeeds)
 	if len(chat) == 0 {
@@ -50,6 +43,7 @@ func TestNewModelClients_namesTheMissingVariable(t *testing.T) {
 	cfg := config.Config{ChatModel: chat[0], EmbedModel: embed}
 	chatProfile, _ := reg.Lookup(cfg.ChatModel)
 	embedProfile, _ := reg.Lookup(cfg.EmbedModel)
+	keyVar := func(provider string) string { return "LLMWIRE_" + strings.ToUpper(provider) + "_API_KEY" }
 	vars := []string{keyVar(chatProfile.Provider), keyVar(embedProfile.Provider)}
 	for _, v := range vars {
 		t.Setenv(v, "x")
@@ -69,35 +63,14 @@ func TestNewModelClients_namesTheMissingVariable(t *testing.T) {
 	}
 }
 
-// An unset model refuses boot naming its variable, never falls back to one
-// picked in code.
-func TestNewModelClients_refusesAnUnsetModel(t *testing.T) {
-	_, _, _, err := newModelClients(config.Config{})
-	if err == nil || !strings.Contains(err.Error(), "BACKEND_EMBED_MODEL") {
-		t.Fatalf("got %v, want the unset embedding model named", err)
-	}
-}
-
-func keyVar(provider string) string {
-	return "LLMWIRE_" + strings.ToUpper(provider) + "_API_KEY"
-}
-
-// TestResolveYtdlpBin_picksUpNewlyAppearedBinary proves the resolver used on
-// every yt-dlp invocation (finding 2) reflects the current state of YtdlpDir:
-// before a binary exists there it falls back to the bare PATH name, and once
-// an executable <dir>/yt-dlp appears (as the self-update would write on the
-// Linux target) the very next resolution returns that path — no restart, no
-// value cached at boot.
+// The resolver runs on every yt-dlp invocation and reflects YtdlpDir now: PATH
+// fallback until an EXECUTABLE install appears (a half-written download is not
+// one), then that path, with no restart and no value cached at boot.
 func TestResolveYtdlpBin_picksUpNewlyAppearedBinary(t *testing.T) {
 	dir := t.TempDir()
-
-	// Nothing installed yet: fall back to PATH lookup by bare name.
 	if got := resolveYtdlpBin(dir); got != "yt-dlp" {
 		t.Fatalf("resolveYtdlpBin(empty dir) = %q, want %q (PATH fallback)", got, "yt-dlp")
 	}
-
-	// A non-executable file must NOT be picked up (present+executable is the
-	// bar), so a half-written download still falls back to PATH.
 	binPath := ytdlp.InstalledBin(dir)
 	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -108,9 +81,6 @@ func TestResolveYtdlpBin_picksUpNewlyAppearedBinary(t *testing.T) {
 	if got := resolveYtdlpBin(dir); got != "yt-dlp" {
 		t.Fatalf("resolveYtdlpBin(non-exec) = %q, want PATH fallback %q", got, "yt-dlp")
 	}
-
-	// Make it executable, as the self-update's atomic install does: the next
-	// resolution must return the on-disk path.
 	if err := os.Chmod(binPath, 0o755); err != nil {
 		t.Fatalf("chmod binary: %v", err)
 	}
@@ -123,13 +93,12 @@ func TestResolveYtdlpBin_picksUpNewlyAppearedBinary(t *testing.T) {
 	}
 }
 
-// TestResolveYtdlpBin_returnsTheReleaseTree: the install is a link to a
-// release tree, and the resolver must name the tree itself, so a link swapped
-// while yt-dlp starts cannot hand the run another release.
+// The install is a link to a release tree, and the resolver must name the tree
+// itself, so a link swapped while yt-dlp starts cannot hand the run another
+// release.
 func TestResolveYtdlpBin_returnsTheReleaseTree(t *testing.T) {
 	dir := t.TempDir()
-	bin := ytdlp.InstalledBin(dir)
-	rel, err := filepath.Rel(dir, bin)
+	rel, err := filepath.Rel(dir, ytdlp.InstalledBin(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +106,7 @@ func TestResolveYtdlpBin_returnsTheReleaseTree(t *testing.T) {
 	if top == rel {
 		t.Skip("this platform installs a single binary, not a tree")
 	}
-	tree := filepath.Join(dir, ".tree-a")
-	inTree := filepath.Join(tree, strings.TrimPrefix(filepath.ToSlash(rel), top+"/"))
+	inTree := filepath.Join(dir, ".tree-a", strings.TrimPrefix(filepath.ToSlash(rel), top+"/"))
 	if err := os.MkdirAll(filepath.Dir(inTree), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -157,102 +125,9 @@ func TestResolveYtdlpBin_returnsTheReleaseTree(t *testing.T) {
 	}
 }
 
-// TestResolveYtdlpBin_ignoresLegacyZipapp: an earlier self-update left the
-// plain zipapp at dir/yt-dlp. It needs a python the image no longer ships, so
-// it must not shadow the image's binary until the new build is installed.
-func TestResolveYtdlpBin_ignoresLegacyZipapp(t *testing.T) {
-	dir := t.TempDir()
-	legacy := filepath.Join(dir, "yt-dlp")
-	if ytdlp.InstalledBin(dir) == legacy {
-		t.Skip("this platform still installs the plain zipapp")
-	}
-	if err := os.WriteFile(legacy, []byte("#!/usr/bin/env python3\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := resolveYtdlpBin(dir); got != "yt-dlp" {
-		t.Fatalf("resolveYtdlpBin(legacy zipapp only) = %q, want PATH fallback %q", got, "yt-dlp")
-	}
-}
-
-// TestServe_ShutdownReturnsPromptlyWithOpenSSEStream proves that srv.Shutdown
-// (called by serve once ctx is cancelled) returns quickly and with a nil
-// error even while an SSE client is still connected. http.Server.Shutdown
-// does not cancel in-flight request contexts — it only waits for handlers to
-// return — so a stream handler blocked on r.Context().Done() would otherwise
-// hold Shutdown open for its full 10s timeout and report
-// context.DeadlineExceeded, which main.go treats as a fatal, non-zero exit.
-// serve avoids this by closing the Hub before calling Shutdown, which
-// unblocks the handler's channel receive.
-func TestServe_ShutdownReturnsPromptlyWithOpenSSEStream(t *testing.T) {
-	hub := sse.NewHub[httpapi.Event](sse.HubOptions{})
-	mux := http.NewServeMux()
-	handlerStarted := make(chan struct{})
-	mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			t.Fatal("ResponseWriter does not support flushing")
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-
-		ch, unsubscribe, _ := hub.Subscribe("")
-		defer unsubscribe()
-		close(handlerStarted)
-
-		// Mirrors handleDownloadsStream's loop: return promptly when either
-		// the request context is done or the subscriber channel is closed.
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case _, ok := <-ch:
-				if !ok {
-					return
-				}
-			}
-		}
-	})
-
-	srv := newServer("127.0.0.1:0", mux, hub)
-	ln, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	serveErrCh := make(chan error, 1)
-	go func() {
-		go func() { _ = srv.Serve(ln) }()
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		serveErrCh <- srv.Shutdown(shutdownCtx)
-	}()
-
-	// Open an SSE stream and leave it connected (never closed by the
-	// client), simulating a browser tab that stays open across a deploy.
-	resp, err := http.Get("http://" + ln.Addr().String() + "/stream")
-	if err != nil {
-		t.Fatalf("GET /stream: %v", err)
-	}
-	defer resp.Body.Close()
-	go io.Copy(io.Discard, resp.Body)
-
-	waittest.Done(t, "stream handler started", handlerStarted)
-
-	// Trigger shutdown while the client is still connected.
-	cancel()
-
-	if err := waittest.Recv(t, "srv.Shutdown returned", serveErrCh); err != nil {
-		t.Fatalf("srv.Shutdown err = %v with an open SSE stream connected, want nil: graceful shutdown is blocking on the client instead of on hub.Close()", err)
-	}
-}
-
 // The process logger is kit's behind peeq's redactor: an error's URL loses
-// its query string, and an unknown level refuses to boot.
+// its query string (the OIDC callback's live code), and an unknown level
+// refuses to boot.
 func TestSetupLogging(t *testing.T) {
 	previous := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(previous) })

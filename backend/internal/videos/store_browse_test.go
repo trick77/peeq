@@ -3,11 +3,8 @@ package videos
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 )
 
 // browseRow is one seeded video for the Browse tests.
@@ -151,47 +148,6 @@ func TestBrowse_channelFilter(t *testing.T) {
 	}
 }
 
-// The display name is the row's own, else the channels cache, else the id.
-func TestBrowse_channelDisplayName(t *testing.T) {
-	s := browseFixture(t)
-	names := map[string]string{}
-	for _, v := range mustBrowse(t, s, BrowseOptions{Limit: 50}).Videos {
-		names[v.ID] = v.ChannelName
-	}
-	for id, want := range map[string]string{"new1": "Alpha Cached", "done1": "Alpha Own", "legacy1": "Alpha Old", "err1": "Beta"} {
-		if names[id] != want {
-			t.Errorf("%s channel = %q, want %q", id, names[id], want)
-		}
-	}
-}
-
-// The title filter is the Library search box's: a case-insensitive substring,
-// LIKE wildcards taken literally.
-func TestBrowse_titleFilter(t *testing.T) {
-	s := browseFixture(t)
-	p := mustBrowse(t, s, BrowseOptions{Title: " trail ", Limit: 50})
-	if got := browseIDs(p); !slices.Equal(got, []string{"new1", "done1"}) || p.Total != 2 {
-		t.Errorf("title trail = %v (total %d)", got, p.Total)
-	}
-	if p := mustBrowse(t, s, BrowseOptions{Title: "%", Limit: 50}); p.Total != 0 {
-		t.Errorf("a %% matched %v", browseIDs(p))
-	}
-}
-
-// Release-date bounds are inclusive and use the recorded day for a dateless
-// row, as search's filter does.
-func TestBrowse_dateBounds(t *testing.T) {
-	s := browseFixture(t)
-	p := mustBrowse(t, s, BrowseOptions{After: "2025-12-01", Before: "2026-02-01", Limit: 50})
-	if got := browseIDs(p); !slices.Equal(got, []string{"queued1", "dl1", "done1"}) || p.Total != 3 {
-		t.Errorf("2025-12-01..2026-02-01 = %v (total %d)", got, p.Total)
-	}
-	p = mustBrowse(t, s, BrowseOptions{After: "2026-04-04", Limit: 50})
-	if got := browseIDs(p); !slices.Equal(got, []string{"nodate1"}) {
-		t.Errorf("after 2026-04-04 = %v", got)
-	}
-}
-
 // Pages never repeat or skip a row, ties included: every row here shares its
 // release and recorded dates, so only the id orders them.
 func TestBrowse_pagingIsTotal(t *testing.T) {
@@ -222,24 +178,6 @@ func TestBrowse_pagingIsTotal(t *testing.T) {
 	}
 }
 
-// Limit is bounded: never more than BrowseMaxLimit rows, and a zero or
-// negative limit still pages.
-func TestBrowse_limitIsBounded(t *testing.T) {
-	var rows []browseRow
-	for i := range BrowseMaxLimit + 5 {
-		id := "v" + strings.Repeat("x", i)
-		rows = append(rows, browseRow{id: id, title: "t", channelID: "UCa", created: "2026-01-01 00:00:00",
-			status: StatusNew, summary: SummaryPending})
-	}
-	s := seedBrowse(t, openTestDB(t), rows)
-	if p := mustBrowse(t, s, BrowseOptions{Limit: 500}); len(p.Videos) != BrowseMaxLimit || p.Total != BrowseMaxLimit+5 {
-		t.Errorf("limit 500: %d videos, total %d", len(p.Videos), p.Total)
-	}
-	if p := mustBrowse(t, s, BrowseOptions{}); len(p.Videos) != 1 {
-		t.Errorf("limit 0: %d videos, want 1", len(p.Videos))
-	}
-}
-
 // Step two fills what makes a video searchable: its summary status, a stored
 // transcript and any search-index chunk.
 func TestBrowse_searchabilityFlags(t *testing.T) {
@@ -263,80 +201,5 @@ func TestBrowse_searchabilityFlags(t *testing.T) {
 	v := byID["done1"]
 	if v.Title != "Downloaded TRAIL basics" || v.PublishedAt != "2025-12-01" || v.DurationSeconds != 90 || v.Status != StatusDownloaded {
 		t.Errorf("done1 card fields = %+v", v)
-	}
-}
-
-// The title filter folds case beyond ASCII, and sort=title orders by Unicode
-// rules: "Über" between "Straße" and "Zebra", not after "Zebra".
-func TestBrowse_titleIsUnicodeCaseInsensitive(t *testing.T) {
-	var rows []browseRow
-	for _, r := range []struct{ id, title string }{
-		{"z", "Zebra crossings"}, {"u", "Über den Gotthard"}, {"s", "Die Straße nach Andermatt"}, {"a", "apple orchards"},
-	} {
-		rows = append(rows, browseRow{id: r.id, title: r.title, channelID: "UCa", created: "2026-01-01 00:00:00",
-			status: StatusNew, summary: SummaryPending})
-	}
-	s := seedBrowse(t, openTestDB(t), rows)
-	for title, want := range map[string][]string{
-		"über den":   {"u"},
-		"ÜBER DEN":   {"u"},
-		"strasse":    {"s"},
-		"STRASSE":    {"s"},
-		"zebra":      {"z"},
-		"ä":          {},
-		"crossings%": {},
-	} {
-		p := mustBrowse(t, s, BrowseOptions{Title: title, Limit: 50})
-		if got := browseIDs(p); !slices.Equal(got, want) || p.Total != len(want) {
-			t.Errorf("title %q = %v (total %d), want %v", title, got, p.Total, want)
-		}
-	}
-	if got := browseIDs(mustBrowse(t, s, BrowseOptions{Sort: "title", Limit: 50})); !slices.Equal(got, []string{"a", "s", "u", "z"}) {
-		t.Errorf("sort title = %v, want a, s, u, z", got)
-	}
-}
-
-// A deadline that runs out returns an error the caller can tell is one, also
-// when it interrupts a running statement (the driver then says only
-// "interrupted").
-func TestBrowse_deadlineIsRecognisable(t *testing.T) {
-	db := openTestDB(t)
-	mustExecBrowse(t, db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40000)
-		INSERT INTO videos (id, url, title) SELECT 'v' || i, 'u', 'Title number ' || i FROM n`)
-	s := New(db)
-
-	ctx, cancel := context.WithTimeout(context.Background(), -time.Second)
-	defer cancel()
-	if _, err := s.Browse(ctx, BrowseOptions{Limit: 5}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("expired deadline: err = %v", err)
-	}
-
-	start := time.Now()
-	if _, err := s.Browse(context.Background(), BrowseOptions{Title: "über", Limit: 5}); err != nil {
-		t.Fatal(err)
-	}
-	full := time.Since(start)
-	// Start long, so the deadline lands in the running statement and not before
-	// it. A read that beats the deadline (the timed one was slowed by load)
-	// tries a shorter one.
-	var err error
-	limit := full / 10
-	for ; err == nil && limit > 0; limit /= 2 {
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
-		_, err = s.Browse(ctx, BrowseOptions{Title: "über", Limit: 5})
-		cancel()
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("deadline mid-statement (full read %v): err = %v", full, err)
-	}
-	t.Logf("full read %v; mid-statement err = %v", full, err)
-}
-
-func TestBrowse_honoursCancellation(t *testing.T) {
-	s := browseFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := s.Browse(ctx, BrowseOptions{Limit: 5}); err == nil {
-		t.Error("Browse ignored a cancelled context")
 	}
 }

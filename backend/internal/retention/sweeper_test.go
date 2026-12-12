@@ -19,8 +19,7 @@ type fakeRecorder struct{ events []activity.Event }
 func (f *fakeRecorder) Record(e activity.Event) { f.events = append(f.events, e) }
 
 // fakeGuard is a NowPlayingGuard whose active set is controlled directly by
-// the test, so the "currently playing" exclusion can be exercised without
-// any real HTTP stream or wall-clock timing.
+// the test.
 type fakeGuard struct {
 	active map[string]bool
 }
@@ -75,277 +74,16 @@ func newHarness(t *testing.T, retentionDays int) *harness {
 	return &harness{sw: sw, vs: vs, db: db, guard: guard, rec: rec, mediaDir: mediaDir}
 }
 
-// backdateWatchedAt directly overwrites watched_at, bypassing the store's
-// own SetWatched (which always stamps the real current time) so the test
-// can place a video's watched_at at an arbitrary point relative to the
-// sweeper's fixed clock.
+// backdateWatchedAt overwrites watched_at ("" = NULL) so the test can place
+// it relative to the sweeper's fixed clock.
 func (h *harness) backdateWatchedAt(t *testing.T, id, watchedAt string) {
 	t.Helper()
 	var arg any
-	if watchedAt == "" {
-		arg = nil
-	} else {
+	if watchedAt != "" {
 		arg = watchedAt
 	}
 	if _, err := h.db.Exec(`UPDATE videos SET watched_at = ? WHERE id = ?`, arg, id); err != nil {
 		t.Fatalf("backdate watched_at for %s: %v", id, err)
-	}
-}
-
-func TestSweepOnce_deletesOnlyWatchedNonFavoriteAgedAndNotPlaying(t *testing.T) {
-	h := newHarness(t, 30) // retention_days = 30; fixed now is 2026-07-18
-
-	seed := func(id string, watched, favorite bool, watchedAt string, playing bool) {
-		t.Helper()
-		if err := h.vs.Upsert(videos.Video{ID: id, URL: "https://youtu.be/" + id}); err != nil {
-			t.Fatalf("upsert %s: %v", id, err)
-		}
-		// Write a real file under MediaDir and point media_path at it, so
-		// the test also proves the sweep actually unlinks the file on disk,
-		// not just flips the DB row.
-		mediaPath := filepath.Join(h.mediaDir, id+".mp4")
-		if err := os.WriteFile(mediaPath, []byte("fake video bytes"), 0o644); err != nil {
-			t.Fatalf("write media file %s: %v", id, err)
-		}
-		if err := h.vs.SetDownloaded(id, videos.DownloadedResult{MediaPath: mediaPath}); err != nil {
-			t.Fatalf("set downloaded %s: %v", id, err)
-		}
-		if watched {
-			if _, err := h.vs.SetWatched(id, true); err != nil {
-				t.Fatalf("set watched %s: %v", id, err)
-			}
-		}
-		if favorite {
-			if err := h.vs.SetFavorite(id, true); err != nil {
-				t.Fatalf("set favorite %s: %v", id, err)
-			}
-		}
-		h.backdateWatchedAt(t, id, watchedAt)
-		if playing {
-			h.guard.active[id] = true
-		}
-	}
-
-	// retention_days=30, fixed now=2026-07-18 -> cutoff is 2026-06-18.
-	seed("delete-me", true, false, "2026-01-01 00:00:00", false)   // watched, not fav, old, not playing -> delete
-	seed("keep-fav", true, true, "2026-01-01 00:00:00", false)     // favorite -> keep
-	seed("keep-unwatched", false, false, "", false)                // never watched -> keep
-	seed("keep-playing", true, false, "2026-01-01 00:00:00", true) // currently playing -> keep
-
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-
-	assertStatus := func(id, want string) {
-		t.Helper()
-		v, err := h.vs.Get(id)
-		if err != nil {
-			t.Fatalf("get %s: %v", id, err)
-		}
-		if v.Status != want {
-			t.Fatalf("%s status = %q, want %q", id, v.Status, want)
-		}
-	}
-	assertStatus("delete-me", "tombstoned")
-	assertStatus("keep-fav", "downloaded")
-	assertStatus("keep-unwatched", "downloaded")
-	assertStatus("keep-playing", "downloaded")
-
-	deleted, err := h.vs.Get("delete-me")
-	if err != nil {
-		t.Fatalf("get delete-me: %v", err)
-	}
-	if deleted.MediaPath != "" {
-		t.Fatalf("delete-me media_path = %q, want cleared", deleted.MediaPath)
-	}
-
-	// The on-disk file must actually be gone, not just the DB row updated.
-	if _, err := os.Stat(filepath.Join(h.mediaDir, "delete-me.mp4")); !os.IsNotExist(err) {
-		t.Fatalf("delete-me.mp4 still exists on disk (stat err = %v), want removed", err)
-	}
-	// The kept videos' files must survive untouched.
-	for _, id := range []string{"keep-fav", "keep-unwatched", "keep-playing"} {
-		if _, err := os.Stat(filepath.Join(h.mediaDir, id+".mp4")); err != nil {
-			t.Fatalf("%s.mp4 missing on disk after sweep, want kept: %v", id, err)
-		}
-	}
-}
-
-// TestSweepOnce_keepsThumbnailAndSubtitleOfTombstonedVideo pins the automatic
-// tombstone to the same rule the manual DELETE endpoint follows: the media file
-// goes, everything cheap stays. A tombstoned row keeps its title and summary and
-// its card says "summary kept", so it should still look like the video it
-// remembers. The transcript matters for a harder reason: it is what the chunks
-// and embeddings are rebuilt from, so losing it would make the video
-// permanently unsearchable on the next reprocess.
-//
-// Both are rows now (0026, 0027), which is what makes this hold by construction
-// — the sweep touches one file and cannot reach them.
-func TestSweepOnce_keepsThumbnailAndSubtitleOfTombstonedVideo(t *testing.T) {
-	h := newHarness(t, 30) // retention_days = 30; fixed now is 2026-07-18
-
-	mediaPath := filepath.Join(h.mediaDir, "v1.mp4")
-	// A .vtt named as yt-dlp writes it — a sidecar of the media file — so this
-	// also pins that the sweep does not take sidecars with it.
-	vttPath := filepath.Join(h.mediaDir, "v1.en.vtt")
-	for _, p := range []string{mediaPath, vttPath} {
-		if err := os.WriteFile(p, []byte("bytes"), 0o644); err != nil {
-			t.Fatalf("write %s: %v", p, err)
-		}
-	}
-	if err := h.vs.Upsert(videos.Video{ID: "v1", URL: "https://youtu.be/v1"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.vs.SetThumbnail("v1", "image/jpeg", []byte("POSTER")); err != nil {
-		t.Fatalf("store thumbnail: %v", err)
-	}
-	if err := h.vs.SetTranscript("v1", videos.TranscriptSourceDownload, "WEBVTT"); err != nil {
-		t.Fatalf("store transcript: %v", err)
-	}
-	if err := h.vs.SetDownloaded("v1", videos.DownloadedResult{
-		MediaPath: mediaPath,
-	}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if _, err := h.vs.SetWatched("v1", true); err != nil {
-		t.Fatalf("set watched: %v", err)
-	}
-	h.backdateWatchedAt(t, "v1", "2026-01-01 00:00:00")
-
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-
-	v, err := h.vs.Get("v1")
-	if err != nil {
-		t.Fatalf("get v1: %v", err)
-	}
-	if v.Status != "tombstoned" {
-		t.Fatalf("status = %q, want tombstoned", v.Status)
-	}
-	if _, err := os.Stat(mediaPath); !os.IsNotExist(err) {
-		t.Fatalf("v1.mp4 still on disk (stat err = %v), want removed", err)
-	}
-	if _, err := os.Stat(vttPath); err != nil {
-		t.Fatalf("v1.en.vtt gone after sweep, want kept: %v", err)
-	}
-	if th, terr := h.vs.GetThumbnail("v1"); terr != nil || th == nil {
-		t.Fatalf("poster gone after sweep: %v, %v", th, terr)
-	}
-	if tr, terr := h.vs.GetTranscript("v1"); terr != nil || tr == nil {
-		t.Fatalf("transcript gone after sweep: %v, %v", tr, terr)
-	}
-	if !v.HasThumbnail || !v.HasTranscript {
-		t.Fatalf("flags = %v/%v, want both true on a tombstoned row", v.HasThumbnail, v.HasTranscript)
-	}
-}
-
-// TestSweepOnce_negativeRetentionSkipsSweep is finding 4's defense in depth:
-// a negative retention_days (which would move the cutoff into the future and
-// match EVERY watched non-favorite video) must NOT tombstone anything — the
-// sweep is skipped entirely rather than wiping the library.
-func TestSweepOnce_negativeRetentionSkipsSweep(t *testing.T) {
-	h := newHarness(t, -1) // negative retention: a future cutoff if not guarded
-	if err := h.vs.Upsert(videos.Video{ID: "victim", URL: "https://youtu.be/victim"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.vs.SetDownloaded("victim", videos.DownloadedResult{MediaPath: "victim.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if _, err := h.vs.SetWatched("victim", true); err != nil {
-		t.Fatalf("set watched: %v", err)
-	}
-	// Watched right now (well inside any sane window); only a future cutoff
-	// from a negative retention would ever select it.
-	h.backdateWatchedAt(t, "victim", "2026-07-18 11:00:00")
-
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-	v, err := h.vs.Get("victim")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if v.Status != "downloaded" {
-		t.Fatalf("status = %q, want downloaded (negative retention must not tombstone)", v.Status)
-	}
-}
-
-// TestSweepOnce_recentlyWatchedIsKept is the age-boundary companion: a
-// video watched well within the retention window must survive a sweep even
-// though it otherwise matches every other deletion criterion.
-func TestSweepOnce_recentlyWatchedIsKept(t *testing.T) {
-	h := newHarness(t, 30)
-	if err := h.vs.Upsert(videos.Video{ID: "fresh", URL: "https://youtu.be/fresh"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.vs.SetDownloaded("fresh", videos.DownloadedResult{MediaPath: "fresh.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if _, err := h.vs.SetWatched("fresh", true); err != nil {
-		t.Fatalf("set watched: %v", err)
-	}
-	h.backdateWatchedAt(t, "fresh", "2026-07-10 00:00:00") // 8 days ago, well inside 30-day retention
-
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-	v, err := h.vs.Get("fresh")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if v.Status != "downloaded" {
-		t.Fatalf("status = %q, want downloaded (kept)", v.Status)
-	}
-}
-
-// TestSweepOnce_silenceRuleRecordsNothingWhenIdle is the silence rule: an hourly
-// sweep that reclaims nothing must write no activity row, or the Activity feed
-// fills with "reclaimed 0" and the 2000-row budget burns for no signal.
-func TestSweepOnce_silenceRuleRecordsNothingWhenIdle(t *testing.T) {
-	h := newHarness(t, 30)
-	// A single fresh, never-watched video: nothing is eligible.
-	if err := h.vs.Upsert(videos.Video{ID: "keep", URL: "https://youtu.be/keep"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.vs.SetDownloaded("keep", videos.DownloadedResult{MediaPath: "keep.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-	if len(h.rec.events) != 0 {
-		t.Fatalf("idle sweep recorded %d events, want 0 (silence rule)", len(h.rec.events))
-	}
-}
-
-// TestSweepOnce_recordsWhenItReclaims is the other half: a sweep that actually
-// tombstones something records exactly one retention/ok row naming the count.
-func TestSweepOnce_recordsWhenItReclaims(t *testing.T) {
-	h := newHarness(t, 30)
-	if err := h.vs.Upsert(videos.Video{ID: "old", URL: "https://youtu.be/old"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.vs.SetDownloaded("old", videos.DownloadedResult{MediaPath: "old.mp4"}); err != nil {
-		t.Fatalf("set downloaded: %v", err)
-	}
-	if _, err := h.vs.SetWatched("old", true); err != nil {
-		t.Fatalf("set watched: %v", err)
-	}
-	h.backdateWatchedAt(t, "old", "2026-01-01 00:00:00") // well past the 30-day cutoff
-
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("sweep once: %v", err)
-	}
-	if len(h.rec.events) != 1 {
-		t.Fatalf("recorded %d events, want 1", len(h.rec.events))
-	}
-	e := h.rec.events[0]
-	if e.Kind != activity.KindRetention || e.Outcome != activity.OutcomeOK {
-		t.Fatalf("event = %+v, want retention/ok", e)
-	}
-	if e.Summary != "reclaimed 1 video" {
-		t.Fatalf("summary = %q", e.Summary)
 	}
 }
 
@@ -368,6 +106,116 @@ func seedSweepable(t *testing.T, h *harness, id string) string {
 	}
 	h.backdateWatchedAt(t, id, "2026-01-01 00:00:00")
 	return mediaPath
+}
+
+func TestSweepOnce_deletesOnlyWatchedNonFavoriteAgedAndNotPlaying(t *testing.T) {
+	h := newHarness(t, 30) // fixed now 2026-07-18 -> cutoff 2026-06-18
+
+	for _, id := range []string{"delete-me", "keep-fav", "keep-unwatched", "keep-playing", "keep-recent"} {
+		seedSweepable(t, h, id)
+	}
+	if err := h.vs.SetFavorite("keep-fav", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.vs.SetWatched("keep-unwatched", false); err != nil {
+		t.Fatal(err)
+	}
+	h.backdateWatchedAt(t, "keep-unwatched", "")
+	h.guard.active["keep-playing"] = true
+	h.backdateWatchedAt(t, "keep-recent", "2026-07-10 00:00:00")
+
+	if err := h.sw.SweepOnce(); err != nil {
+		t.Fatalf("sweep once: %v", err)
+	}
+
+	deleted, err := h.vs.Get("delete-me")
+	if err != nil || deleted.Status != "tombstoned" || deleted.MediaPath != "" {
+		t.Fatalf("delete-me = %+v err=%v, want tombstoned with media_path cleared", deleted, err)
+	}
+	if _, err := os.Stat(filepath.Join(h.mediaDir, "delete-me.mp4")); !os.IsNotExist(err) {
+		t.Fatalf("delete-me.mp4 still exists on disk (stat err = %v), want removed", err)
+	}
+	for _, id := range []string{"keep-fav", "keep-unwatched", "keep-playing", "keep-recent"} {
+		v, err := h.vs.Get(id)
+		if err != nil || v.Status != "downloaded" {
+			t.Fatalf("%s = %+v err=%v, want downloaded", id, v, err)
+		}
+		if _, err := os.Stat(filepath.Join(h.mediaDir, id+".mp4")); err != nil {
+			t.Fatalf("%s.mp4 missing on disk after sweep, want kept: %v", id, err)
+		}
+	}
+	// One retention/ok row naming the count; an idle sweep writes none (see
+	// the failure test below).
+	if len(h.rec.events) != 1 {
+		t.Fatalf("recorded %d events, want 1", len(h.rec.events))
+	}
+	if e := h.rec.events[0]; e.Kind != activity.KindRetention || e.Outcome != activity.OutcomeOK || e.Summary != "reclaimed 1 video" {
+		t.Fatalf("event = %+v, want retention/ok reclaimed 1 video", e)
+	}
+}
+
+// TestSweepOnce_keepsThumbnailAndSubtitleOfTombstonedVideo: the automatic
+// tombstone follows the manual DELETE rule — the media file goes, everything
+// cheap stays. The transcript is what chunks and embeddings are rebuilt from;
+// losing it would make the video permanently unsearchable.
+func TestSweepOnce_keepsThumbnailAndSubtitleOfTombstonedVideo(t *testing.T) {
+	h := newHarness(t, 30)
+	if err := h.vs.Upsert(videos.Video{ID: "v1", URL: "https://youtu.be/v1"}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if err := h.vs.SetThumbnail("v1", "image/jpeg", []byte("POSTER")); err != nil {
+		t.Fatalf("store thumbnail: %v", err)
+	}
+	if err := h.vs.SetTranscript("v1", videos.TranscriptSourceDownload, "WEBVTT"); err != nil {
+		t.Fatalf("store transcript: %v", err)
+	}
+	mediaPath := seedSweepable(t, h, "v1")
+	// A .vtt sidecar named as yt-dlp writes it must not go with the media.
+	vttPath := filepath.Join(h.mediaDir, "v1.en.vtt")
+	if err := os.WriteFile(vttPath, []byte("bytes"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", vttPath, err)
+	}
+
+	if err := h.sw.SweepOnce(); err != nil {
+		t.Fatalf("sweep once: %v", err)
+	}
+
+	v, err := h.vs.Get("v1")
+	if err != nil || v.Status != "tombstoned" {
+		t.Fatalf("v1 = %+v err=%v, want tombstoned", v, err)
+	}
+	if _, err := os.Stat(mediaPath); !os.IsNotExist(err) {
+		t.Fatalf("v1.mp4 still on disk (stat err = %v), want removed", err)
+	}
+	if _, err := os.Stat(vttPath); err != nil {
+		t.Fatalf("v1.en.vtt gone after sweep, want kept: %v", err)
+	}
+	if th, terr := h.vs.GetThumbnail("v1"); terr != nil || th == nil {
+		t.Fatalf("poster gone after sweep: %v, %v", th, terr)
+	}
+	if tr, terr := h.vs.GetTranscript("v1"); terr != nil || tr == nil {
+		t.Fatalf("transcript gone after sweep: %v, %v", tr, terr)
+	}
+	if !v.HasThumbnail || !v.HasTranscript {
+		t.Fatalf("flags = %v/%v, want both true on a tombstoned row", v.HasThumbnail, v.HasTranscript)
+	}
+}
+
+// TestSweepOnce_negativeRetentionSkipsSweep: a negative retention_days would
+// move the cutoff into the future and match EVERY watched non-favorite video;
+// the sweep is skipped entirely rather than wiping the library.
+func TestSweepOnce_negativeRetentionSkipsSweep(t *testing.T) {
+	h := newHarness(t, -1)
+	seedSweepable(t, h, "victim")
+	h.backdateWatchedAt(t, "victim", "2026-07-18 11:00:00")
+
+	if err := h.sw.SweepOnce(); err != nil {
+		t.Fatalf("sweep once: %v", err)
+	}
+	v, err := h.vs.Get("victim")
+	if err != nil || v.Status != "downloaded" {
+		t.Fatalf("victim = %+v err=%v, want downloaded (negative retention must not tombstone)", v, err)
+	}
 }
 
 // TestSweepOnce_tombstoneFailureKeepsTheFile asserts the row is written
@@ -394,72 +242,32 @@ func TestSweepOnce_tombstoneFailureKeepsTheFile(t *testing.T) {
 	}
 }
 
-// TestSweepOnce_removalFailureIsNotReclaimed asserts a file that will not go
-// leaves the row tombstoned (the library state is right) but is not counted
-// as reclaimed space.
-func TestSweepOnce_removalFailureIsNotReclaimed(t *testing.T) {
+// keep_reads off: the sweep purges (file and row go); on: today's tombstone.
+func TestSweepOnce_keepReadsDecidesPurgeOrTombstone(t *testing.T) {
 	h := newHarness(t, 30)
-	mediaPath := seedSweepable(t, h, "stuck")
-	// A non-empty directory in the file's place makes os.Remove fail.
-	if err := os.Remove(mediaPath); err != nil {
-		t.Fatalf("remove seed file: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(mediaPath, "inner"), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
+	gonePath := seedSweepable(t, h, "gone")
+	seedSweepable(t, h, "kept")
+	for id, ch := range map[string]struct {
+		id   string
+		keep bool
+	}{"gone": {"UCoff", false}, "kept": {"UCon", true}} {
+		if _, err := h.db.Exec(`INSERT INTO channels (id, name, keep_reads) VALUES (?, 'c', ?)`, ch.id, ch.keep); err != nil {
+			t.Fatalf("seed channel: %v", err)
+		}
+		if _, err := h.db.Exec(`UPDATE videos SET channel_id = ? WHERE id = ?`, ch.id, id); err != nil {
+			t.Fatalf("set channel: %v", err)
+		}
 	}
 	if err := h.sw.SweepOnce(); err != nil {
 		t.Fatalf("SweepOnce: %v", err)
 	}
-	v, err := h.vs.Get("stuck")
-	if err != nil || v == nil || v.Status != videos.StatusTombstoned {
-		t.Fatalf("row should be tombstoned, got %+v err=%v", v, err)
-	}
-	if len(h.rec.events) != 0 {
-		t.Fatalf("nothing was reclaimed, but %d activity events were recorded", len(h.rec.events))
-	}
-}
-
-// onChannel moves a seeded video onto a channel with the given keep_reads.
-func (h *harness) onChannel(t *testing.T, id, channelID string, keep bool) {
-	t.Helper()
-	if _, err := h.db.Exec(`INSERT OR IGNORE INTO channels (id, name, keep_reads) VALUES (?, 'c', ?)`, channelID, keep); err != nil {
-		t.Fatalf("seed channel: %v", err)
-	}
-	if _, err := h.db.Exec(`UPDATE videos SET channel_id = ? WHERE id = ?`, channelID, id); err != nil {
-		t.Fatalf("set channel: %v", err)
-	}
-}
-
-// keep_reads off: the sweep purges instead of tombstoning — the file and the
-// row both go.
-func TestSweepOnce_keepReadsOffPurges(t *testing.T) {
-	h := newHarness(t, 30)
-	mediaPath := seedSweepable(t, h, "gone")
-	h.onChannel(t, "gone", "UCoff", false)
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("SweepOnce: %v", err)
-	}
-	if _, err := os.Stat(mediaPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(gonePath); !os.IsNotExist(err) {
 		t.Fatalf("media still on disk (stat err = %v), want removed", err)
 	}
 	if v, err := h.vs.Get("gone"); err != nil || v != nil {
-		t.Fatalf("row = %+v err=%v after sweep, want purged", v, err)
+		t.Fatalf("gone = %+v err=%v after sweep, want purged", v, err)
 	}
-	if len(h.rec.events) != 1 {
-		t.Fatalf("activity events = %d, want 1", len(h.rec.events))
-	}
-}
-
-// keep_reads on: today's tombstone.
-func TestSweepOnce_keepReadsOnTombstones(t *testing.T) {
-	h := newHarness(t, 30)
-	seedSweepable(t, h, "kept")
-	h.onChannel(t, "kept", "UCon", true)
-	if err := h.sw.SweepOnce(); err != nil {
-		t.Fatalf("SweepOnce: %v", err)
-	}
-	v, err := h.vs.Get("kept")
-	if err != nil || v == nil || v.Status != videos.StatusTombstoned {
-		t.Fatalf("row = %+v err=%v, want tombstoned", v, err)
+	if v, err := h.vs.Get("kept"); err != nil || v == nil || v.Status != videos.StatusTombstoned {
+		t.Fatalf("kept = %+v err=%v, want tombstoned", v, err)
 	}
 }

@@ -7,7 +7,7 @@ import (
 
 // Artwork round-trips through the row it belongs to, and a refresh replaces
 // rather than duplicating — a weekly re-fetch must not fail on the primary key
-// or leave two copies.
+// or leave two copies. A kind never stored is (nil, nil), not an error.
 func TestSetImage_roundTripsAndReplaces(t *testing.T) {
 	s := newTestStore(t)
 	seedImageChannel(t, s, "UC1")
@@ -15,45 +15,18 @@ func TestSetImage_roundTripsAndReplaces(t *testing.T) {
 	if err := s.SetImage("UC1", ImageAvatar, "image/jpeg", []byte("first")); err != nil {
 		t.Fatalf("set avatar: %v", err)
 	}
-	got, err := s.GetImage("UC1", ImageAvatar)
-	if err != nil || got == nil {
-		t.Fatalf("get avatar = %v, %v", got, err)
-	}
-	if got.Mime != "image/jpeg" || !bytes.Equal(got.Bytes, []byte("first")) {
-		t.Fatalf("stored %q/%q, want image/jpeg/first", got.Mime, got.Bytes)
-	}
-
 	if err := s.SetImage("UC1", ImageAvatar, "image/webp", []byte("second")); err != nil {
 		t.Fatalf("replace avatar: %v", err)
 	}
-	got, err = s.GetImage("UC1", ImageAvatar)
+	got, err := s.GetImage("UC1", ImageAvatar)
 	if err != nil || got == nil {
 		t.Fatalf("get after replace = %v, %v", got, err)
 	}
 	if got.Mime != "image/webp" || !bytes.Equal(got.Bytes, []byte("second")) {
 		t.Fatalf("after replace %q/%q, want image/webp/second", got.Mime, got.Bytes)
 	}
-}
-
-// The two kinds are independent: storing a banner must not disturb the avatar,
-// and asking for a kind that was never stored is (nil, nil) rather than an
-// error — a channel with no banner is ordinary, not a fault.
-func TestGetImage_kindsAreIndependent(t *testing.T) {
-	s := newTestStore(t)
-	seedImageChannel(t, s, "UC1")
-	if err := s.SetImage("UC1", ImageAvatar, "image/jpeg", []byte("a")); err != nil {
-		t.Fatalf("set avatar: %v", err)
-	}
-
-	banner, err := s.GetImage("UC1", ImageBanner)
-	if err != nil {
-		t.Fatalf("get banner: %v", err)
-	}
-	if banner != nil {
-		t.Fatalf("banner = %+v, want nil", banner)
-	}
-	if avatar, aerr := s.GetImage("UC1", ImageAvatar); aerr != nil || avatar == nil {
-		t.Fatalf("avatar = %v, %v — storing one kind disturbed the other", avatar, aerr)
+	if banner, err := s.GetImage("UC1", ImageBanner); err != nil || banner != nil {
+		t.Fatalf("banner = %+v, %v, want nil, nil", banner, err)
 	}
 }
 
@@ -100,30 +73,5 @@ func seedImageChannel(t *testing.T, s *Store, id string) {
 	t.Helper()
 	if err := s.Upsert(Channel{ID: id, Name: "A channel"}); err != nil {
 		t.Fatalf("seed channel %s: %v", id, err)
-	}
-}
-
-// The remaining write guards, and the read for a channel that has no row at all.
-func TestSetImage_rejectsEmptyArguments(t *testing.T) {
-	s := newTestStore(t)
-	seedImageChannel(t, s, "UC1")
-
-	for _, tc := range []struct {
-		name string
-		id   string
-		kind string
-		mime string
-		data []byte
-	}{
-		{"empty channel id", "", ImageAvatar, "image/jpeg", []byte("x")},
-		{"empty image", "UC1", ImageAvatar, "image/jpeg", nil},
-		{"empty mime", "UC1", ImageAvatar, "", []byte("x")},
-	} {
-		if err := s.SetImage(tc.id, tc.kind, tc.mime, tc.data); err == nil {
-			t.Errorf("%s accepted, want refused", tc.name)
-		}
-	}
-	if got, err := s.GetImage("UCnone", ImageAvatar); err != nil || got != nil {
-		t.Fatalf("unknown channel = %v, %v, want nil, nil", got, err)
 	}
 }

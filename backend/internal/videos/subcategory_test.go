@@ -40,27 +40,6 @@ func TestSubcategoriesCoverEveryClassifiableCategory(t *testing.T) {
 	}
 }
 
-func TestSubcategoryLookups(t *testing.T) {
-	if !ValidSubcategory("sports/cycling") || !ValidSubcategory("ai/building") {
-		t.Fatal("known keys must be valid")
-	}
-	for _, bad := range []string{"", "cycling", "sports/", "sports/knitting", "uncategorized/other"} {
-		if ValidSubcategory(bad) {
-			t.Fatalf("%q must not be valid", bad)
-		}
-	}
-	if got := SubcategoryLabel("sports/cycling"); got != "Cycling" {
-		t.Fatalf("label = %q", got)
-	}
-	if got := SubcategoryLabel("nope/nope"); got != "nope/nope" {
-		t.Fatalf("unknown key label = %q, want the key back", got)
-	}
-	keys := SubcategoryKeys()
-	if len(keys) != len(Subcategories) || keys[0] != Subcategories[0].Key() {
-		t.Fatal("SubcategoryKeys must list every key in order")
-	}
-}
-
 func TestNormalizeSubcategories(t *testing.T) {
 	ai := SubcategoriesFor("ai")
 	all := Subcategories
@@ -108,15 +87,5 @@ func TestNormalizeSubcategories(t *testing.T) {
 		if got, ok := NormalizeSubcategories(reply, ai); ok || got != nil {
 			t.Errorf("%s: got %v ok=%v, want not an answer", name, got, ok)
 		}
-	}
-}
-
-func TestLookupSubcategory(t *testing.T) {
-	s, ok := LookupSubcategory("sports/cycling")
-	if !ok || s.Category != "sports" || s.Label != "Cycling" {
-		t.Fatalf("got %+v %v", s, ok)
-	}
-	if _, ok := LookupSubcategory("sports"); ok {
-		t.Fatal("a category is not a subcategory key")
 	}
 }

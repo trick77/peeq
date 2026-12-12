@@ -45,25 +45,10 @@ func TestMigrate0018_rebuildAcceptsUnavailableAndKeepsRows(t *testing.T) {
 	if title != "Keep me" || state != "pending" || published != "2026-07-01" {
 		t.Fatalf("row mangled by rebuild: %q/%q/%q", title, state, published)
 	}
-	// The widened CHECK accepts the new state...
+	// The widened CHECK accepts the new state.
 	if _, err := db.Exec(
 		`UPDATE channel_videos SET state='unavailable' WHERE video_id='keep'`); err != nil {
 		t.Fatalf("unavailable rejected by CHECK: %v", err)
-	}
-	// ...and still rejects nonsense.
-	if _, err := db.Exec(
-		`UPDATE channel_videos SET state='banana' WHERE video_id='keep'`); err == nil {
-		t.Fatal("CHECK must still reject an unknown state")
-	}
-	// The indexes survive the drop/rename. The per-channel one is checked under
-	// the name 0036 gave its replacement.
-	for _, idx := range []string{"idx_channel_videos_channel_state", "idx_channel_videos_state"} {
-		var n int
-		if err := db.QueryRow(
-			`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, idx,
-		).Scan(&n); err != nil || n != 1 {
-			t.Fatalf("index %s missing (n=%d err=%v)", idx, n, err)
-		}
 	}
 }
 

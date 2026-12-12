@@ -6,70 +6,34 @@ import (
 	"testing"
 )
 
-func TestStaticToken_acceptsTheConfiguredSecret(t *testing.T) {
-	// Given
-	reached := false
-	mw := NewStaticTokenMiddleware("s3cret-value")
-	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	req.Header.Set("Authorization", "Bearer s3cret-value")
-	rec := httptest.NewRecorder()
-
-	// When
-	mw.RequireToken(okHandler(&reached)).ServeHTTP(rec, req)
-
-	// Then
-	if rec.Code != http.StatusOK || !reached {
-		t.Fatalf("status = %d reached = %v, want 200 and the handler reached", rec.Code, reached)
+// An empty configured secret must never match an empty or absent credential.
+func TestStaticToken(t *testing.T) {
+	cases := []struct {
+		name, secret, header string
+		want                 int
+	}{
+		{"configured secret", "s3cret-value", "Bearer s3cret-value", http.StatusOK},
+		{"missing", "s3cret-value", "", http.StatusUnauthorized},
+		{"wrong secret", "s3cret-value", "Bearer nope", http.StatusUnauthorized},
+		{"prefix only", "s3cret-value", "Bearer s3cret", http.StatusUnauthorized},
+		{"wrong scheme", "s3cret-value", "Token s3cret-value", http.StatusUnauthorized},
+		{"empty secret", "", "Bearer ", http.StatusUnauthorized},
 	}
-}
-
-func TestStaticToken_rejectsWithBearerChallenge(t *testing.T) {
-	cases := map[string]string{
-		"missing":      "",
-		"wrong secret": "Bearer nope",
-		"prefix only":  "Bearer s3cret",
-		"wrong scheme": "Token s3cret-value",
-		"empty bearer": "Bearer ",
-	}
-	for name, header := range cases {
-		t.Run(name, func(t *testing.T) {
-			// Given
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			reached := false
-			mw := NewStaticTokenMiddleware("s3cret-value")
 			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-			if header != "" {
-				req.Header.Set("Authorization", header)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
 			}
 			rec := httptest.NewRecorder()
-
-			// When
-			mw.RequireToken(okHandler(&reached)).ServeHTTP(rec, req)
-
-			// Then
-			if rec.Code != http.StatusUnauthorized {
-				t.Fatalf("status = %d, want 401", rec.Code)
+			NewStaticTokenMiddleware(tc.secret).RequireToken(okHandler(&reached)).ServeHTTP(rec, req)
+			if rec.Code != tc.want || reached != (tc.want == http.StatusOK) {
+				t.Fatalf("status = %d reached = %v, want %d", rec.Code, reached, tc.want)
 			}
-			if reached {
-				t.Fatal("protected handler reached without a valid token")
-			}
-			if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
-				t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+			if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Errorf("WWW-Authenticate = %q, want Bearer", rec.Header().Get("WWW-Authenticate"))
 			}
 		})
-	}
-}
-
-// An empty configured secret must never match an empty or absent credential.
-func TestStaticToken_emptySecretFailsClosed(t *testing.T) {
-	reached := false
-	mw := NewStaticTokenMiddleware("")
-	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	req.Header.Set("Authorization", "Bearer x")
-	rec := httptest.NewRecorder()
-
-	mw.RequireToken(okHandler(&reached)).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized || reached {
-		t.Fatalf("status = %d reached = %v, want 401 and not reached", rec.Code, reached)
 	}
 }

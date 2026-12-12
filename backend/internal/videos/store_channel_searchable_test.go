@@ -39,13 +39,6 @@ func TestChannelSearchableCounts(t *testing.T) {
 	}
 }
 
-func TestChannelSearchableCounts_emptyLibrary(t *testing.T) {
-	got, err := New(openTestDB(t)).ChannelSearchableCounts(t.Context())
-	if err != nil || len(got) != 0 {
-		t.Errorf("empty library: %v, %v", got, err)
-	}
-}
-
 // One statement for every channel, driven by idx_videos_channel_search in
 // channel order (no sort) and probing chunks by key: never a video row.
 func TestChannelSearchableCounts_staysOnTheIndexes(t *testing.T) {

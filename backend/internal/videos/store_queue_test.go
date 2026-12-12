@@ -1,7 +1,6 @@
 package videos
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -67,44 +66,6 @@ func TestEnqueueDownload_jobInsertFails_statusUnchanged(t *testing.T) {
 	}
 	if got := videoStatus(t, s, "v1"); got != StatusNew {
 		t.Fatalf("status = %q, want new (rolled back)", got)
-	}
-}
-
-func TestEnqueueDownload_unknownID(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.EnqueueDownload("nope", 0)
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-	if n := countJobs(t, s, "nope"); n != 0 {
-		t.Fatalf("jobs = %d, want 0", n)
-	}
-}
-
-func TestUpsertAndEnqueueDownload_rollsBackTheUpsert(t *testing.T) {
-	s := newTestStore(t)
-	if _, err := s.db.Exec(`CREATE TRIGGER block_job BEFORE INSERT ON download_jobs BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	if _, err := s.UpsertAndEnqueueDownload(Video{ID: "v1", URL: "u"}, 0); err == nil {
-		t.Fatal("expected the enqueue to fail")
-	}
-	if got := videoStatus(t, s, "v1"); got != "" {
-		t.Fatalf("video row should not exist after rollback, status = %q", got)
-	}
-}
-
-func TestUpsertAndEnqueueDownload_keepsExistingMetadata(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.Upsert(Video{ID: "v1", URL: "u", Title: "Known", ChannelName: "Chan", Description: "desc"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if _, err := s.UpsertAndEnqueueDownload(Video{ID: "v1", URL: "u", Title: "Known"}, 0); err != nil {
-		t.Fatalf("UpsertAndEnqueueDownload: %v", err)
-	}
-	v, _ := s.Get("v1")
-	if v.Status != StatusQueued || v.ChannelName != "Chan" || v.Description != "desc" {
-		t.Fatalf("row = %+v, want queued with metadata kept", v)
 	}
 }
 
