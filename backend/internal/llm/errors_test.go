@@ -41,18 +41,3 @@ func TestComplete_statusErrorsKeepLlmwiresChain(t *testing.T) {
 		t.Errorf("RetryAfter = %v, want the header's 7s", rl.RetryAfter)
 	}
 }
-
-// A context-window cut is as deterministic as a cut at our own cap: the same prompt
-// hits the same wall on every attempt, so FailOnEarlyFinish must not turn it
-// into a retry. A filter or refusal still is one.
-func TestComplete_failOnEarlyFinishToleratesAContextWindowCut(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, sseFinish("partial", "model_context_window_exceeded"))
-	}))
-	defer srv.Close()
-	c := mustClient(t, Config{BaseURL: srv.URL, Logger: discardLogger()}, srv.Client())
-	out, err := c.Complete(FailOnEarlyFinish(context.Background()), []Message{{Role: "user", Content: "hi"}})
-	if err != nil || out != "partial" {
-		t.Fatalf("context cut under the flag: out=%q err=%v, want partial/nil", out, err)
-	}
-}

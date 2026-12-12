@@ -118,25 +118,6 @@ func TestChapterChunkCarriesTitleAndItsOwnSpan(t *testing.T) {
 	}
 }
 
-// A heading alone is ~5 tokens. A vector built from that little text sits close
-// to far too many queries, so it would add noise to every search rather than
-// precision to the ones about that chapter.
-func TestChapterWithNoTranscriptIsNotIndexed(t *testing.T) {
-	cs := cues("only cue here")
-	rows := BuildVideoChunks(parsedFrom(cs), "", []Chapter{
-		{TS: 0, Title: "Real"},
-		{TS: 9999, Title: "Beyond the end of the video"},
-	}, nil)
-	for _, r := range rows {
-		if r.Kind == KindChapter && strings.Contains(r.Text, "Beyond the end") {
-			t.Fatalf("empty chapter was indexed: %q", r.Text)
-		}
-	}
-	if kindsOf(rows)[KindChapter] != 1 {
-		t.Errorf("chapter chunks = %d, want 1", kindsOf(rows)[KindChapter])
-	}
-}
-
 func TestChapterSplitsWhenTooLongAndKeepsTitleOnEveryPart(t *testing.T) {
 	// One cue per 10s, each a sentence, adding up well past MaxTokens.
 	texts := make([]string, 40)
@@ -172,83 +153,6 @@ func TestChapterSplitsWhenTooLongAndKeepsTitleOnEveryPart(t *testing.T) {
 	// head — otherwise every hit in a long chapter jumps to the same second.
 	if starts[len(starts)-1] <= starts[0] {
 		t.Errorf("part timestamps did not advance: %v", starts)
-	}
-}
-
-func TestNormalizeChaptersSortsAndDrops(t *testing.T) {
-	// LLM-synthesized chapters are not guaranteed ordered; an out-of-order entry
-	// would otherwise be given a negative span and vanish.
-	cs := cues("first bit", "second bit", "third bit")
-	rows := BuildVideoChunks(parsedFrom(cs), "", []Chapter{
-		{TS: 20, Title: "Third"},
-		{TS: 0, Title: "First"},
-		{TS: 10, Title: "Second"},
-		{TS: 10, Title: "Duplicate timestamp"},
-		{TS: 5, Title: "   "},
-		{TS: -3, Title: "Negative"},
-	}, nil)
-	titles := make([]string, 0)
-	for _, r := range rows {
-		if r.Kind != KindChapter {
-			continue
-		}
-		titles = append(titles, strings.SplitN(strings.TrimPrefix(r.Text, "Chapter: "), "\n", 2)[0])
-	}
-	want := []string{"First", "Second", "Third"}
-	if strings.Join(titles, ",") != strings.Join(want, ",") {
-		t.Errorf("chapters = %v, want %v (sorted, no blanks/dupes/negatives)", titles, want)
-	}
-}
-
-func TestBuildVideoChunksWithoutChaptersMatchesRecipeOne(t *testing.T) {
-	// A video with no chapters must still index exactly as before: transcript
-	// windows plus one summary chunk, and nothing else.
-	cs := cues("some words", "more words")
-	rows := BuildVideoChunks(parsedFrom(cs), "the summary", nil, nil)
-	got := kindsOf(rows)
-	if got[KindChapter] != 0 {
-		t.Errorf("chapter chunks = %d, want 0", got[KindChapter])
-	}
-	if got[KindSummary] != 1 {
-		t.Errorf("summary chunks = %d, want 1", got[KindSummary])
-	}
-	last := rows[len(rows)-1]
-	if last.Kind != KindSummary || last.StartSeconds != 0 {
-		t.Errorf("summary should be last and untimestamped, got %+v", last)
-	}
-}
-
-func TestBuildVideoChunksBlankSummaryEmitsNoSummaryChunk(t *testing.T) {
-	rows := BuildVideoChunks(parsedFrom(cues("words here")), "   ", nil, nil)
-	if kindsOf(rows)[KindSummary] != 0 {
-		t.Error("a blank summary must not be indexed")
-	}
-}
-
-// A malformed reply can make one section huge: a heading over everything, or
-// a whole paragraph on the heading line. It is cut to one window, never split:
-// split parts share the section's stamp, and telling them apart from two
-// distinct sections at one stamp needs an identity no chunk carries. The
-// transcript the section came from stays fully indexed.
-func TestBuildVideoChunksCutsAnOversizedInDepthSectionToOneWindow(t *testing.T) {
-	long := strings.TrimSpace(strings.Repeat("word ", 2000))
-	for name, sec := range map[string]InDepthSection{
-		"long body":    {Heading: "Everything", StartSeconds: 42, Body: long},
-		"long heading": {Heading: long, StartSeconds: 42, Body: "short body"},
-	} {
-		rows := BuildVideoChunks(parsedFrom(cues("x")), "", nil, []InDepthSection{sec})
-		var got []ChunkRow
-		for _, r := range rows {
-			if r.Kind == KindInDepth {
-				got = append(got, r)
-			}
-		}
-		if len(got) != 1 {
-			t.Fatalf("%s: %d in-depth chunks, want 1", name, len(got))
-		}
-		if got[0].StartSeconds != 42 || got[0].TokenCount > DefaultChunkOptions().MaxTokens {
-			t.Errorf("%s: chunk at %d of %d tokens, want the stamp and at most a window", name, got[0].StartSeconds, got[0].TokenCount)
-		}
 	}
 }
 

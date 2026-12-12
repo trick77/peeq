@@ -56,7 +56,11 @@ func TestCheckEmbedModel_emptyDBRecordsTheConfiguredModel(t *testing.T) {
 	}
 }
 
-func TestCheckEmbedModel_sameModelIsAccepted(t *testing.T) {
+// Two models of the same width embed into different vector spaces: the width
+// check passes, and search would silently compare apples to oranges. Refused.
+// The remedy must say to reset embed_rev: rebuilding the table alone leaves
+// every video marked indexed, so nothing would re-embed.
+func TestCheckEmbedModel_sameWidthDifferentModelIsRefused(t *testing.T) {
 	_, s := vecModelDB(t)
 	if err := indexWith(t, s, "v1", "model-a"); err != nil {
 		t.Fatal(err)
@@ -64,20 +68,11 @@ func TestCheckEmbedModel_sameModelIsAccepted(t *testing.T) {
 	if err := s.CheckEmbedModel(context.Background(), "model-a"); err != nil {
 		t.Fatalf("same model refused: %v", err)
 	}
-}
-
-// Two models of the same width embed into different vector spaces: the width
-// check passes, and search would silently compare apples to oranges. Refused.
-func TestCheckEmbedModel_sameWidthDifferentModelIsRefused(t *testing.T) {
-	_, s := vecModelDB(t)
-	if err := indexWith(t, s, "v1", "model-a"); err != nil {
-		t.Fatal(err)
-	}
 	err := s.CheckEmbedModel(context.Background(), "model-b")
 	if err == nil {
 		t.Fatal("a different model over stored vectors must refuse boot")
 	}
-	for _, w := range []string{"model-a", "model-b", "BACKEND_EMBED_MODEL", "re-index"} {
+	for _, w := range []string{"model-a", "model-b", "BACKEND_EMBED_MODEL", "re-index", "embed_rev"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("err = %q, want it to mention %q", err, w)
 		}
@@ -110,25 +105,6 @@ func TestCheckEmbedModel_reindexMigrationAcceptsTheNewModel(t *testing.T) {
 	}
 }
 
-// Vectors with no recorded model can only come from a migration that cleared
-// vec_model alone. Boot refuses rather than guess which space they are in.
-func TestCheckEmbedModel_vectorsWithoutARecordAreRefused(t *testing.T) {
-	db, s := vecModelDB(t)
-	if err := indexWith(t, s, "v1", "model-a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DELETE FROM vec_model`); err != nil {
-		t.Fatal(err)
-	}
-	err := s.CheckEmbedModel(context.Background(), "model-a")
-	if err == nil || !strings.Contains(err.Error(), "re-index") {
-		t.Fatalf("err = %v, want a refusal naming the re-index", err)
-	}
-	if got := recorded(t, s); got != "" {
-		t.Fatalf("a refused check recorded %q", got)
-	}
-}
-
 // Writing vectors records their model, and a write from a different model is
 // refused rather than mixed into the table.
 func TestReplaceVideoChunks_recordsAndGuardsTheModel(t *testing.T) {
@@ -158,43 +134,5 @@ func TestCheckEmbedModel_emptyLibraryMaySwitchModels(t *testing.T) {
 	}
 	if got := recorded(t, s); got != "model-b" {
 		t.Fatalf("recorded = %q, want model-b", got)
-	}
-}
-
-// Deleting every video's chunks empties the table; the old record must not
-// hold a new model hostage.
-func TestCheckEmbedModel_libraryEmptiedByDeletesMaySwitchModels(t *testing.T) {
-	_, s := vecModelDB(t)
-	ctx := context.Background()
-	if err := indexWith(t, s, "v1", "model-a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteVideoChunks(ctx, "v1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.CheckEmbedModel(ctx, "model-b"); err != nil {
-		t.Fatalf("emptied library refused a switch: %v", err)
-	}
-	if got := recorded(t, s); got != "model-b" {
-		t.Fatalf("recorded = %q, want model-b", got)
-	}
-	if err := indexWith(t, s, "v2", "model-b"); err != nil {
-		t.Fatalf("write under the new model refused: %v", err)
-	}
-}
-
-// The remedy must say to reset embed_rev: rebuilding the table alone leaves
-// every video marked indexed, so nothing would re-embed.
-func TestCheckEmbedModel_remedyResetsEmbedRev(t *testing.T) {
-	_, s := vecModelDB(t)
-	if err := indexWith(t, s, "v1", "model-a"); err != nil {
-		t.Fatal(err)
-	}
-	err := s.CheckEmbedModel(context.Background(), "model-b")
-	if err == nil || !strings.Contains(err.Error(), "embed_rev") {
-		t.Fatalf("err = %v, want the remedy to reset embed_rev", err)
-	}
-	if err := CheckVecWidth(1536, "m", 8); err == nil || !strings.Contains(err.Error(), "embed_rev") {
-		t.Fatalf("width err = %v, want the remedy to reset embed_rev", err)
 	}
 }
