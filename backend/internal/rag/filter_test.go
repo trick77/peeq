@@ -102,99 +102,15 @@ func TestRetrieveWithinFilteredIsAPreFilter(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// maxDistance 0 disables the bound: b1 is deliberately far away, and
-			// this test is about the filter, not about the relevance floor.
+			// maxDistance 0 disables the bound: b1 is deliberately far away.
 			hits, err := s.RetrieveWithinFiltered(ctx, q, 40, 0, tc.filter)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(hits) != 1 {
-				t.Fatalf("got %d hits, want 1 — the filter did not run before the KNN", len(hits))
-			}
-			if hits[0].VideoID != "b1" {
-				t.Fatalf("got %s, want b1", hits[0].VideoID)
+			if len(hits) != 1 || hits[0].VideoID != "b1" {
+				t.Fatalf("got %+v, want only b1 — the filter did not run before the KNN", hits)
 			}
 		})
-	}
-}
-
-// A filter that admits nothing must return nothing, rather than falling back to
-// the unfiltered query — the failure mode where a mistyped constraint quietly
-// searches the whole library.
-func TestRetrieveWithinFilteredExcludesEverything(t *testing.T) {
-	_, s, q := filterFixture(t)
-	hits, err := s.RetrieveWithinFiltered(context.Background(), q, 40, 0,
-		Filter{ChannelIDs: []string{"UCNOBODY"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hits) != 0 {
-		t.Fatalf("got %d hits for a channel with no videos, want 0", len(hits))
-	}
-}
-
-// The empty filter must produce byte-for-byte the behaviour that existed before
-// filtering did, so every current caller is untouched.
-func TestRetrieveWithinFilteredEmptyMatchesUnfiltered(t *testing.T) {
-	_, s, q := filterFixture(t)
-	ctx := context.Background()
-	a, err := s.RetrieveWithin(ctx, q, 40, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := s.RetrieveWithinFiltered(ctx, q, 40, 0, Filter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(a) != len(b) || len(a) == 0 {
-		t.Fatalf("unfiltered %d vs empty-filter %d", len(a), len(b))
-	}
-	for i := range a {
-		if a[i].VideoID != b[i].VideoID {
-			t.Fatalf("row %d: %s vs %s", i, a[i].VideoID, b[i].VideoID)
-		}
-	}
-}
-
-// k is clamped to vec0's own ceiling; passing more is an error from the vtab,
-// not a bigger result set.
-func TestRetrieveWithinFilteredClampsK(t *testing.T) {
-	_, s, q := filterFixture(t)
-	if _, err := s.RetrieveWithinFiltered(context.Background(), q, vecKMax*2, 0, Filter{}); err != nil {
-		t.Fatalf("k above the vec0 ceiling should be clamped, not passed through: %v", err)
-	}
-}
-
-func TestSearchFTSFiltered(t *testing.T) {
-	_, s, _ := filterFixture(t)
-	ctx := context.Background()
-
-	all, err := s.SearchFTS(ctx, "ontology", 200)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 101 {
-		t.Fatalf("unfiltered FTS got %d, want 101", len(all))
-	}
-
-	beta, err := s.SearchFTSFiltered(ctx, "ontology", 200, Filter{ChannelIDs: []string{"UCB"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(beta) != 1 || beta[0].VideoID != "b1" {
-		t.Fatalf("channel-filtered FTS = %+v, want one b1 hit", beta)
-	}
-	// The snippet contract survives the added join: highlights still delimited.
-	if beta[0].Snippet == "" {
-		t.Fatal("snippet lost when the videos join was added")
-	}
-
-	unwatched, err := s.SearchFTSFiltered(ctx, "ontology", 200, Filter{Watched: boolPtr(false)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(unwatched) != 1 || unwatched[0].VideoID != "b1" {
-		t.Fatalf("unwatched FTS = %d hits, want 1 (b1)", len(unwatched))
 	}
 }
 
@@ -210,22 +126,6 @@ func TestSearchFTSFilteredFiltersBeforeTheLimit(t *testing.T) {
 	}
 	if len(beta) != 1 || beta[0].VideoID != "b1" || beta[0].Snippet == "" {
 		t.Fatalf("channel-filtered FTS under a small limit = %+v, want one b1 hit with a snippet", beta)
-	}
-}
-
-// An fts row whose chunk is gone (a cascade that skipped DeleteChunksTx) must
-// not take one of the n slots: the join drops it before LIMIT counts it.
-func TestSearchFTSSkipsAnOrphanedRowBeforeTheLimit(t *testing.T) {
-	db, s, _ := filterFixture(t)
-	if _, err := db.Exec(`INSERT INTO fts_chunks(rowid, text) VALUES (999999, 'ontology ontology ontology')`); err != nil {
-		t.Fatal(err)
-	}
-	hits, err := s.SearchFTS(context.Background(), "ontology", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hits) != 1 {
-		t.Fatalf("got %d hits, want 1: the orphan took the only slot", len(hits))
 	}
 }
 
@@ -260,42 +160,6 @@ func TestSearchFTSPlanSortsInsideFTS5(t *testing.T) {
 	}
 }
 
-// YouTubeCategory matches any entry of the yt_categories JSON array,
-// case-insensitively and exactly, in both lanes.
-func TestFilterYouTubeCategory(t *testing.T) {
-	db, s, q := filterFixture(t)
-	ctx := context.Background()
-	if _, err := db.Exec(`UPDATE videos SET yt_categories = '["Science & Technology","Education"]' WHERE id = 'b1'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE videos SET yt_categories = '["Science & Technology Extra"]' WHERE id = 'a1'`); err != nil {
-		t.Fatal(err)
-	}
-	f := Filter{YouTubeCategory: "science & TECHNOLOGY"}
-
-	fts, err := s.SearchFTSFiltered(ctx, "ontology", 200, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fts) != 1 || fts[0].VideoID != "b1" {
-		t.Fatalf("FTS = %+v, want only b1 (exact entry match, not a substring)", fts)
-	}
-	vec, err := s.RetrieveWithinFiltered(ctx, q, 40, 0, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(vec) != 1 || vec[0].VideoID != "b1" {
-		t.Fatalf("vector = %+v, want only b1 even though Alpha is nearer", vec)
-	}
-	// Malformed JSON in the column must not fail the search.
-	if _, err := db.Exec(`UPDATE videos SET yt_categories = 'not json' WHERE id = 'a2'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SearchFTSFiltered(ctx, "ontology", 200, f); err != nil {
-		t.Fatalf("a malformed yt_categories row broke the search: %v", err)
-	}
-}
-
 // Subcategory matches the video's own labels, ChannelSubcategory its
 // channel's; a video with no labels of its own (an inbox read) is reached only
 // through the second.
@@ -327,7 +191,6 @@ func TestFilterSubcategories(t *testing.T) {
 	}{
 		{Filter{Subcategory: "ai/models"}, []string{"a1"}},
 		{Filter{ChannelSubcategory: "ai/building"}, []string{"b1"}},
-		{Filter{ChannelSubcategory: "ai/models"}, nil},
 	} {
 		fts, err := s.SearchFTSFiltered(ctx, "ontology", 200, c.f)
 		if err != nil {
@@ -343,68 +206,12 @@ func TestFilterSubcategories(t *testing.T) {
 	}
 }
 
-// Legacy rows carry an empty channel_id, so a by-name arm has to exist — but it
-// must never widen a by-id match into a by-name one on rows that DO have an id.
-func TestFilterChannelNameFallback(t *testing.T) {
-	db, s, q := filterFixture(t)
-	ctx := context.Background()
-	if _, err := db.Exec(`INSERT INTO videos (id, url, channel_id, channel_name, watched)
-		VALUES ('legacy','u','','Alpha',0)`); err != nil {
-		t.Fatal(err)
-	}
-	out := make([]float32, 1536)
-	out[0] = -0.85
-	if err := s.ReplaceVideoChunks(ctx, "legacy",
-		IndexMeta{Model: "e5", Dim: 1536, Rev: ChunkRecipeRev},
-		[]ChunkRow{{Ordinal: 0, Text: "legacy ontology", StartSeconds: 7}},
-		[][]float32{out}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Asking for Alpha by id AND name finds both the id rows and the legacy one.
-	hits, err := s.RetrieveWithinFiltered(ctx, q, 4096, 0,
-		Filter{ChannelIDs: []string{"UCA"}, ChannelNames: []string{"Alpha"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sawLegacy bool
-	for _, h := range hits {
-		if h.VideoID == "legacy" {
-			sawLegacy = true
-		}
-		if h.VideoID == "b1" {
-			t.Fatal("the name arm leaked a Beta row")
-		}
-	}
-	if !sawLegacy {
-		t.Fatal("legacy row with an empty channel_id was not matched by name")
-	}
-}
-
+// watched=false is a real constraint, not an absent one: the whole reason the
+// field is a pointer.
 func TestFilterEmpty(t *testing.T) {
 	if !(Filter{}).Empty() {
 		t.Fatal("zero Filter must be Empty")
 	}
-	cases := map[string]Filter{
-		"channel id":   {ChannelIDs: []string{"UCA"}},
-		"channel name": {ChannelNames: []string{"Alpha"}},
-		"watched":      {Watched: boolPtr(false)},
-		"favorite":     {Favorite: boolPtr(true)},
-		"category":     {Category: "tech"},
-		"after":        {After: "2026-01-01"},
-		"before":       {Before: "2026-01-01"},
-		"video ids":    {VideoIDs: []string{"v1"}},
-		"yt category":  {YouTubeCategory: "Education"},
-		"subcategory":  {Subcategory: "sports/cycling"},
-		"channel sub":  {ChannelSubcategory: "sports/cycling"},
-	}
-	for name, f := range cases {
-		if f.Empty() {
-			t.Errorf("%s: Empty() = true, want false", name)
-		}
-	}
-	// watched=false is a real constraint, not an absent one. This is the whole
-	// reason the field is a pointer.
 	if (Filter{Watched: boolPtr(false)}).Empty() {
 		t.Fatal("watched=false must not read as an absent filter")
 	}

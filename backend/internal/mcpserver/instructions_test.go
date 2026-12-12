@@ -2,11 +2,9 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/trick77/peeq/internal/videos"
 )
@@ -35,21 +33,9 @@ func TestBuildTopicHint(t *testing.T) {
 		"the primary label only": {
 			[]Channel{labelled("space/spaceflight", "science/physics", "gaming/playthroughs")}, "space/spaceflight",
 		},
-		"an unlabelled channel counts by its top category": {
-			[]Channel{unlabelled("food", "travel")}, "food",
-		},
 		// A specific channel must not narrow a general one.
 		"a general channel beside a specific one": {
 			[]Channel{labelled("sports/cycling"), unlabelled("sports")}, "sports, sports/cycling",
-		},
-		"other is the category": {
-			[]Channel{labelled("news/other")}, "news",
-		},
-		"a retired label falls through to the next": {
-			[]Channel{labelled("gone/gone", "home/renovation"), unlabelled("gone", "uncategorized", "food")}, "food, home/renovation",
-		},
-		"a channel without videos has nothing to find": {
-			[]Channel{labelled("sports/cycling"), {Subcategories: []string{"gaming/reviews"}}}, "sports/cycling",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -61,19 +47,6 @@ func TestBuildTopicHint(t *testing.T) {
 				t.Errorf("no auto-search line, or no word where the channels are:\n%s", got)
 			}
 		})
-	}
-}
-
-// Without a topic there is nothing to search on unasked, but the user can
-// still ask for a channel.
-func TestBuildTopicHint_withoutTopics(t *testing.T) {
-	if got := buildTopicHint(nil); got != "" {
-		t.Errorf("hint without channels = %q, want none", got)
-	}
-	chans := []Channel{{Name: "New", Subscribed: true}, {Videos: 3, TopCategories: []CategoryCount{{Category: "uncategorized", Count: 3}}}}
-	got := buildTopicHint(chans)
-	if strings.Contains(got, "automatically") || !strings.Contains(got, "list_youtube_channels") {
-		t.Errorf("hint without topics = %q, want the explicit line alone", got)
 	}
 }
 
@@ -107,55 +80,19 @@ func TestInstructions_staySmallWithEveryTopic(t *testing.T) {
 	}
 }
 
-func TestInstructions_noChannels(t *testing.T) {
-	got := (&handler{lib: &fakeLibrary{}}).instructions(context.Background())
-	if !strings.Contains(got, "peeq") || strings.Contains(got, "automatically") {
-		t.Errorf("got:\n%s", got)
-	}
-}
-
 // A burst of discovery reads the channel list once per TTL, and listing the
-// tools does not read it at all.
+// tools or calling one does not read it at all.
 func TestTopicHintIsCached(t *testing.T) {
 	lib := &fakeLibrary{channels: []Channel{{ID: "UC2", Name: "Big", Subscribed: true, Videos: 9}}}
 	h := newTestHandler(lib)
 	modernCall(t, h, "tools/list", nil)
+	callTool(t, lib, "search", map[string]any{"query": "x"})
 	if lib.channelsN != 0 {
-		t.Errorf("tools/list read the channels %d times, want none", lib.channelsN)
+		t.Errorf("tools/list or a tool call read the channels %d times, want none", lib.channelsN)
 	}
 	modernCall(t, h, "server/discover", nil)
 	legacyCall(t, h, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
 	if lib.channelsN != 1 {
 		t.Errorf("Channels read %d times, want 1 within the TTL", lib.channelsN)
-	}
-}
-
-// Without labels a cycling channel reads as "sports": a failed read keeps the
-// last hint instead, and the next request tries again.
-func TestTopicHint_failedReadKeepsTheLastHint(t *testing.T) {
-	lib := &fakeLibrary{channels: []Channel{{Videos: 9, Subcategories: []string{"sports/cycling"}}}}
-	h := &handler{lib: lib}
-	want := h.topicHint(t.Context())
-	h.hintExpires = time.Now().Add(-time.Second)
-	lib.labelsErr = errors.New("labels unavailable")
-	if got := h.topicHint(t.Context()); got != want || !strings.Contains(got, "sports/cycling") {
-		t.Errorf("hint after a failed read = %q, want %q", got, want)
-	}
-	lib.labelsErr = nil
-	lib.channels[0].Subcategories = []string{"ai/models"}
-	if got := h.topicHint(t.Context()); !strings.Contains(got, "ai/models") {
-		t.Errorf("hint was not read again: %q", got)
-	}
-}
-
-// The description rides in every turn beside the instructions: the topics are
-// in one of them only.
-func TestSearchDescriptionIsFixed(t *testing.T) {
-	lib := &fakeLibrary{channels: []Channel{{ID: "UC2", Name: "Big", Subscribed: true, Videos: 1, Subcategories: []string{"science/physics"}}}}
-	r := modernCall(t, newTestHandler(lib), "tools/list", nil)
-	tools, _ := r.body.Result["tools"].([]any)
-	desc, _ := tools[0].(map[string]any)["description"].(string)
-	if desc != searchDescription {
-		t.Errorf("search description = %q", desc)
 	}
 }

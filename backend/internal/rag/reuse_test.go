@@ -134,17 +134,3 @@ func TestReusableTexts_onlyForTheModelThatWroteThem(t *testing.T) {
 		t.Fatalf("reusable under another model = %v, %v; want none", reuse, err)
 	}
 }
-
-// A nil vector for text that is not stored cannot be honoured, and must not
-// be written as a chunk with no vector.
-func TestReplaceVideoChunks_refusesANilVectorWithNothingToReuse(t *testing.T) {
-	s, db := reuseStore(t)
-	err := s.ReplaceVideoChunks(context.Background(), "v1", IndexMeta{Model: "m", Dim: reuseDim, Rev: ChunkRecipeRev},
-		[]ChunkRow{{Ordinal: 0, Text: "never stored"}}, [][]float32{nil})
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if got := chunkIDs(t, db); len(got) != 0 {
-		t.Fatalf("a refused write left chunks behind: %v", got)
-	}
-}

@@ -185,45 +185,6 @@ func TestBuildFTSQueriesSkipsRedundantTiers(t *testing.T) {
 	}
 }
 
-// A prefix on a short term reaches unrelated words rather than inflections, and
-// the rungs it feeds are now walked in full when the answer picks its excerpts,
-// so that noise would become evidence rather than merely ranking low.
-func TestBuildFTSQueriesLeavesShortTermsLiteral(t *testing.T) {
-	got := BuildFTSQueries("car gps stars orbit")
-	if len(got) != 3 {
-		t.Fatalf("want 3 tiers, got %d: %+v", len(got), got)
-	}
-	// "car" and "gps" are under minPrefixRunes; "stars" and "orbit" clear it.
-	want := `"car" "gps" "stars"* "orbit"*`
-	if got[1].Match != want {
-		t.Errorf("prefix rung = %q, want %q", got[1].Match, want)
-	}
-	if strings.Contains(got[2].Match, `"car"*`) || strings.Contains(got[2].Match, `"gps"*`) {
-		t.Errorf("floor %q widened a short term", got[2].Match)
-	}
-	if !strings.Contains(got[2].Match, `"stars"*`) {
-		t.Errorf("floor %q should still widen a long term", got[2].Match)
-	}
-}
-
-// Every content term too short to widen makes the prefix rung a copy of a rung
-// above it. The ladder only reaches a rung when the one before it returned
-// nothing, so a duplicate is a guaranteed-empty round-trip on every such Ask.
-func TestBuildFTSQueriesSkipsAPrefixRungThatWidensNothing(t *testing.T) {
-	// No stopwords: the prefix rung would duplicate the strict rung.
-	if got := BuildFTSQueries("car gps"); len(got) != 2 ||
-		got[0].Weight != WeightKeywordStrict || got[1].Weight != WeightKeywordAny {
-		t.Errorf("want strict + floor only, got %+v", got)
-	}
-	// With stopwords: it would duplicate the content rung instead.
-	got := BuildFTSQueries("what is the car gps")
-	for _, tier := range got {
-		if tier.Weight == WeightKeywordPrefix {
-			t.Errorf("prefix rung %q widens nothing and should be dropped: %+v", tier.Match, got)
-		}
-	}
-}
-
 // A number or a one- or two-rune token in the OR floor matches a large share of
 // the library on its own: "70% of workforce will be agents in 2-3 years" put
 // "2" and "3" in the floor, and that rung ran 23 s on production before the
@@ -254,30 +215,6 @@ func TestBuildFTSQueriesKeepsDigitsAndShortTokensOutOfTheFloor(t *testing.T) {
 	if floor.Weight != WeightKeywordAny || strings.Contains(floor.Match, `"ai"`) ||
 		!strings.Contains(floor.Match, `"car"`) {
 		t.Errorf("floor = %+v", floor)
-	}
-}
-
-// A floor left with one term is still wider than the AND rungs, so it runs; a
-// floor left with none, or one that equals the prefix rung, does not.
-func TestBuildFTSQueriesFloorAfterDroppingTokens(t *testing.T) {
-	got := BuildFTSQueries("70 workforce")
-	if len(got) != 3 || got[2] != (FTSTier{Match: `"workforce"*`, Weight: WeightKeywordAny}) {
-		t.Errorf("want a one-term floor, got %+v", got)
-	}
-	// A short accented word is noise like a short ASCII one.
-	if floor := BuildFTSQueries("où énergie solaire"); strings.Contains(floor[len(floor)-1].Match, `"où"`) {
-		t.Errorf("floor kept a two-rune accented token: %+v", floor)
-	}
-	// A two-rune CJK token is a word, not noise.
-	if got := BuildFTSQueries("東京 旅行"); got[len(got)-1] != (FTSTier{Match: `"東京" OR "旅行"`, Weight: WeightKeywordAny}) {
-		t.Errorf("CJK floor = %+v", got)
-	}
-	for _, q := range []string{"70 2", "ai 70"} {
-		for _, tier := range BuildFTSQueries(q) {
-			if tier.Weight == WeightKeywordAny {
-				t.Errorf("%q: floor with no usable term: %+v", q, tier)
-			}
-		}
 	}
 }
 

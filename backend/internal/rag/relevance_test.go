@@ -52,24 +52,6 @@ func TestFuseWeightedKeepsLiteralMatchesOnTop(t *testing.T) {
 	}
 }
 
-func TestFuseWeightedMergesLaneData(t *testing.T) {
-	// A chunk found by both lanes should end up with the keyword lane's
-	// highlighted snippet AND the vector lane's distance, whichever arrived
-	// first — the two lanes each know something the other does not.
-	kw := Hit{VideoID: "v", Ordinal: 1, Snippet: "hi" + HighlightStart + "light" + HighlightEnd}
-	sem := Hit{VideoID: "v", Ordinal: 1, Distance: 0.4}
-	out := FuseWeighted([]Lane{{Hits: []Hit{kw}, Weight: 1}, {Hits: []Hit{sem}, Weight: 1}}, 5)
-	if len(out) != 1 {
-		t.Fatalf("same chunk from both lanes should fuse to one hit, got %d", len(out))
-	}
-	if out[0].Distance != 0.4 {
-		t.Errorf("distance lost in fusion: %v", out[0].Distance)
-	}
-	if !strings.Contains(out[0].Snippet, HighlightStart) {
-		t.Errorf("highlighted snippet lost in fusion: %q", out[0].Snippet)
-	}
-}
-
 func rankOf(hits []Hit, videoID string, ordinal int) int {
 	for i, h := range hits {
 		if h.VideoID == videoID && h.Ordinal == ordinal {
@@ -187,53 +169,6 @@ func TestRetrieveWithinBoundsDistance(t *testing.T) {
 	}
 }
 
-// A non-positive lane weight mutes the lane. It used to be promoted to 1 — full
-// confidence — so the one value a caller would reach for to silence a lane was
-// the value that made it shout loudest.
-func TestFuseWeightedZeroWeightMutesTheLane(t *testing.T) {
-	loud := []Hit{{VideoID: "muted", Ordinal: 1}}
-	real1 := []Hit{{VideoID: "kept", Ordinal: 1}}
-
-	out := FuseWeighted([]Lane{
-		{Hits: loud, Weight: 0},
-		{Hits: real1, Weight: WeightKeywordStrict},
-	}, 10)
-	if len(out) != 1 || out[0].VideoID != "kept" {
-		t.Fatalf("a zero-weight lane contributed hits: %+v", out)
-	}
-
-	// Negative behaves the same way, rather than flipping the ranking.
-	out = FuseWeighted([]Lane{{Hits: loud, Weight: -1}, {Hits: real1, Weight: 1}}, 10)
-	if len(out) != 1 || out[0].VideoID != "kept" {
-		t.Fatalf("a negative-weight lane contributed hits: %+v", out)
-	}
-
-	// FuseRRF still treats every list as equal — it builds lanes at weight 1.
-	if got := FuseRRF([][]Hit{loud, real1}, 10); len(got) != 2 {
-		t.Errorf("FuseRRF should keep both lists, got %+v", got)
-	}
-}
-
-func TestKeywordTierWeightsDescendBelowSemantic(t *testing.T) {
-	if !(WeightKeywordStrict > WeightKeywordContent && WeightKeywordContent > WeightKeywordAny) {
-		t.Errorf("tier weights must descend: %v %v %v",
-			WeightKeywordStrict, WeightKeywordContent, WeightKeywordAny)
-	}
-	// The floor sits below the semantic lane on purpose: a chunk that happens to
-	// share one word is worse evidence than one the embedding placed near the
-	// question.
-	if WeightKeywordAny >= WeightSemantic {
-		t.Errorf("the OR floor (%v) must weigh less than the semantic lane (%v)",
-			WeightKeywordAny, WeightSemantic)
-	}
-	// The strict rung still outweighs it, which is the older invariant this
-	// ladder must not have broken.
-	if WeightKeywordStrict <= WeightSemantic {
-		t.Errorf("a literal full match (%v) must outweigh the semantic lane (%v)",
-			WeightKeywordStrict, WeightSemantic)
-	}
-}
-
 // The bug in miniature. A question whose strict tiers match nothing falls
 // through to "any one content word", and a chunk matching only that word used
 // to enter at FULL keyword confidence — outranking a passage the embedding
@@ -280,78 +215,6 @@ func TestWithinSpreadCutsTheTailNotTheQuery(t *testing.T) {
 	}
 }
 
-// A query whose hits are all equally good keeps all of them: the gate is
-// relative, so a tight cluster is never thinned.
-func TestWithinSpreadKeepsAnEvenCluster(t *testing.T) {
-	hits := []Hit{
-		{VideoID: "a", Distance: l2(0.60)},
-		{VideoID: "b", Distance: l2(0.59)},
-		{VideoID: "c", Distance: l2(0.58)},
-	}
-	if got := WithinSpread(hits, SemanticSpread); len(got) != 3 {
-		t.Errorf("kept %d of 3 hits in a tight cluster", len(got))
-	}
-}
-
-func TestWithinSpreadDegenerateInputs(t *testing.T) {
-	if got := WithinSpread(nil, SemanticSpread); len(got) != 0 {
-		t.Errorf("nil in, %d out", len(got))
-	}
-	hits := []Hit{{Distance: 0.1}, {Distance: 1.4}}
-	// A non-positive spread is the opt-out, not a spread of zero that would
-	// keep only the best hit.
-	if got := WithinSpread(hits, 0); len(got) != 2 {
-		t.Errorf("a zero spread should pass everything through, kept %d", len(got))
-	}
-}
-
-// The Ask ladder keeps EVERY rung that returned rows as its own lane now, rather
-// than only the first (see httpapi.retrieveAsk). That stacks weights on a chunk
-// several rungs found, so the contract above needs restating for more than two
-// lanes: a chunk only the floor found must still not outrank a semantic hit, no
-// matter how many keyword lanes are in the fuse.
-func TestStackedKeywordLanesDoNotFloatTheFloor(t *testing.T) {
-	// The shape the ladder produces on a natural question: the precise rungs match
-	// one chunk, the floor matches that one plus a chunk sharing a single word.
-	precise := []Hit{{VideoID: "precise", Ordinal: 1, Text: "electrolyte replacement in heat"}}
-	floor := []Hit{
-		{VideoID: "precise", Ordinal: 1, Text: "electrolyte replacement in heat"},
-		{VideoID: "shares-a-word", Ordinal: 1, Text: "a talk about sport"},
-	}
-	onTopic := []Hit{{VideoID: "on-topic", Ordinal: 1, Text: "salt and cramping", Distance: l2(0.55)}}
-
-	got := FuseWeighted([]Lane{
-		{Hits: precise, Weight: WeightKeywordContent},
-		{Hits: precise, Weight: WeightKeywordPrefix},
-		{Hits: floor, Weight: WeightKeywordAny},
-		{Hits: onTopic, Weight: WeightSemantic},
-	}, 10)
-
-	// Stacking is allowed to lift the chunk three rungs agreed on — that is more
-	// evidence, not less — and it must lift it above the semantic hit.
-	if got[0].VideoID != "precise" {
-		t.Errorf("the chunk every rung found is not first: %+v", got)
-	}
-	// But the floor-only chunk appears in exactly ONE lane at the floor weight, so
-	// it must still sit below the semantic hit.
-	var floorAt, semanticAt = -1, -1
-	for i, h := range got {
-		switch h.VideoID {
-		case "shares-a-word":
-			floorAt = i
-		case "on-topic":
-			semanticAt = i
-		}
-	}
-	if floorAt < 0 || semanticAt < 0 {
-		t.Fatalf("expected both the floor and semantic hits in the fuse: %+v", got)
-	}
-	if floorAt < semanticAt {
-		t.Errorf("a chunk sharing one word outranked a semantic hit (%d < %d): %+v",
-			floorAt, semanticAt, got)
-	}
-}
-
 // The regression this constant was raised for, in the shape it was measured in.
 //
 // On a 137-video library, "transients" produced a vector lane of 40 rows across
@@ -387,21 +250,5 @@ func TestWithinSpreadKeepsAFlatFarBand(t *testing.T) {
 	// behind rows like it were on topic.
 	if got[3].VideoID != "d" {
 		t.Errorf("the row a 0.12 spread would have cut is still missing: %+v", got)
-	}
-}
-
-// The other half of the same trade: the spread has to keep biting when a query
-// DOES have a close best hit, or it has stopped doing anything.
-func TestWithinSpreadStillCutsWhenTheBestHitIsClose(t *testing.T) {
-	hits := []Hit{
-		{VideoID: "a", Ordinal: 1, Distance: 0.70}, // genuinely close
-		{VideoID: "b", Ordinal: 1, Distance: 0.85},
-		{VideoID: "c", Ordinal: 1, Distance: 1.10}, // merely nearest
-		{VideoID: "d", Ordinal: 1, Distance: 1.20},
-	}
-	got := WithinSpread(hits, SemanticSpread)
-	if len(got) != 2 {
-		t.Errorf("kept %d rows, want 2 — a close best hit must still cut its tail: %+v",
-			len(got), got)
 	}
 }

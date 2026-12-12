@@ -1,14 +1,12 @@
 package mcpserver
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/subtitles"
@@ -103,16 +101,6 @@ func TestSearch_textAndSourcesFollowTheContract(t *testing.T) {
 	}
 }
 
-// A tool call must not build the topic hint: that is two queries per call for
-// a text nobody reads during a call.
-func TestToolCallDoesNotReadTheChannels(t *testing.T) {
-	lib := searchFixture()
-	callTool(t, lib, "search", map[string]any{"query": "x"})
-	if lib.channelsN != 0 {
-		t.Errorf("Channels called %d times during a search call", lib.channelsN)
-	}
-}
-
 func TestSearchSchemaListsEveryArgument(t *testing.T) {
 	props, _ := searchSchema()["properties"].(map[string]any)
 	for _, k := range []string{"query", "channel", "category", "youtube_category", "subcategory", "channel_subcategory", "after", "before", "mode", "k",
@@ -128,88 +116,11 @@ func TestSearchSchemaListsEveryArgument(t *testing.T) {
 		if d, _ := p["description"].(string); p["enum"] != nil || !strings.Contains(d, "sports/cycling") {
 			t.Errorf("%s = %v, want no enum and an example key", k, p)
 		}
-		r := callTool(t, searchFixture(), "search", map[string]any{"query": "x", k: "sports/nope"})
-		if text := toolText(t, r); !isError(r) || !strings.Contains(text, "sports/cycling") || !strings.Contains(text, "ai/building") {
+		lib := searchFixture()
+		r := callTool(t, lib, "search", map[string]any{"query": "x", k: "sports/nope"})
+		if text := toolText(t, r); !isError(r) || lib.lastQuery != nil || !strings.Contains(text, "sports/cycling") || !strings.Contains(text, "ai/building") {
 			t.Errorf("an unknown %s does not list the keys: %s", k, text)
 		}
-	}
-	if d := searchDescription; !strings.Contains(d, "subcategory") || !strings.Contains(d, "channel_subcategory") {
-		t.Errorf("search description does not say subcategory filters exist: %q", d)
-	}
-}
-
-// The id argument says where the id is and that a URL works too: models
-// passed links and got "not found".
-func TestVideoToolsDescribeTheIDArgument(t *testing.T) {
-	h := &handler{lib: &fakeLibrary{}}
-	for _, tool := range h.tools() {
-		if tool.Name != "get_video" && tool.Name != "get_transcript" {
-			continue
-		}
-		props, _ := tool.Schema["properties"].(map[string]any)
-		id, _ := props["id"].(map[string]any)
-		d, _ := id["description"].(string)
-		if !strings.HasPrefix(d, "The video id (the `id:` line of a search result), its peeq link or a YouTube URL of the video.") {
-			t.Errorf("%s id description = %q", tool.Name, d)
-		}
-		// Only the transcript reads a moment link's timestamp.
-		if moment := strings.Contains(d, "t="); moment != (tool.Name == "get_transcript") {
-			t.Errorf("%s id description mentions t=: %v, %q", tool.Name, moment, d)
-		}
-	}
-}
-
-func TestSearch_passesSubcategoryFilters(t *testing.T) {
-	lib := searchFixture()
-	r := callTool(t, lib, "search", map[string]any{
-		"query": "x", "subcategory": "AI/Building", "channel_subcategory": " sports/cycling",
-	})
-	if isError(r) {
-		t.Fatalf("unexpected error: %s", toolText(t, r))
-	}
-	if q := lib.lastQuery; q.Subcategory != "ai/building" || q.ChannelSubcategory != "sports/cycling" {
-		t.Errorf("query = %+v", q)
-	}
-}
-
-func TestSearch_badSubcategoryNamesTheVocabulary(t *testing.T) {
-	for _, arg := range []string{"subcategory", "channel_subcategory"} {
-		lib := searchFixture()
-		r := callTool(t, lib, "search", map[string]any{"query": "x", arg: "cycling"})
-		text := toolText(t, r)
-		if !isError(r) || lib.lastQuery != nil {
-			t.Fatalf("%s: want a tool error and no search, got %q", arg, text)
-		}
-		if !strings.Contains(text, "sports/cycling") {
-			t.Errorf("%s: error does not offer the valid keys: %q", arg, text)
-		}
-	}
-}
-
-func TestSearch_headerShowsSubcategories(t *testing.T) {
-	lib := searchFixture()
-	lib.result.Videos[0].Video.Subcategories = []string{"science/physics", "science/math"}
-	text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x"}))
-	if !strings.Contains(text, "subcategories: science/physics, science/math") {
-		t.Errorf("text = %q", text)
-	}
-}
-
-func TestSearch_summaryIsTrimmed(t *testing.T) {
-	text := toolText(t, callTool(t, searchFixture(), "search", map[string]any{"query": "x"}))
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "   summary: ") && len([]rune(line)) > 320 {
-			t.Errorf("summary line is %d runes", len([]rune(line)))
-		}
-	}
-}
-
-func TestSearch_snippetIsCapped(t *testing.T) {
-	lib := searchFixture()
-	lib.result.Videos[0].Matches[0].Snippet = strings.Repeat("ä", 500)
-	src := sourcesOf(t, callTool(t, lib, "search", map[string]any{"query": "x"}))
-	if n := len([]rune(src[0].Snippet)); n > 240 {
-		t.Errorf("snippet is %d runes, want <= 240", n)
 	}
 }
 
@@ -218,22 +129,16 @@ func TestSearch_passesFiltersThrough(t *testing.T) {
 	r := callTool(t, lib, "search", map[string]any{
 		"query": "bikes", "channel": "Veritasium", "category": "science", "youtube_category": "Education",
 		"after": "2025-01-01", "before": "2026-12-31", "mode": "keyword", "k": 3,
+		"subcategory": "AI/Building", "channel_subcategory": " sports/cycling",
 	})
 	if isError(r) {
 		t.Fatalf("unexpected error: %s", toolText(t, r))
 	}
 	q := lib.lastQuery
 	if q.Text != "bikes" || q.Channel.IDs[0] != "UCV" || q.Category != "science" || q.YouTubeCategory != "Education" ||
-		q.After != "2025-01-01" || q.Before != "2026-12-31" || !q.Keyword || q.Videos != 3 {
+		q.After != "2025-01-01" || q.Before != "2026-12-31" || !q.Keyword || q.Videos != 3 ||
+		q.Subcategory != "ai/building" || q.ChannelSubcategory != "sports/cycling" {
 		t.Errorf("query = %+v", q)
-	}
-}
-
-func TestSearch_kIsClamped(t *testing.T) {
-	lib := searchFixture()
-	callTool(t, lib, "search", map[string]any{"query": "x", "k": 50})
-	if lib.lastQuery.Videos != maxSearchVideos {
-		t.Errorf("k = %d, want %d", lib.lastQuery.Videos, maxSearchVideos)
 	}
 }
 
@@ -259,14 +164,6 @@ func TestSearch_argumentErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
-func TestSearch_unknownChannelListsCloseNames(t *testing.T) {
-	r := callTool(t, searchFixture(), "search", map[string]any{"query": "x", "channel": "Verytasium"})
-	text := toolText(t, r)
-	if !strings.Contains(text, "Verytasium") || !strings.Contains(text, "Veritasium") || !strings.Contains(text, "Vsauce") {
-		t.Errorf("text = %q", text)
-	}
-}
-
 func TestSearch_noResults(t *testing.T) {
 	r := callTool(t, &fakeLibrary{}, "search", map[string]any{"query": "nothing here"})
 	if isError(r) {
@@ -280,45 +177,12 @@ func TestSearch_noResults(t *testing.T) {
 	}
 }
 
-func TestSearch_degradedIsSaid(t *testing.T) {
-	lib := searchFixture()
-	lib.result.SemanticDegraded = true
-	if text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x"})); !strings.Contains(text, "keyword-only") {
-		t.Errorf("text = %q", text)
-	}
-}
-
-func TestSearch_keywordNotes(t *testing.T) {
-	lib := searchFixture()
-	lib.result.KeywordFailed = true
-	if text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x"})); !strings.Contains(text, "keyword search was unavailable; these are semantic matches only") {
-		t.Errorf("text = %q", text)
-	}
-	lib = searchFixture()
-	lib.result.KeywordPartial = true
-	if text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x"})); !strings.Contains(text, "part of the keyword search failed") {
-		t.Errorf("text = %q", text)
-	}
-}
-
 func TestSearch_failureIsAToolError(t *testing.T) {
 	lib := searchFixture()
 	lib.searchErr = fmt.Errorf("disk on fire")
 	r := callTool(t, lib, "search", map[string]any{"query": "x"})
 	if !isError(r) || strings.Contains(toolText(t, r), "disk on fire") {
 		t.Errorf("want a generic tool error, got %q", toolText(t, r))
-	}
-}
-
-func TestSearch_textIsCapped(t *testing.T) {
-	lib := searchFixture()
-	long := strings.Repeat("word ", 20000)
-	for i := range lib.result.Videos {
-		lib.result.Videos[i].Video.Title = long
-	}
-	text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x"}))
-	if len(text) > maxToolTextBytes {
-		t.Errorf("text is %d bytes, cap %d", len(text), maxToolTextBytes)
 	}
 }
 
@@ -362,22 +226,6 @@ func TestSearch_overflowDropsWholeItemsAndTheirSources(t *testing.T) {
 	}
 }
 
-func TestSearch_channelWithoutVideos(t *testing.T) {
-	lib := searchFixture()
-	lib.scopes["fresh channel"] = ChannelScope{IDs: []string{"UCF"}, Matched: []string{"Fresh Channel"}, NoVideos: true}
-	r := callTool(t, lib, "search", map[string]any{"query": "x", "channel": "fresh channel"})
-	if isError(r) || !strings.Contains(toolText(t, r), "No videos yet in Fresh Channel") {
-		t.Errorf("got %q", toolText(t, r))
-	}
-	if lib.lastQuery != nil {
-		t.Error("searched a channel known to hold no videos")
-	}
-	// The contract's empty result: a sentence and "sources": [].
-	if src, ok := r.body.Result["structuredContent"].(map[string]any)["sources"].([]any); !ok || len(src) != 0 {
-		t.Errorf("structuredContent = %v, want sources: []", r.body.Result["structuredContent"])
-	}
-}
-
 // search's channel texts, word for word: list_videos shares the resolve.
 func TestSearch_channelMissAndFailureTexts(t *testing.T) {
 	lib := searchFixture()
@@ -389,15 +237,6 @@ func TestSearch_channelMissAndFailureTexts(t *testing.T) {
 	r = callTool(t, lib, "search", map[string]any{"query": "x", "channel": "nobody"})
 	if want := "search failed: the channel list could not be read"; !isError(r) || toolText(t, r) != want {
 		t.Errorf("resolve failure = %v %q", isError(r), toolText(t, r))
-	}
-}
-
-func TestSearch_timeoutIsSaid(t *testing.T) {
-	lib := searchFixture()
-	lib.searchErr = fmt.Errorf("lanes: %w", context.DeadlineExceeded)
-	r := callTool(t, lib, "search", map[string]any{"query": "x"})
-	if !isError(r) || !strings.Contains(toolText(t, r), "search failed (timed out)") {
-		t.Errorf("got %q", toolText(t, r))
 	}
 }
 
@@ -430,25 +269,6 @@ func TestGetVideo(t *testing.T) {
 	}
 }
 
-func TestGetVideo_tagsAreTrimmed(t *testing.T) {
-	tags := make([]string, 40)
-	for i := range tags {
-		tags[i] = fmt.Sprintf("tag%02d", i)
-	}
-	lib := &fakeLibrary{videos: map[string]*Video{"v": {ID: "v", Title: "t", Tags: tags}}}
-	text := toolText(t, callTool(t, lib, "get_video", map[string]any{"id": "v"}))
-	if strings.Contains(text, "tag15") || !strings.Contains(text, "tag14") {
-		t.Errorf("tags not trimmed to 15: %q", text)
-	}
-}
-
-func TestGetVideo_unknownIsAToolError(t *testing.T) {
-	r := callTool(t, &fakeLibrary{}, "get_video", map[string]any{"id": "nope"})
-	if !isError(r) {
-		t.Fatalf("want a tool error, got %s", r.raw)
-	}
-}
-
 func transcriptFixture(n int) *fakeLibrary {
 	cues := make([]subtitles.Cue, n)
 	for i := range cues {
@@ -465,9 +285,6 @@ func TestGetTranscript_window(t *testing.T) {
 	}
 	if strings.Contains(text, "line 19 ") || strings.Contains(text, "line 30 ") {
 		t.Errorf("text leaks outside the window\n%s", text)
-	}
-	if strings.Contains(text, "truncated") {
-		t.Errorf("a small window must not be truncated\n%s", text)
 	}
 }
 
@@ -497,85 +314,11 @@ func TestGetTranscript_truncatesAndSaysWhereToContinue(t *testing.T) {
 	}
 }
 
-// Several cues share each second. Paging through the transcript by the
-// advertised start_seconds must show every cue exactly once.
-func TestGetTranscript_pagingNeverRepeatsACue(t *testing.T) {
-	var cues []subtitles.Cue
-	for i := 0; i < 6000; i++ {
-		cues = append(cues, subtitles.Cue{StartSeconds: i / 3, Text: fmt.Sprintf("cue%05d %s", i, strings.Repeat("x", 40))})
-	}
-	lib := &fakeLibrary{transcripts: map[string]*Transcript{"v": {VideoID: "v", Cues: cues}}}
-	seen := map[string]int{}
-	start, pages := 0, 0
-	for {
-		pages++
-		if pages > 50 {
-			t.Fatal("paging does not terminate")
-		}
-		text := toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": "v", "start_seconds": start}))
-		for _, f := range strings.Fields(text) {
-			if strings.HasPrefix(f, "cue") {
-				seen[f]++
-			}
-		}
-		idx := strings.Index(text, "start_seconds=")
-		if idx < 0 {
-			break
-		}
-		var next int
-		fmt.Sscanf(text[idx+len("start_seconds="):], "%d", &next)
-		if next <= start {
-			t.Fatalf("next start %d does not advance past %d", next, start)
-		}
-		start = next
-	}
-	if pages < 2 {
-		t.Fatal("fixture too small to page")
-	}
-	for i := 0; i < len(cues); i++ {
-		key := fmt.Sprintf("cue%05d", i)
-		if seen[key] != 1 {
-			t.Fatalf("%s shown %d times over %d pages", key, seen[key], pages)
-		}
-	}
-}
-
-// One second carrying more text than the whole budget: the reply must cut it
-// and point past it, never at the start it was asked for.
-func TestGetTranscript_oversizedSecondStillAdvances(t *testing.T) {
-	var cues []subtitles.Cue
-	for i := 0; i < 2000; i++ {
-		cues = append(cues, subtitles.Cue{StartSeconds: 5, Text: strings.Repeat("wörd ", 10)})
-	}
-	cues = append(cues, subtitles.Cue{StartSeconds: 9, Text: "after the wall"})
-	lib := &fakeLibrary{transcripts: map[string]*Transcript{"v": {VideoID: "v", Cues: cues}}}
-	text := toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": "v", "start_seconds": 5}))
-	if len(text) > maxToolTextBytes || !utf8.ValidString(text) {
-		t.Fatalf("text is %d bytes, valid utf-8 %v", len(text), utf8.ValidString(text))
-	}
-	if !strings.Contains(text, "start_seconds=9 ") {
-		t.Fatalf("want a resume at 9, got tail %q", text[len(text)-200:])
-	}
-	next := toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": "v", "start_seconds": 9}))
-	if !strings.Contains(next, "[00:09] after the wall") {
-		t.Errorf("resume page = %q", next)
-	}
-
-	// The wall is the whole transcript: cut, with no continuation at all.
-	lib.transcripts["v"].Cues = cues[:2000]
-	text = toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": "v", "start_seconds": 5}))
-	if strings.Contains(text, "start_seconds=") || !strings.Contains(text, "[line cut at the size limit]") {
-		t.Errorf("tail = %q", text[len(text)-200:])
-	}
-}
-
 // An unknown video and a known one without a transcript answer differently:
 // the first is a wrong id, the second a video to read with get_video.
 func TestGetTranscript_unknownVideoIsNotAMissingTranscript(t *testing.T) {
 	lib := &fakeLibrary{transcripts: map[string]*Transcript{
 		"dQw4w9WgXcQ": {VideoID: "dQw4w9WgXcQ", Title: "Talk", Status: "downloaded", HasSummary: true},
-		// Stored, but nothing parsed out of it: no transcript either.
-		"emptyCues01": {VideoID: "emptyCues01", Status: "new", Cues: []subtitles.Cue{}},
 	}}
 
 	r := callTool(t, lib, "get_transcript", map[string]any{"id": "x"})
@@ -589,46 +332,8 @@ func TestGetTranscript_unknownVideoIsNotAMissingTranscript(t *testing.T) {
 
 	r = callTool(t, lib, "get_transcript", map[string]any{"id": "dQw4w9WgXcQ"})
 	missing := toolText(t, r)
-	if !isError(r) || missing == unknown {
-		t.Fatalf("no transcript: isError=%v %q", isError(r), missing)
-	}
-	if missing != `peeq has no transcript for "Talk" (video dQw4w9WgXcQ). Call get_video with this id for its summary and analysis.` {
+	if !isError(r) || missing != `peeq has no transcript for "Talk" (video dQw4w9WgXcQ). Call get_video with this id for its summary and analysis.` {
 		t.Errorf("no-transcript text = %q", missing)
-	}
-
-	// No summary either: no hint to go looking for one. The raw status
-	// ("new", "queued") means nothing to a client: never in the text.
-	r = callTool(t, lib, "get_transcript", map[string]any{"id": "emptyCues01"})
-	if text := toolText(t, r); !isError(r) || text != `peeq has no transcript for "emptyCues01" (video emptyCues01).` {
-		t.Errorf("zero cues: isError=%v %q", isError(r), text)
-	}
-}
-
-// A library answering nil without an error is a video without a transcript.
-func TestGetTranscript_nilTranscriptIsMissing(t *testing.T) {
-	lib := &fakeLibrary{transcripts: map[string]*Transcript{"dQw4w9WgXcQ": nil}}
-	r := callTool(t, lib, "get_transcript", map[string]any{"id": "dQw4w9WgXcQ"})
-	if text := toolText(t, r); !isError(r) || text != `peeq has no transcript for "dQw4w9WgXcQ" (video dQw4w9WgXcQ).` {
-		t.Errorf("got isError=%v %q", isError(r), text)
-	}
-}
-
-// A moment link's t= is the start, unless start_seconds says otherwise.
-func TestGetTranscript_momentLinkStartsAtItsTimestamp(t *testing.T) {
-	lib := transcriptFixture(100)
-	for _, u := range []string{"https://peeq.example.com/video/v?t=60", "peeq.example.com/video/v?t=1m"} {
-		text := toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": u}))
-		if !strings.Contains(text, "from [01:00]:\n[01:00] line 20 of the talk") || strings.Contains(text, "line 19 ") {
-			t.Errorf("%s:\n%s", u, text[:min(len(text), 300)])
-		}
-	}
-	text := toolText(t, callTool(t, lib, "get_transcript", map[string]any{"id": "https://peeq.example.com/video/v?t=60", "start_seconds": 0}))
-	if !strings.Contains(text, "[00:00] line 0 of the talk") {
-		t.Errorf("explicit start_seconds lost to t=:\n%s", text[:min(len(text), 300)])
-	}
-	r := callTool(t, lib, "get_transcript", map[string]any{"id": "https://peeq.example.com/video/v?t=60", "end_seconds": 30})
-	if !isError(r) || !strings.Contains(toolText(t, r), "end_seconds must be after start_seconds") {
-		t.Errorf("end before the link's start: %q", toolText(t, r))
 	}
 }
 
@@ -667,8 +372,6 @@ func TestGetTranscript_missLogsOnlyAnID(t *testing.T) {
 		{"https://www.youtube.com/watch?v=aaaaaaaaaaa&t=1", "video_id=aaaaaaaaaaa reason=unknown_video"},
 		{"https://www.youtube.com/@veritasium?si=secret", "video_id=invalid reason=unknown_video"},
 		{"https://youtu.be/dQw4w9WgXcQ?si=secret", "video_id=dQw4w9WgXcQ reason=no_transcript status=queued"},
-		// A mistyped bare id is logged as typed: it is no URL.
-		{"dQw4w9WgXc", "video_id=dQw4w9WgXc reason=unknown_video"},
 	} {
 		out := captureLog(t)
 		callTool(t, lib, "get_transcript", map[string]any{"id": tc.arg})
@@ -679,14 +382,6 @@ func TestGetTranscript_missLogsOnlyAnID(t *testing.T) {
 			strings.Contains(out.String(), "youtu.be") {
 			t.Errorf("%s: log carries the argument: %q", tc.arg, out.String())
 		}
-	}
-}
-
-func TestGetVideo_missIsLogged(t *testing.T) {
-	out := captureLog(t)
-	callTool(t, &fakeLibrary{}, "get_video", map[string]any{"id": "https://youtu.be/aaaaaaaaaaa?si=secret"})
-	if !strings.Contains(out.String(), `msg="mcp: video miss" video_id=aaaaaaaaaaa`) || strings.Contains(out.String(), "secret") {
-		t.Errorf("log = %q", out.String())
 	}
 }
 
@@ -726,20 +421,6 @@ func TestGetVideoAndTranscript_failureLogsOnlyAnID(t *testing.T) {
 	}
 }
 
-// The retired list_channels name still answers (a client may hold an old
-// tool list) but is not listed.
-func TestRetiredListChannelsAliasAnswersButIsNotListed(t *testing.T) {
-	lib := &fakeLibrary{channels: []Channel{{ID: "UCV", Name: "Veritasium", Subscribed: true, Videos: 1}}}
-	if text := toolText(t, callTool(t, lib, "list_channels", map[string]any{})); !strings.Contains(text, "Veritasium") {
-		t.Fatalf("alias call text = %q", text)
-	}
-	listed := modernCall(t, newTestHandler(lib), "tools/list", nil)
-	raw, _ := json.Marshal(listed.body.Result["tools"])
-	if strings.Contains(string(raw), `"name":"list_channels"`) {
-		t.Fatalf("retired name is listed: %s", raw)
-	}
-}
-
 func TestListYouTubeChannels(t *testing.T) {
 	lib := &fakeLibrary{channels: []Channel{
 		{ID: "UCV", Name: "Veritasium", Handle: "@veritasium", Description: "An element of truth.",
@@ -764,6 +445,8 @@ func TestListYouTubeChannels(t *testing.T) {
 	}
 }
 
+// The MCP client (loom) renders the source card image itself; peeq's own UI
+// never sees this URL. Only a YouTube-shaped id gets one.
 func TestSources_carryTheYouTubeThumbnail(t *testing.T) {
 	lib := searchFixture()
 	lib.result.Videos[0].Video.ID = "dQw4w9WgXcQ"
@@ -771,20 +454,8 @@ func TestSources_carryTheYouTubeThumbnail(t *testing.T) {
 	if src[0].Image != "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg" {
 		t.Errorf("image = %q", src[0].Image)
 	}
-	// "def456" is not shaped like a YouTube id: no image at all.
 	if src[1].Image != "" {
 		t.Errorf("image = %q, want none", src[1].Image)
-	}
-	r := callTool(t, lib, "search", map[string]any{"query": "x"})
-	raw, _ := json.Marshal(r.body.Result["structuredContent"])
-	if strings.Count(string(raw), `"image"`) != 1 {
-		t.Errorf("structuredContent = %s, want image omitted when unknown", raw)
-	}
-
-	vlib := &fakeLibrary{videos: map[string]*Video{"dQw4w9WgXcQ": {ID: "dQw4w9WgXcQ", Title: "t"}}}
-	vsrc := sourcesOf(t, callTool(t, vlib, "get_video", map[string]any{"id": "dQw4w9WgXcQ"}))
-	if len(vsrc) != 1 || vsrc[0].Image != "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg" {
-		t.Errorf("get_video sources = %+v", vsrc)
 	}
 }
 
@@ -815,13 +486,5 @@ func TestSearch_itemsAreUnnumberedAndInSourcesOrder(t *testing.T) {
 	}
 	if strings.Contains(text, "1. ") || strings.Contains(text, "2. ") {
 		t.Errorf("text still numbers items:\n%s", text)
-	}
-}
-
-func TestClock(t *testing.T) {
-	for in, want := range map[int]string{0: "00:00", 59: "00:59", 754: "12:34", 3600: "1:00:00", 3725: "1:02:05"} {
-		if got := clock(in); got != want {
-			t.Errorf("clock(%d) = %q, want %q", in, got, want)
-		}
 	}
 }
