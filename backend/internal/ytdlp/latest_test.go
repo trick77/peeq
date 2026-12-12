@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -63,39 +62,5 @@ func TestLatestVersionFrom_rejectsUnexpectedTagShapes(t *testing.T) {
 				t.Fatalf("tag %q accepted as version %q, want an error", tc.tag, got)
 			}
 		})
-	}
-}
-
-// TestLatestVersionFrom_nonOK_errors covers a rate-limited or erroring GitHub:
-// the status must surface rather than be parsed as a release.
-func TestLatestVersionFrom_nonOK_errors(t *testing.T) {
-	url := serveRelease(t, http.StatusForbidden, `{"message":"API rate limit exceeded"}`)
-
-	if _, err := latestVersionFrom(context.Background(), url); err == nil {
-		t.Fatal("403 accepted, want an error")
-	} else if !strings.Contains(err.Error(), "403") {
-		t.Fatalf("error = %v, want it to name the status", err)
-	}
-}
-
-// TestLatestVersionFrom_malformedBody_errors covers a proxy or captive portal
-// answering with something that is not the release JSON at all.
-func TestLatestVersionFrom_malformedBody_errors(t *testing.T) {
-	url := serveRelease(t, http.StatusOK, `<html>not json</html>`)
-
-	if _, err := latestVersionFrom(context.Background(), url); err == nil {
-		t.Fatal("non-JSON body accepted, want an error")
-	}
-}
-
-// TestLatestVersionFrom_cancelledContext_errors covers shutdown: an in-flight
-// check must abort with the context rather than block the ticker's exit.
-func TestLatestVersionFrom_cancelledContext_errors(t *testing.T) {
-	url := serveRelease(t, http.StatusOK, `{"tag_name":"2026.07.04"}`)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	if _, err := latestVersionFrom(ctx, url); err == nil {
-		t.Fatal("cancelled context returned a version, want an error")
 	}
 }

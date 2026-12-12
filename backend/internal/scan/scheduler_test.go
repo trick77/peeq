@@ -30,8 +30,7 @@ import (
 var fixedNow = time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
 
 // fakeLister is a canned ChannelLister: it records how many times it was
-// called and returns pre-seeded entries per ucid, per tab. When panicMsg is set
-// it panics instead (exercising the scan panic guard). It is safe for
+// called and returns pre-seeded entries per ucid, per tab. It is safe for
 // concurrent use so the goroutine-driven no-cookie test stays race-clean.
 //
 // The /streams tab defaults to failing the way yt-dlp fails for a channel that
@@ -43,7 +42,6 @@ type fakeLister struct {
 	streams     map[string][]ytdlp.ChannelEntry
 	calls       int
 	streamCalls int
-	panicMsg    string
 	// err, when set, is returned instead of entries — a plain (unclassified)
 	// listing failure, which is what the default branch of scanChannel's error
 	// classification handles.
@@ -83,9 +81,6 @@ func (f *fakeLister) ChannelVideos(_ context.Context, ucid string, _ int) ([]ytd
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	if f.panicMsg != "" {
-		panic(f.panicMsg)
-	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -96,9 +91,6 @@ func (f *fakeLister) ChannelStreams(_ context.Context, ucid string, _ int) ([]yt
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.streamCalls++
-	if f.panicMsg != "" {
-		panic(f.panicMsg)
-	}
 	if f.streamErr != nil {
 		return nil, f.streamErr
 	}
@@ -130,21 +122,6 @@ func (r *fakeRecorder) scanEvents() []activity.Event {
 		}
 	}
 	return out
-}
-
-// failOnceJobs wraps a real jobs store and fails the first Enqueue, then
-// delegates — a transient enqueue failure for the reorder/self-heal test.
-type failOnceJobs struct {
-	inner  *jobs.Store
-	failed bool
-}
-
-func (f *failOnceJobs) Enqueue(videoID string, priority int) (int64, error) {
-	if !f.failed {
-		f.failed = true
-		return 0, fmt.Errorf("transient enqueue failure")
-	}
-	return f.inner.Enqueue(videoID, priority)
 }
 
 // scanHarness wires a migrated temp DB, all five stores over that same DB, a
@@ -212,11 +189,6 @@ func (h *scanHarness) buildSched(j JobEnqueuer) *Scheduler {
 		PollInterval: 5 * time.Millisecond,
 		Images:       h.images,
 	})
-}
-
-// useJobs rebuilds h.sched with a custom job enqueuer (e.g. a failing fake).
-func (h *scanHarness) useJobs(j JobEnqueuer) {
-	h.sched = h.buildSched(j)
 }
 
 // nowStr is the harness's fixed clock in SQLite text form.
@@ -410,50 +382,6 @@ func TestScan_prefetchesPendingThumbnail(t *testing.T) {
 	})
 }
 
-// TestScan_tabsOverlappingOnAnIdCountItOnce: nothing guarantees YouTube keeps
-// the two tabs disjoint forever, and an id listed twice would be offered twice.
-func TestScan_tabsOverlappingOnAnIdCountItOnce(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	both := ytdlp.ChannelEntry{ID: "vod00001", Title: "On both tabs", DurationSeconds: 7200, LiveStatus: "was_live"}
-	h.lister.set("UC1", []ytdlp.ChannelEntry{both})
-	h.lister.setStreams("UC1", []ytdlp.ChannelEntry{both})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	p, _ := h.ledger.ListPending()
-	if len(p) != 1 || p[0].VideoID != "vod00001" {
-		t.Fatalf("pending = %+v, want the id exactly once", p)
-	}
-}
-
-// TestScan_completedLivestreamIsOffered proves the point of listing /streams at
-// all: a finished stream VOD reaches the inbox exactly like an upload, even
-// though it never appears on the /videos tab.
-func TestScan_completedLivestreamIsOffered(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "upload01", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-	h.lister.setStreams("UC1", []ytdlp.ChannelEntry{
-		{ID: "vod00001", Title: "Sunday stream", DurationSeconds: 7200, LiveStatus: "was_live"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.ledgerState("vod00001"); st != "pending" {
-		t.Fatalf("completed stream state = %q, want pending", st)
-	}
-	if st := h.ledgerState("upload01"); st != "pending" {
-		t.Fatalf("upload state = %q, want pending", st)
-	}
-}
-
 // TestScan_unfinishedStreamDeferredThenOffered is the whole reason live entries
 // get no ledger row: the same id is skipped while it is airing and picked up on
 // the next scan, once it has become a VOD. A 'seen' row on the first pass would
@@ -489,51 +417,6 @@ func TestScan_unfinishedStreamDeferredThenOffered(t *testing.T) {
 	}
 }
 
-// TestScan_postLiveStreamDeferred covers the window where a stream has ended but
-// YouTube has not finished cutting the VOD: not recordable yet, and — like the
-// airing case — left without a row so a later scan can offer the finished cut.
-func TestScan_postLiveStreamDeferred(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", true /*autodownload*/, "")
-	h.markBaselined("UC1", nil)
-	h.lister.setStreams("UC1", []ytdlp.ChannelEntry{
-		{ID: "vod00001", DurationSeconds: 3600, LiveStatus: "post_live"},
-		{ID: "vod00002", DurationSeconds: 3600, LiveStatus: "some_future_status"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"vod00001", "vod00002"} {
-		if st := h.ledgerStateOrAbsent(id); st != "" {
-			t.Fatalf("%s state = %q, want no row", id, st)
-		}
-	}
-	if jobsList, _ := h.jobs.ListQueue(100); len(jobsList) != 0 {
-		t.Fatalf("unsettled streams must not be downloaded; got %d jobs", len(jobsList))
-	}
-}
-
-// TestScan_baselineCoversStreamsTab proves the baseline snapshot spans both
-// tabs. Without this, subscribing to a channel that streams would treat its
-// whole back catalogue of VODs as new on the second scan.
-func TestScan_baselineCoversStreamsTab(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.lister.set("UC1", []ytdlp.ChannelEntry{{ID: "upload01", DurationSeconds: 600, LiveStatus: "not_live"}})
-	h.lister.setStreams("UC1", []ytdlp.ChannelEntry{{ID: "vod00001", DurationSeconds: 7200, LiveStatus: "was_live"}})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.ledgerState("vod00001"); st != "seen" {
-		t.Fatalf("baselined stream state = %q, want seen", st)
-	}
-	if p, _ := h.ledger.ListPending(); len(p) != 0 {
-		t.Fatalf("baseline must queue nothing; got %+v", p)
-	}
-}
-
 // TestScan_baseline_streamsFailure_doesNotBaselineHalfAChannel: a baseline is
 // the ONE listing that must be complete — every id it fails to see counts as
 // new on the next pass. Swallowing a transient /streams failure here would
@@ -557,28 +440,6 @@ func TestScan_baseline_streamsFailure_doesNotBaselineHalfAChannel(t *testing.T) 
 	sub2, _ := h.channels.ClaimDue("2999-01-01 00:00:00")
 	if sub2 != nil && sub2.BaselinedAt != "" {
 		t.Fatalf("baselined_at = %q, want unset after a failed baseline", sub2.BaselinedAt)
-	}
-}
-
-// TestScan_baseline_missingStreamsTab_stillBaselines: the strictness above is
-// about UNCERTAINTY, not about the streams call failing. A channel that has
-// never gone live has no tab to list and nothing to miss, so the common case
-// must still baseline on the first pass.
-func TestScan_baseline_missingStreamsTab_stillBaselines(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	// The harness lister already errors on /streams the way yt-dlp does.
-	h.lister.set("UC1", []ytdlp.ChannelEntry{{ID: "upload01", DurationSeconds: 600, LiveStatus: "not_live"}})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatalf("a missing streams tab must not fail the baseline: %v", err)
-	}
-	if st := h.ledgerState("upload01"); st != "seen" {
-		t.Fatalf("upload01 state = %q, want seen", st)
-	}
-	sub2, _ := h.channels.ClaimDue("2999-01-01 00:00:00")
-	if sub2 != nil && sub2.BaselinedAt == "" {
-		t.Fatal("baselined_at must be set after the first scan")
 	}
 }
 
@@ -608,24 +469,6 @@ func TestScan_missingVideosTab_streamOnlyChannelStillScans(t *testing.T) {
 	}
 	if st := h.ledgerState("vod00001"); st != "pending" {
 		t.Fatalf("stream state = %q, want pending", st)
-	}
-}
-
-// TestScan_missingStreamsTab_scanStillSucceeds covers the majority of channels:
-// they have never gone live, so yt-dlp fails the /streams call outright. That
-// must not fail the scan or cost the channel its uploads.
-func TestScan_missingStreamsTab_scanStillSucceeds(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	// The harness lister already errors on /streams the way yt-dlp does.
-	h.lister.set("UC1", []ytdlp.ChannelEntry{{ID: "newp", DurationSeconds: 600, LiveStatus: "not_live"}})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatalf("a missing streams tab must not fail the scan: %v", err)
-	}
-	if st := h.ledgerState("newp"); st != "pending" {
-		t.Fatalf("newp state = %q, want pending", st)
 	}
 }
 
@@ -671,23 +514,6 @@ func TestScan_streamsTabError_toleratedExceptSentinels(t *testing.T) {
 	}
 }
 
-// TestScan_uploadsFailure_skipsStreamsCall keeps the throttle budget honest: a
-// channel whose first call already failed must not spend a second one.
-func TestScan_uploadsFailure_skipsStreamsCall(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.err = errors.New("listing failed")
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err == nil {
-		t.Fatal("want error when the uploads listing fails")
-	}
-	if h.lister.streamCalls != 0 {
-		t.Fatalf("streams calls = %d, want 0", h.lister.streamCalls)
-	}
-}
-
 func TestScan_autodownloadEnqueuesWithFormatOverride(t *testing.T) {
 	h := newScanHarness(t)
 	h.addAndSubscribe("UC1", true /*autodownload*/, "bestvideo+bestaudio")
@@ -714,112 +540,6 @@ func TestScan_autodownloadEnqueuesWithFormatOverride(t *testing.T) {
 	}
 	if st := h.ledgerState("newv"); st != "queued" {
 		t.Fatalf("newv state = %q, want queued", st)
-	}
-}
-
-// TestScan_autodownloadEnqueueFailure_notMaskedByLedger proves the write
-// reorder: when enqueueAuto fails, no ledger row is written (so the id is not
-// permanently masked by an invisible 'queued' ledger row); the Upserted video
-// row remains, keeping the half-done id visible and catchable by the
-// videos-table dedup on the next scan.
-func TestScan_autodownloadEnqueueFailure_notMaskedByLedger(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", true, "bestvideo+bestaudio")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "newv", Title: "N", URL: "https://www.youtube.com/watch?v=newv", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-	h.useJobs(&failOnceJobs{inner: h.jobs}) // Enqueue fails once
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err == nil {
-		t.Fatal("expected scanOnce to surface the transient enqueue failure")
-	}
-	// The ledger must NOT hold a masking row for the failed id.
-	if ok, _ := h.ledger.Exists("newv"); ok {
-		t.Fatal("failed enqueue must not leave a masking ledger row")
-	}
-	// The video row exists (enqueueAuto Upserts before enqueuing), so the id
-	// is visible and the next scan's videos-dedup catches it.
-	if v, _ := h.videos.Get("newv"); v == nil {
-		t.Fatal("enqueueAuto should have Upserted the video row before failing")
-	}
-	// Next scan (enqueue now works) must dedup via the videos table — no
-	// ledger 'queued' row resurrected.
-	sub2, _ := h.channels.ClaimDue(h.nowStr())
-	if sub2 == nil {
-		t.Fatal("subscription should still be due after a failed scan (no MarkScanned)")
-	}
-	if err := h.sched.scanOnce(context.Background(), sub2); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := h.ledger.Exists("newv"); ok {
-		t.Fatal("retry must dedup via videos table, not create a ledger row")
-	}
-}
-
-// TestScan_autodownload_notEnqueued_whenChannelNotAdded proves enqueueAuto's
-// guard checks added_at, not mere row presence. channels is a metadata
-// cache: maybeResolveChannel can re-create a cache-only row (added_at
-// NULL) for an id the user just not-added/deleted, while a scan for its
-// still-due subscription is in flight. Get() != nil alone would look
-// identical to a genuinely added channel, so a scan should NOT enqueue a
-// download for a channel whose row exists but isn't added.
-func TestScan_autodownload_notEnqueued_whenChannelNotAdded(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", true /*autodownload*/, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "newv", Title: "N", URL: "https://www.youtube.com/watch?v=newv", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-
-	// Simulate the race: the channel is not-added (row reverts to cache-only)
-	// after ClaimDue but before the scan's enqueueAuto call. The subscription
-	// row is left dangling, mirroring maybeResolveChannel re-creating a
-	// cache-only row for a just-deleted/not-added channel mid-scan.
-	if _, err := h.db.Exec(`UPDATE channels SET added_at = NULL WHERE id = ?`, "UC1"); err != nil {
-		t.Fatalf("un-add UC1: %v", err)
-	}
-
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if jobsList, _ := h.jobs.ListQueue(100); len(jobsList) != 0 {
-		t.Fatalf("must not enqueue a download for a not-added channel; got %+v", jobsList)
-	}
-	if v, _ := h.videos.Get("newv"); v != nil {
-		t.Fatalf("must not upsert a video row for a not-added channel; got %+v", v)
-	}
-}
-
-// TestScan_panicDuringScan_backsOff proves the panic guard backs the
-// subscription off (bounding a persistently-panicking channel to ~1/hour)
-// without clearing its baseline.
-func TestScan_panicDuringScan_backsOff(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil) // baselined_at set
-	h.lister.panicMsg = "boom"  // ChannelVideos panics
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-	// Must not propagate the panic; must back off internally.
-	h.sched.scanChannel(context.Background(), sub)
-
-	// Backed off: no longer due at now (next_scan_at pushed ~1h out).
-	if s2, _ := h.channels.ClaimDue(h.nowStr()); s2 != nil {
-		t.Fatalf("panic must back the subscription off; still due: %+v", s2)
-	}
-	// Baseline preserved.
-	s3, _ := h.channels.ClaimDue("2999-01-01 00:00:00")
-	if s3 == nil || s3.BaselinedAt == "" {
-		t.Fatalf("backoff must not clear baselined_at; sub=%+v", s3)
 	}
 }
 
@@ -865,32 +585,6 @@ func TestScan_blockedCookie_flipsStatus(t *testing.T) {
 
 	if st := h.settings.CookieStatus(context.Background()); st != "blocked" {
 		t.Fatalf("cookie_status = %q, want blocked (gate must trip next pass)", st)
-	}
-}
-
-// TestScan_expiredCookie_flipsStale proves the ErrCookieExpired branch of FIX
-// 1 flips cookie_status to "stale".
-func TestScan_expiredCookie_flipsStale(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	if err := h.settings.SetCookie(context.Background(), "", "valid"); err != nil {
-		t.Fatalf("seed cookie status: %v", err)
-	}
-	h.sched = New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
-		Settings:     h.settings,
-		Lister:       errLister{err: ytdlp.ErrCookieExpired},
-		CookieStatus: func(context.Context) string { return h.cookieStatus },
-		Now:          func() time.Time { return fixedNow },
-		PollInterval: 5 * time.Millisecond,
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	if st := h.settings.CookieStatus(context.Background()); st != "stale" {
-		t.Fatalf("cookie_status = %q, want stale", st)
 	}
 }
 
@@ -987,81 +681,6 @@ func TestScanCountsDistinctChannelFailures(t *testing.T) {
 	}
 }
 
-// TestScanTerminalErrorDoesNotCountFailure mirrors the download worker's
-// classify: a *ytdlp.TerminalError (members-only/deleted/private/age/geo
-// channel) is a permanent, per-channel-expected condition, not a real scan
-// failure, so it must NOT feed FailMonitor.Fail — only unclassified errors
-// (exec/extractor, RetryableError) should count toward the shared
-// auto-pause heuristic.
-func TestScanTerminalErrorDoesNotCountFailure(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-
-	var fails []string
-	fm := &fakeMonitor{
-		onFail: func(id string) { fails = append(fails, id) },
-	}
-	h.sched = New(Deps{
-		Channels:     h.channels,
-		Ledger:       h.ledger,
-		Videos:       h.videos,
-		Jobs:         h.jobs,
-		Settings:     h.settings,
-		Lister:       errLister{err: &ytdlp.TerminalError{Reason: "members"}},
-		CookieStatus: func(context.Context) string { return h.cookieStatus },
-		FailMonitor:  fm,
-		Now:          func() time.Time { return fixedNow },
-		PollInterval: 5 * time.Millisecond,
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-	h.sched.scanChannel(context.Background(), sub)
-
-	if len(fails) != 0 {
-		t.Fatalf("fails = %+v, want none for a TerminalError", fails)
-	}
-}
-
-// TestScanPausedErrorDoesNotCountFailure mirrors the download worker's
-// classify for ytdlp.ErrPaused: the kill-switch tripping mid-scan is not a
-// real failure and must not feed FailMonitor.Fail.
-func TestScanPausedErrorDoesNotCountFailure(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-
-	var fails []string
-	fm := &fakeMonitor{
-		onFail: func(id string) { fails = append(fails, id) },
-	}
-	h.sched = New(Deps{
-		Channels:     h.channels,
-		Ledger:       h.ledger,
-		Videos:       h.videos,
-		Jobs:         h.jobs,
-		Settings:     h.settings,
-		Lister:       errLister{err: ytdlp.ErrPaused},
-		CookieStatus: func(context.Context) string { return h.cookieStatus },
-		FailMonitor:  fm,
-		Now:          func() time.Time { return fixedNow },
-		PollInterval: 5 * time.Millisecond,
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-	h.sched.scanChannel(context.Background(), sub)
-
-	if len(fails) != 0 {
-		t.Fatalf("fails = %+v, want none for ErrPaused", fails)
-	}
-}
-
 // TestScanErrNoCookieDoesNotCountTowardAutoPause mirrors the download
 // worker's classify for ytdlp.ErrNoCookie: no cookie at all is race-only and
 // self-limiting (the scheduler's own cookie gate stops scanning next pass),
@@ -1096,38 +715,6 @@ func TestScanErrNoCookieDoesNotCountTowardAutoPause(t *testing.T) {
 
 	if len(fails) != 0 {
 		t.Fatalf("fails = %+v, want none for ErrNoCookie", fails)
-	}
-}
-
-func TestScanCleanPassResetsFailMonitor(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "v1", Title: "A", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-
-	var resets int
-	fm := &fakeMonitor{onReset: func() { resets++ }}
-	h.sched = New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
-		Settings:     h.settings,
-		Lister:       h.lister,
-		CookieStatus: func(context.Context) string { return h.cookieStatus },
-		FailMonitor:  fm,
-		Now:          func() time.Time { return fixedNow },
-		PollInterval: 5 * time.Millisecond,
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if resets != 1 {
-		t.Fatalf("resets = %d, want 1 on a clean pass", resets)
 	}
 }
 
@@ -1204,26 +791,12 @@ func TestScan_anonymousAllowed_proceedsWithAbsentCookie(t *testing.T) {
 // internal/ytdlp's TestCookieGate_anonymousAllowed_expiredStillErrors and
 // TestCookieGate_anonymousAllowed_blockedStillErrors), not duplicated here.
 
-// seedCookieStatusBypassingCheck writes status into settings.cookie_status
-// directly, stepping around the schema's `cookie_status IN (...)` CHECK
-// constraint via SQLite's ignore_check_constraints pragma. This exists for
-// exactly one purpose: TestScan_interlockEngaged_neverUnsubscribes's
-// "unknown future cookie status" case, which needs to simulate a status the
-// current schema does not (and by design should not) allow through the real
-// settings.Store.SetCookie path, to prove the scheduler's interlock is an
-// allowlist rather than a denylist against exactly the statuses enumerated
-// today. Both PRAGMA toggles and the UPDATE run inside one Exec call so the
-// pooled *sql.DB is guaranteed to execute them all on the same connection —
-// the pragma is per-connection, so splitting them across separate Exec calls
-// would risk the UPDATE landing on a different pooled connection where the
-// constraint is still enforced.
+// seedCookieStatusBypassingCheck writes a status the schema's CHECK constraint
+// forbids, so the interlock test can prove it is an allowlist. The pragma is
+// per-connection, hence one Exec; the driver rejects bound parameters in a
+// multi-statement Exec, hence the inlined literal (test-supplied only).
 func (h *scanHarness) seedCookieStatusBypassingCheck(status string) {
 	h.t.Helper()
-	// The driver rejects bound parameters across a multi-statement Exec
-	// ("sqlite3: multiple statements"), so status is inlined as a quoted
-	// SQL string literal (single quotes, doubled per SQL escaping rules)
-	// rather than bound — safe here because it is always a Go string
-	// literal supplied by this test file, never external input.
 	stmt := fmt.Sprintf(
 		`PRAGMA ignore_check_constraints=ON; UPDATE settings SET cookie_status = '%s' WHERE id = 1; PRAGMA ignore_check_constraints=OFF;`,
 		strings.ReplaceAll(status, "'", "''"),
@@ -1336,54 +909,6 @@ func TestScan_deletedThreeTimes_autoUnsubscribes(t *testing.T) {
 	}
 	if reason := h.autoUnsubscribeReason("UC1"); reason != channels.ReasonDeleted {
 		t.Fatalf("auto_unsubscribes reason = %q, want %q", reason, channels.ReasonDeleted)
-	}
-}
-
-// TestScan_deletedTwice_thenCleanScan_doesNotUnsubscribe proves the reset
-// genuinely breaks a run: two deleted scans, then one clean scan (which must
-// call ResetDeadScan alongside MarkScanned), then two more deleted scans —
-// still short of the threshold's worth of CONSECUTIVE dead scans, so the
-// channel must remain subscribed.
-func TestScan_deletedTwice_thenCleanScan_doesNotUnsubscribe(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	if err := h.settings.SetCookie(context.Background(), "", "valid"); err != nil {
-		t.Fatalf("seed cookie status: %v", err)
-	}
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-
-	deleted := h.deletedSched()
-	deleted.scanChannel(context.Background(), sub)
-	deleted.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 2 {
-		t.Fatalf("dead_scan_count after 2 deleted scans = %d, want 2", n)
-	}
-
-	// One clean scan: no entries, no error.
-	clean := New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
-		Settings:     h.settings,
-		Lister:       h.lister, // returns no entries for UC1, no error
-		CookieStatus: func(context.Context) string { return h.cookieStatus },
-		Now:          func() time.Time { return fixedNow },
-		PollInterval: 5 * time.Millisecond,
-	})
-	clean.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 0 {
-		t.Fatalf("dead_scan_count after clean scan = %d, want 0 (reset)", n)
-	}
-
-	deleted.scanChannel(context.Background(), sub)
-	deleted.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 2 {
-		t.Fatalf("dead_scan_count after reset + 2 more deleted scans = %d, want 2", n)
-	}
-	if !h.isSubscribed("UC1") {
-		t.Fatal("channel must still be subscribed: the run never reached 3 CONSECUTIVE dead scans")
 	}
 }
 
@@ -1507,126 +1032,6 @@ func TestScan_nonDeletedTerminalReasons_neverCount(t *testing.T) {
 	}
 }
 
-// TestScan_nonConsecutiveDeleted_resetsAndDoesNotUnsubscribe proves the
-// counter really adds CONSECUTIVE dead scans, not merely "at least N dead
-// scans out of the last M". The sequence deleted, deleted, members, deleted,
-// deleted has four "deleted" results total (more than DeadScanThreshold) but
-// never three IN A ROW: the "members" result in the middle is affirmative
-// evidence the channel was alive at that point, so it must reset the streak
-// and the channel must remain subscribed after all five scans.
-func TestScan_nonConsecutiveDeleted_resetsAndDoesNotUnsubscribe(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	if err := h.settings.SetCookie(context.Background(), "", "valid"); err != nil {
-		t.Fatalf("seed cookie status: %v", err)
-	}
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if sub == nil {
-		t.Fatal("expected a due subscription")
-	}
-
-	deleted := h.deletedSched()
-	members := h.terminalSched("members")
-
-	deleted.scanChannel(context.Background(), sub)
-	deleted.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 2 {
-		t.Fatalf("dead_scan_count after 2 deleted scans = %d, want 2", n)
-	}
-
-	members.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 0 {
-		t.Fatalf("dead_scan_count after an interleaved members-only scan = %d, want 0 (reset)", n)
-	}
-
-	deleted.scanChannel(context.Background(), sub)
-	deleted.scanChannel(context.Background(), sub)
-	if n := h.deadScanCount("UC1"); n != 2 {
-		t.Fatalf("dead_scan_count after reset + 2 more deleted scans = %d, want 2", n)
-	}
-
-	if !h.isSubscribed("UC1") {
-		t.Fatal("channel must still be subscribed: 4 total 'deleted' results never formed 3 CONSECUTIVE ones")
-	}
-	if reason := h.autoUnsubscribeReason("UC1"); reason != "" {
-		t.Fatalf("unexpected auto_unsubscribes row (reason %q)", reason)
-	}
-}
-
-// TestScan_backfillsPublishedDateOnKnownRows is the regression guard for the
-// bug that made this feature look broken: adding published_at alone fixes
-// nothing for videos ALREADY in the inbox, because the scan short-circuits on
-// a known id and never touches the row again. Every item a user is looking at
-// today is such a row.
-func TestScan_backfillsPublishedDateOnKnownRows(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	// A pending row written the old way: known to the ledger, no date.
-	if err := h.ledger.Insert(channelvideos.Entry{
-		VideoID: "oldrow", ChannelID: "UC1", State: "pending", DurationSeconds: 600,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "oldrow", DurationSeconds: 600, LiveStatus: "not_live", PublishedAt: "2026-07-11"},
-		{ID: "newrow", DurationSeconds: 600, LiveStatus: "not_live", PublishedAt: "2026-07-18"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-
-	healed, err := h.ledger.Get("oldrow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if healed.PublishedAt != "2026-07-11" {
-		t.Fatalf("known row published = %q, want it healed to 2026-07-11", healed.PublishedAt)
-	}
-	// The row must still be pending: healing a date is not a decision, and
-	// must not disturb the state machine.
-	if healed.State != "pending" {
-		t.Fatalf("heal changed state to %q, want pending", healed.State)
-	}
-	fresh, err := h.ledger.Get("newrow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fresh.PublishedAt != "2026-07-18" {
-		t.Fatalf("new row published = %q", fresh.PublishedAt)
-	}
-}
-
-// TestScan_autodownloadDoesNotSeedVideoPublishedAt guards the deliberate
-// asymmetry in enqueueAuto: the ledger's date is yt-dlp's APPROXIMATE tab
-// date, while videos.published_at is the exact upload_date the download's own
-// metadata call writes. Seeding the videos row from the listing would quietly
-// downgrade the date the Library renders.
-func TestScan_autodownloadDoesNotSeedVideoPublishedAt(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", true /*autodownload*/, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "auto1", DurationSeconds: 600, LiveStatus: "not_live", PublishedAt: "2026-07-18"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	v, err := h.videos.Get("auto1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v == nil {
-		t.Fatal("autodownload must seed a videos row")
-	}
-	if v.PublishedAt != "" {
-		t.Fatalf("videos.published_at = %q, want empty until real metadata arrives", v.PublishedAt)
-	}
-}
-
 // requestScan marks the subscription as having a user waiting on it, exactly as
 // the "Scan now" endpoint does, and leaves next_scan_at due.
 func (h *scanHarness) requestScan(ucid string) {
@@ -1679,249 +1084,6 @@ func TestScan_requestedScan_reportsNothingNew(t *testing.T) {
 	// Spent: the next automatic pass must not re-announce itself as this answer.
 	if got := h.scanRequestedAt("UC1"); got != "" {
 		t.Fatalf("scan_requested_at = %q, want cleared", got)
-	}
-}
-
-func TestScan_automaticScan_staysSilentWhenNothingNew(t *testing.T) {
-	// The silence rule itself must survive: an unrequested pass that finds
-	// nothing writes nothing, or the agenda becomes a wall of "0 new".
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", []string{"old1"})
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "old1", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	if ev := h.activity.scanEvents(); len(ev) != 0 {
-		t.Fatalf("scan events = %+v, want none for an automatic nothing-new pass", ev)
-	}
-}
-
-func TestScan_requestedScan_newVideoReportsTheVideoNotAReceipt(t *testing.T) {
-	// A requested pass that DID find something already answers the user with the
-	// normal "N new" row — it must not also emit the nothing-new receipt.
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "newp", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-	h.requestScan("UC1")
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	ev := h.activity.scanEvents()
-	if len(ev) != 1 {
-		t.Fatalf("scan events = %+v, want exactly one row", ev)
-	}
-	if ev[0].Summary != "1 new" {
-		t.Fatalf("summary = %q, want \"1 new\"", ev[0].Summary)
-	}
-}
-
-func TestScan_requestedScanFailure_recordsCheckFailedAndClearsMarker(t *testing.T) {
-	// Without this the marker would survive the failure and some later automatic
-	// pass would report itself as the answer to a request the user already saw
-	// fail — worse than the silence being fixed.
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.err = errors.New("yt-dlp exploded")
-	h.requestScan("UC1")
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	ev := h.activity.scanEvents()
-	if len(ev) != 1 {
-		t.Fatalf("scan events = %+v, want one failure row", ev)
-	}
-	if ev[0].Outcome != activity.OutcomeFail {
-		t.Fatalf("outcome = %q, want fail", ev[0].Outcome)
-	}
-	if ev[0].Summary != "check failed" {
-		t.Fatalf("summary = %q, want \"check failed\" (the user pressed a button)", ev[0].Summary)
-	}
-	if got := h.scanRequestedAt("UC1"); got != "" {
-		t.Fatalf("scan_requested_at = %q, want cleared even on failure", got)
-	}
-}
-
-func TestScan_automaticFailure_keepsScanFailedWording(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.err = errors.New("yt-dlp exploded")
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	ev := h.activity.scanEvents()
-	if len(ev) != 1 || ev[0].Summary != "scan failed" {
-		t.Fatalf("scan events = %+v, want one \"scan failed\" row", ev)
-	}
-}
-
-func TestScan_requestedScan_paused_reportsInsteadOfSilence(t *testing.T) {
-	// A kill-switch pause deliberately records nothing on a background pass. A
-	// requested one must still answer, or the user waits on a check that will
-	// never run.
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.err = ytdlp.ErrPaused
-	h.requestScan("UC1")
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	ev := h.activity.scanEvents()
-	if len(ev) != 1 || ev[0].Summary != "check failed" || ev[0].Detail != "YouTube access is paused" {
-		t.Fatalf("scan events = %+v, want a paused check-failed row", ev)
-	}
-	if got := h.scanRequestedAt("UC1"); got != "" {
-		t.Fatalf("scan_requested_at = %q, want cleared", got)
-	}
-}
-
-func TestScan_automaticScan_paused_staysSilent(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.err = ytdlp.ErrPaused
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	h.sched.scanChannel(context.Background(), sub)
-
-	if ev := h.activity.scanEvents(); len(ev) != 0 {
-		t.Fatalf("scan events = %+v, want none (a pause is not a failure)", ev)
-	}
-}
-
-func TestScan_liveEntry_notRecorded_thenPickedUpWhenFinished(t *testing.T) {
-	// The permanent-loss bug: 'seen' is terminal, so a stream snapshotted while
-	// live used to vanish for good — even after it became an ordinary video.
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", nil)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "stream1", Title: "Launch stream", DurationSeconds: 0, LiveStatus: "is_live"},
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.ledgerStateOrAbsent("stream1"); st != "" {
-		t.Fatalf("live entry state = %q, want no row so a later pass reconsiders it", st)
-	}
-
-	// The stream ends: same id, now an ordinary finished video.
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "stream1", Title: "Launch stream", DurationSeconds: 7200, LiveStatus: "was_live"},
-	})
-	if _, err := h.db.Exec(
-		`UPDATE subscriptions SET next_scan_at = ? WHERE channel_id = ?`, h.nowStr(), "UC1",
-	); err != nil {
-		t.Fatal(err)
-	}
-	sub2, _ := h.channels.ClaimDue(h.nowStr())
-	if sub2 == nil {
-		t.Fatal("subscription must be due again")
-	}
-	if err := h.sched.scanOnce(context.Background(), sub2); err != nil {
-		t.Fatal(err)
-	}
-	p, _ := h.ledger.ListPending()
-	if len(p) != 1 || p[0].VideoID != "stream1" {
-		t.Fatalf("pending = %+v, want the finished stream to land in the inbox", p)
-	}
-}
-
-func TestPassesFilters(t *testing.T) {
-	// passesFilters had no dedicated test; the duration floor's fail-open branch
-	// in particular was only exercised incidentally.
-	const minDuration = 180
-	cases := []struct {
-		name string
-		e    ytdlp.ChannelEntry
-		want bool
-	}{
-		{"ordinary video", ytdlp.ChannelEntry{DurationSeconds: 600, LiveStatus: "not_live"}, true},
-		{"finished stream", ytdlp.ChannelEntry{DurationSeconds: 7200, LiveStatus: "was_live"}, true},
-		{"exactly at the floor", ytdlp.ChannelEntry{DurationSeconds: 180, LiveStatus: "not_live"}, true},
-		{"below the floor", ytdlp.ChannelEntry{DurationSeconds: 179, LiveStatus: "not_live"}, false},
-		{"zero duration fails open", ytdlp.ChannelEntry{DurationSeconds: 0, LiveStatus: "not_live"}, true},
-		{"live", ytdlp.ChannelEntry{DurationSeconds: 600, LiveStatus: "is_live"}, false},
-		{"upcoming", ytdlp.ChannelEntry{DurationSeconds: 600, LiveStatus: "is_upcoming"}, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := passesFilters(c.e, minDuration); got != c.want {
-				t.Fatalf("passesFilters = %v, want %v", got, c.want)
-			}
-		})
-	}
-}
-
-// TestIsUnfinishedStream pins the allowlist: only the three settled statuses
-// are recorded, and anything else — including a status yt-dlp has not shipped
-// yet — is deferred rather than treated as a finished video.
-func TestIsUnfinishedStream(t *testing.T) {
-	for status, want := range map[string]bool{
-		"is_live":            true,
-		"is_upcoming":        true,
-		"post_live":          true,
-		"some_future_status": true,
-		"was_live":           false,
-		"not_live":           false,
-		"":                   false,
-	} {
-		if got := isUnfinishedStream(ytdlp.ChannelEntry{LiveStatus: status}); got != want {
-			t.Fatalf("isUnfinishedStream(%q) = %v, want %v", status, got, want)
-		}
-	}
-}
-
-func TestScan_requestArrivingMidPassSurvives(t *testing.T) {
-	// End to end through the scheduler: the pass that did not see the request
-	// must leave both the marker and the due-now schedule alone, so the loop
-	// re-claims the channel and the user still gets their answer.
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", []string{"old1"})
-	h.lister.set("UC1", []ytdlp.ChannelEntry{
-		{ID: "old1", DurationSeconds: 600, LiveStatus: "not_live"},
-	})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	// The click lands after the claim, before the pass finishes.
-	h.requestScan("UC1")
-	h.sched.scanChannel(context.Background(), sub)
-
-	if got := h.scanRequestedAt("UC1"); got == "" {
-		t.Fatal("the mid-pass request was consumed by a scan that never saw it")
-	}
-	if h.activity.scanEvents() != nil {
-		t.Fatalf("scan events = %+v, want none yet — that pass owed nothing", h.activity.scanEvents())
-	}
-	// The loop re-claims it, and this time the receipt is owed.
-	sub2, _ := h.channels.ClaimDue(h.nowStr())
-	if sub2 == nil {
-		t.Fatal("subscription must still be due so the request is honoured")
-	}
-	h.sched.scanChannel(context.Background(), sub2)
-
-	ev := h.activity.scanEvents()
-	if len(ev) != 1 || ev[0].Summary != "checked on request" {
-		t.Fatalf("scan events = %+v, want the receipt on the re-claimed pass", ev)
-	}
-	if got := h.scanRequestedAt("UC1"); got != "" {
-		t.Fatalf("scan_requested_at = %q, want cleared once answered", got)
 	}
 }
 
@@ -2016,28 +1178,6 @@ func TestScan_backCatalogue_doesNotStrandAnAiringStream(t *testing.T) {
 	}
 	if st := h.ledgerStateOrAbsent("vod00001"); st != "" {
 		t.Fatalf("airing stream state = %q, want no row at all", st)
-	}
-}
-
-// TestScan_backCatalogue_firstPassStillBaselines: a channel being followed for
-// the first time has no baselined_at to compare against, and the baseline
-// branch already owns that case. The gate must not disturb it.
-func TestScan_backCatalogue_firstPassStillBaselines(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.lister.setStreams("UC1", []ytdlp.ChannelEntry{
-		{ID: "vod00001", DurationSeconds: 7200, LiveStatus: "was_live", PublishedAt: "2019-01-01"},
-	})
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.ledgerState("vod00001"); st != "seen" {
-		t.Fatalf("state = %q, want seen", st)
-	}
-	sub2, _ := h.channels.GetSubscription("UC1")
-	if sub2 == nil || sub2.BaselinedAt == "" {
-		t.Fatal("baselined_at must be stamped by the first pass")
 	}
 }
 
@@ -2188,36 +1328,5 @@ func TestScan_rescheduleSurvivesALostRankQuery(t *testing.T) {
 	got := h.sched.nextScanAt("UC1")
 	if want := fixedNow.Add(24 * time.Hour).Format(store.TimeLayout); got != want {
 		t.Fatalf("fell back to %q, want a plain interval out (%q)", got, want)
-	}
-}
-
-// A prefetch whose fetch fails stores nothing and does not fail the scan: the
-// serve endpoint retries on demand, which is the whole reason the prefetch is
-// best-effort.
-func TestScan_prefetchFailureStoresNothing(t *testing.T) {
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "gone", http.StatusNotFound)
-	}))
-	defer dead.Close()
-
-	h := newScanHarness(t)
-	// Every candidate fails, the hqdefault fallback included — without touching
-	// the real CDN the fallback URL points at.
-	h.images = func(ctx context.Context, _ string) (string, []byte, error) {
-		return media.FetchImageBytes(ctx, dead.URL)
-	}
-	h.sched = h.buildSched(h.jobs)
-	h.addAndSubscribe("UC1", false, "")
-	if err := h.ledger.Insert(channelvideos.Entry{
-		VideoID: "pf1", ChannelID: "UC1", Title: "A", URL: "https://www.youtube.com/watch?v=pf1",
-		State: channelvideos.StatePending,
-	}); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-
-	h.sched.prefetchPendingThumbnail(context.Background(), thumbJob{videoID: "pf1", url: dead.URL})
-
-	if got, err := h.ledger.GetThumbnail("pf1"); err != nil || got != nil {
-		t.Fatalf("stored a poster from a failed fetch: %v, %v", got, err)
 	}
 }

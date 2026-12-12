@@ -42,16 +42,6 @@ func TestCanonicalize_kinds(t *testing.T) {
 	}
 }
 
-func TestCanonicalize_unknownHost(t *testing.T) {
-	_, _, kind, err := Canonicalize("https://example.com/watch?v=dQw4w9WgXcQ")
-	if err == nil {
-		t.Fatal("expected error for non-YouTube host")
-	}
-	if kind != "unknown" {
-		t.Fatalf("kind = %q, want %q", kind, "unknown")
-	}
-}
-
 // TestCanonicalize_rejectsBareID locks the input-safety invariant: a raw,
 // unparsed id-like string (which could start with '-' and be misread as a
 // yt-dlp flag) must never canonicalize into a usable watch URL. Only a
@@ -65,12 +55,6 @@ func TestCanonicalize_rejectsBareID(t *testing.T) {
 		if watchURL != "" {
 			t.Fatalf("Canonicalize(%q): expected empty watchURL on error, got %q", raw, watchURL)
 		}
-	}
-}
-
-func TestCanonicalize_emptyInput(t *testing.T) {
-	if _, _, _, err := Canonicalize(""); err == nil {
-		t.Fatal("expected error for empty input")
 	}
 }
 

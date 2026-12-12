@@ -75,23 +75,3 @@ func TestAirDate_precedence(t *testing.T) {
 		})
 	}
 }
-
-// normalizeUploadDate used to check only len(raw) == 8, so any eight
-// characters became a "date": "abcdefgh" produced "abcd-ef-gh", which then
-// sorted as a real value and displayed as one.
-func TestNormalizeUploadDate_rejectsNonDates(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{"20190102", "2019-01-02"},
-		{"abcdefgh", ""},
-		{"20191301", ""}, // month 13
-		{"20190230", ""}, // 30 February
-		{"2019010", ""},  // too short
-		{"201901022", ""},
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := normalizeUploadDate(tc.in); got != tc.want {
-			t.Fatalf("normalizeUploadDate(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}

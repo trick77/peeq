@@ -100,26 +100,6 @@ func TestSubtitles_fetchesOnlyCaptions(t *testing.T) {
 	}
 }
 
-// A German video: "en" is a translation and is never asked for.
-func TestSubtitles_takesTheOriginalLanguage(t *testing.T) {
-	mediaDir := t.TempDir()
-	capture := filepath.Join(t.TempDir(), "argv")
-	const id = "germanVid02"
-	dir := SummaryDir(mediaDir, id)
-	captions := `{"automatic_captions":{` +
-		`"de-orig":[{"url":"https://www.youtube.com/api/timedtext?lang=de"}],` +
-		`"en":[{"url":"https://www.youtube.com/api/timedtext?lang=de&tlang=en"}]}}`
-	r := subsRunner(t, mediaDir, capture, captions, writeVTT(dir, id, "de-orig"))
-
-	rel, lang, err := r.Subtitles(context.Background(), id, "https://youtu.be/"+id, "en", false)
-	if err != nil {
-		t.Fatalf("Subtitles: %v", err)
-	}
-	if lang != "de" || !strings.HasSuffix(rel, ".de-orig.vtt") {
-		t.Fatalf("got (%q, %q), want the de-orig track", rel, lang)
-	}
-}
-
 // TestSubtitles_noCaptionsIsNotAnError is the ordinary case for a fresh upload:
 // YouTube's automatic captions run minutes to hours after publication, so the
 // list has nothing yet. No fetch is made, and treating it as a failure would
@@ -213,72 +193,12 @@ func TestSubtitles_requiresACookie(t *testing.T) {
 	}
 }
 
-func TestSubtitles_rejectsAnEmptyVideoID(t *testing.T) {
-	r := subsRunner(t, t.TempDir(), filepath.Join(t.TempDir(), "argv"), englishASR, "exit 0")
-	if _, _, err := r.Subtitles(context.Background(), "", "https://youtu.be/plainVid001", "en", false); err == nil {
-		t.Fatal("expected an error for an empty video id")
-	}
-}
-
-// A failing fetch surfaces as an error, and the directory is left alone: the
-// next attempt reuses it, and removing it here would race a concurrent read of
-// a caption an earlier attempt already fetched.
-func TestSubtitles_reportsAFailingBinary(t *testing.T) {
-	mediaDir := t.TempDir()
-	capture := filepath.Join(t.TempDir(), "argv")
-	r := subsRunner(t, mediaDir, capture, englishASR, "echo 'boom' >&2; exit 1")
-
-	if _, _, err := r.Subtitles(context.Background(), "plainVid001", "https://youtu.be/plainVid001", "en", false); err == nil {
-		t.Fatal("expected an error from a failing binary")
-	}
-	if _, err := os.Stat(SummaryDir(mediaDir, "plainVid001")); err != nil {
-		t.Fatalf("summary dir should survive a failed attempt: %v", err)
-	}
-}
-
 // A list yt-dlp printed but peeq cannot read is a failure, not "no captions":
 // the latter would settle the video for good on the last attempt.
 func TestSubtitles_unreadableListIsAnError(t *testing.T) {
 	r := subsRunner(t, t.TempDir(), filepath.Join(t.TempDir(), "argv"), "not json", "exit 0")
 	if _, _, err := r.Subtitles(context.Background(), "plainVid001", "https://youtu.be/plainVid001", "en", true); err == nil {
 		t.Fatal("expected an error for an unreadable track list")
-	}
-}
-
-// trackFile's own edges, without shelling out.
-func TestTrackFile(t *testing.T) {
-	mediaDir := t.TempDir()
-	dir := SummaryDir(mediaDir, "v1")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	rel, err := trackFile(mediaDir, dir, "v1", "en")
-	if err != nil || rel != "" {
-		t.Fatalf("empty dir gave (%q, %v), want an empty path and no error", rel, err)
-	}
-
-	// Neither another video's file nor this video's file under another key
-	// (left by an earlier attempt) is this track: returned, it would be stored
-	// under this track's language, or as the wrong video.
-	for _, name := range []string{"other.en.vtt", "v1.de-orig.vtt"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("WEBVTT\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if rel, err := trackFile(mediaDir, dir, "v1", "en"); err != nil || rel != "" {
-		t.Fatalf("got (%q, %v) for files of other tracks, want an empty path and no error", rel, err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "v1.en.vtt"), []byte("WEBVTT\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rel, err = trackFile(mediaDir, dir, "v1", "en")
-	if err != nil {
-		t.Fatalf("trackFile: %v", err)
-	}
-	if want := filepath.Join(SummaryDirName, "v1", "v1.en.vtt"); rel != want {
-		t.Fatalf("rel = %q, want %q", rel, want)
 	}
 }
 

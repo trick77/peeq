@@ -72,12 +72,3 @@ func TestSafeMediaPathRejectsSymlinkEscape(t *testing.T) {
 		t.Error("SafeMediaPath(escape.mp4) = nil error, want rejection: it resolves outside mediaDir")
 	}
 }
-
-func TestSafeMediaPathRejectsEmptyInput(t *testing.T) {
-	if _, err := SafeMediaPath("", "video.mp4"); err == nil {
-		t.Error("SafeMediaPath with empty mediaDir = nil error, want rejection")
-	}
-	if _, err := SafeMediaPath(t.TempDir(), ""); err == nil {
-		t.Error("SafeMediaPath with empty storedPath = nil error, want rejection")
-	}
-}

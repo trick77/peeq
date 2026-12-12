@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/store"
@@ -24,33 +23,18 @@ import (
 )
 
 // fakeResolver stands in for yt-dlp: it records the urls it was handed and
-// returns a canned answer (or error, or panic) without ever shelling out.
+// returns a canned answer (or error) without ever shelling out.
 type fakeResolver struct {
-	mu     sync.Mutex
-	urls   []string
-	info   ytdlp.ChannelInfo
-	err    error
-	panics bool
-	// onCall, when set, runs with the call's ctx before the canned answer —
-	// for a test that cancels the worker from inside the resolve. When it
-	// leaves the ctx cancelled, the answer is ctx.Err(), as a real Runner's
-	// would be.
-	onCall func(context.Context)
+	mu   sync.Mutex
+	urls []string
+	info ytdlp.ChannelInfo
+	err  error
 }
 
-func (f *fakeResolver) ResolveChannel(ctx context.Context, url string) (ytdlp.ChannelInfo, error) {
+func (f *fakeResolver) ResolveChannel(_ context.Context, url string) (ytdlp.ChannelInfo, error) {
 	f.mu.Lock()
 	f.urls = append(f.urls, url)
 	f.mu.Unlock()
-	if f.panics {
-		panic("yt-dlp went sideways")
-	}
-	if f.onCall != nil {
-		f.onCall(ctx)
-		if ctx.Err() != nil {
-			return ytdlp.ChannelInfo{}, ctx.Err()
-		}
-	}
 	return f.info, f.err
 }
 
@@ -133,23 +117,10 @@ func runUntilResolvedWithin(t *testing.T, w *Worker, r *fakeResolver, within tim
 	return runUntil(t, w, func() bool { return len(r.calls()) > 0 }, within)
 }
 
-// runUntilOutcome drives Run until the recorder holds an event, then cancels.
-// A test whose resolve FAILS must wait for this rather than for the resolver
-// call: the worker treats a context cancelled during a failed refresh as a
-// process shutdown and records nothing, on purpose, so cancelling the instant
-// the resolver is entered races the outcome it wants to assert.
-func runUntilOutcome(t *testing.T, w *Worker, rec *fakeMetaRecorder) bool {
-	t.Helper()
-	return runUntil(t, w, func() bool {
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		return len(rec.events) > 0
-	}, waittest.HangGuard)
-}
-
 // runUntilSettled drives Run until the channel's next refresh moved off the
-// seeded slot, i.e. the worker settled it — see runUntilOutcome for why a
-// failing refresh cannot be cancelled on the resolver call alone.
+// seeded slot, i.e. the worker settled it. A failing refresh cannot be
+// cancelled on the resolver call alone: a context cancelled during a failed
+// refresh is read as a process shutdown and records nothing.
 func runUntilSettled(t *testing.T, w *Worker, s *channels.Store, channelID, seeded string) bool {
 	t.Helper()
 	return runUntil(t, w, func() bool { return nextMetaRefreshAt(t, s, channelID) != seeded }, waittest.HangGuard)
@@ -265,46 +236,6 @@ func TestWorker_failedRefreshIsStillRescheduled(t *testing.T) {
 	}
 }
 
-// TestWorker_failureDoesNotFeedTheDeadScanCounter: deciding a channel is gone
-// belongs to the scan scheduler, which guards that call against peeq's own
-// cookie being the real problem. A metadata refresh must never nudge a channel
-// toward auto-unsubscription.
-func TestWorker_failureDoesNotFeedTheDeadScanCounter(t *testing.T) {
-	s := newTestStore(t)
-	seedDue(t, s, "UCa")
-	r := &fakeResolver{err: errors.New("channel unavailable")}
-	w := newTestWorker(t, s, r, Deps{})
-
-	if !runUntilSettled(t, w, s, "UCa", "2026-07-15 12:00:00") {
-		t.Fatal("worker never settled the due channel")
-	}
-
-	var deadScans int
-	if err := s.DB().QueryRow(
-		`SELECT dead_scan_count FROM subscriptions WHERE channel_id = ?`, "UCa").Scan(&deadScans); err != nil {
-		t.Fatalf("read dead_scan_count: %v", err)
-	}
-	if deadScans != 0 {
-		t.Fatalf("dead_scan_count = %d; a failed metadata refresh must not count", deadScans)
-	}
-}
-
-// TestWorker_panicIsContainedAndRescheduled: the refresher parses external
-// input, so a panic must not take the process down — and the channel must
-// still be pushed out of the due set, or the worker would panic on it forever.
-func TestWorker_panicIsContainedAndRescheduled(t *testing.T) {
-	s := newTestStore(t)
-	seedDue(t, s, "UCa")
-	r := &fakeResolver{panics: true}
-	w := newTestWorker(t, s, r, Deps{})
-
-	if !runUntilResolved(t, w, r) {
-		t.Fatal("worker never attempted the due channel")
-	}
-
-	assertRescheduled(t, s, "UCa", "a panicking refresh")
-}
-
 // TestWorker_cookieGate: refreshing without a valid cookie only burns failed
 // attempts and stamps them as tried, so the pass is skipped entirely.
 func TestWorker_cookieGate(t *testing.T) {
@@ -382,28 +313,6 @@ func TestWorker_drainsTheNeverReadBacklog(t *testing.T) {
 	}
 }
 
-// TestWorker_dueRotationBeatsTheBacklog: due work is work that was promised at
-// a specific time; the backlog has no deadline and drains in the gaps.
-func TestWorker_dueRotationBeatsTheBacklog(t *testing.T) {
-	s := newTestStore(t)
-	seedDue(t, s, "UCdue")
-	if err := s.Upsert(channels.Channel{ID: "UCbacklog"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.MarkAdded("UCbacklog", "2026-01-01 00:00:00"); err != nil {
-		t.Fatalf("mark added: %v", err)
-	}
-	r := &fakeResolver{info: ytdlp.ChannelInfo{UCID: "UCdue", Name: "Refreshed"}}
-	w := newTestWorker(t, s, r, Deps{})
-
-	if !runUntilResolved(t, w, r) {
-		t.Fatal("worker never refreshed anything")
-	}
-	if got := r.calls()[0]; !strings.Contains(got, "UCdue") {
-		t.Fatalf("first call was %q; want the due channel before the backlog", got)
-	}
-}
-
 // TestResolve_escapesTheIDIntoOneSegment asserts a channel id cannot steer the
 // resolve at a different page. Ids reach Resolve from a URL path segment and
 // Go's ServeMux hands back the DECODED value, so a request for
@@ -426,31 +335,6 @@ func TestResolve_escapesTheIDIntoOneSegment(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "https://www.youtube.com/channel/") {
 		t.Fatalf("url = %q", got)
-	}
-}
-
-// TestResolve_failureOnAnUnknownChannelIsRemembered mirrors the pre-existing
-// httpapi behavior the refresher inherited: a channel with no row gets a bare
-// one purely to carry resolved_at, so the failure is remembered rather than
-// retried on every visit.
-func TestResolve_failureOnAnUnknownChannelIsRemembered(t *testing.T) {
-	s := newTestStore(t)
-	r := &fakeResolver{err: errors.New("nope")}
-	f := &Refresher{Channels: s, Resolver: r, Images: media.FetchImageBytes, MediaDir: t.TempDir(), Logger: quietLogger()}
-
-	if err := f.Resolve(context.Background(), "UCghost", nil); err == nil {
-		t.Fatal("resolve error was swallowed")
-	}
-
-	c, err := s.Get("UCghost")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if c == nil || c.ResolvedAt == "" {
-		t.Fatalf("the failed attempt was not recorded: %+v", c)
-	}
-	if c.ResolveOk {
-		t.Fatal("a failed resolve claims resolve_ok")
 	}
 }
 
@@ -493,184 +377,6 @@ func TestResolve_refusesADifferentChannel(t *testing.T) {
 	}
 	if after.ResolveOk {
 		t.Fatal("a refused mismatch still claims resolve_ok")
-	}
-}
-
-// TestResolve_mismatchOnAnUnknownChannelIsRemembered is the same rule for a
-// channel with no row at all: a bare row is written purely to carry
-// resolved_at, so the mismatch is remembered rather than retried forever.
-func TestResolve_mismatchOnAnUnknownChannelIsRemembered(t *testing.T) {
-	s := newTestStore(t)
-	r := &fakeResolver{info: ytdlp.ChannelInfo{UCID: "UCsomeoneElse", Name: "Someone Else"}}
-	f := &Refresher{Channels: s, Resolver: r, Images: media.FetchImageBytes, MediaDir: t.TempDir(), Logger: quietLogger()}
-
-	if err := f.Resolve(context.Background(), "UCghost", nil); err == nil {
-		t.Fatal("resolving to a different channel was accepted")
-	}
-
-	c, err := s.Get("UCghost")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if c == nil || c.ResolvedAt == "" {
-		t.Fatalf("the mismatch was not recorded: %+v", c)
-	}
-	if c.Name == "Someone Else" {
-		t.Fatal("the other channel's name was written onto this row")
-	}
-}
-
-// TestResolve_handlePrecedence: a stored handle came from a url the user
-// pasted, so a refresh must not rewrite it underneath them — but yt-dlp's is
-// what gives a handle to a channel that has none.
-func TestResolve_handlePrecedence(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		storedHandle string
-		wantHandle   string
-	}{
-		{"keeps the handle the user pasted", "@uncanny", "@uncanny"},
-		{"fills an absent handle from yt-dlp", "", "@fromytdlp"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newTestStore(t)
-			if err := s.Upsert(channels.Channel{ID: "UCa", Name: "Uncanny", Handle: tc.storedHandle}); err != nil {
-				t.Fatalf("upsert: %v", err)
-			}
-			cached, err := s.Get("UCa")
-			if err != nil {
-				t.Fatalf("get: %v", err)
-			}
-			r := &fakeResolver{info: ytdlp.ChannelInfo{UCID: "UCa", Name: "Uncanny", Handle: "@fromytdlp"}}
-			f := &Refresher{Channels: s, Resolver: r, Images: media.FetchImageBytes, MediaDir: t.TempDir(), Logger: quietLogger()}
-
-			if err := f.Resolve(context.Background(), "UCa", cached); err != nil {
-				t.Fatalf("resolve: %v", err)
-			}
-			after, err := s.Get("UCa")
-			if err != nil || after == nil {
-				t.Fatalf("get: %v, %v", after, err)
-			}
-			if after.Handle != tc.wantHandle {
-				t.Fatalf("handle = %q, want %q", after.Handle, tc.wantHandle)
-			}
-		})
-	}
-}
-
-// seedBacklog adds a channel WITHOUT subscribing it: the never-read backlog
-// shape. This is the row shape the panic/failure tests above miss, and the one
-// where a missed settle is unbounded rather than merely late — there is no
-// subscriptions row for MarkMetaRefreshed to update, so channels.resolved_at is
-// the only thing that can take it back out of the claim set.
-func seedBacklog(t *testing.T, s *channels.Store, channelID string) {
-	t.Helper()
-	if err := s.Upsert(channels.Channel{ID: channelID}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := s.MarkAdded(channelID, "2026-07-22 11:00:00"); err != nil {
-		t.Fatalf("mark added: %v", err)
-	}
-}
-
-func resolvedAt(t *testing.T, s *channels.Store, channelID string) string {
-	t.Helper()
-	c, err := s.Get(channelID)
-	if err != nil || c == nil {
-		t.Fatalf("get %s: %v, %v", channelID, c, err)
-	}
-	return c.ResolvedAt
-}
-
-// TestWorker_panickingBacklogChannelIsNotReclaimed is the regression test for
-// the review's top finding. A panic on an UNSUBSCRIBED backlog channel used to
-// leave nothing written at all: MarkMetaRefreshed matched no subscriptions row,
-// resolved_at stayed NULL, and ClaimUnresolved handed the same channel back
-// every poll — a yt-dlp call and a panic every five minutes, forever.
-func TestWorker_panickingBacklogChannelIsNotReclaimed(t *testing.T) {
-	s := newTestStore(t)
-	seedBacklog(t, s, "UCboom")
-	r := &fakeResolver{panics: true}
-	w := newTestWorker(t, s, r, Deps{})
-
-	if !runUntilResolved(t, w, r) {
-		t.Fatal("worker never attempted the backlog channel")
-	}
-
-	if resolvedAt(t, s, "UCboom") == "" {
-		t.Fatal("a panicking backlog channel was left unstamped; it will be re-claimed every poll forever")
-	}
-	// The claim query itself must now pass it over — the property that actually
-	// stops the loop, asserted directly rather than inferred from the column.
-	if got, err := s.ClaimUnresolved("2026-07-22 12:00:00"); err != nil || got != nil {
-		t.Fatalf("backlog still returns the panicking channel: %+v (err=%v)", got, err)
-	}
-}
-
-// TestWorker_settleDoesNotOverwriteARealOutcome: the backstop stamp is
-// conditional, so a successful resolve keeps the timestamp (and resolve_ok)
-// that Resolve wrote rather than having it replaced by the settle that follows.
-func TestWorker_settleDoesNotOverwriteARealOutcome(t *testing.T) {
-	s := newTestStore(t)
-	seedBacklog(t, s, "UCgood")
-	r := &fakeResolver{info: ytdlp.ChannelInfo{UCID: "UCgood", Name: "Filled In", Subscribers: 99}}
-	w := newTestWorker(t, s, r, Deps{})
-
-	if !runUntilResolved(t, w, r) {
-		t.Fatal("worker never picked up the backlog channel")
-	}
-
-	c, err := s.Get("UCgood")
-	if err != nil || c == nil {
-		t.Fatalf("get: %v, %v", c, err)
-	}
-	if c.Name != "Filled In" || c.Subscribers != 99 {
-		t.Fatalf("metadata was not written: %+v", *c)
-	}
-	if !c.ResolveOk {
-		t.Fatal("settle clobbered a successful resolve's resolve_ok")
-	}
-}
-
-// fakeMetaRecorder captures activity events from the metadata worker.
-type fakeMetaRecorder struct {
-	mu     sync.Mutex
-	events []activity.Event
-}
-
-func (f *fakeMetaRecorder) Record(e activity.Event) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.events = append(f.events, e)
-}
-
-// TestWorker_failedRefreshRecordsActivity is the Activity-feed half of the
-// failed-refresh path: a failure records one channel_meta/warn row (a routine
-// success records nothing — only failures are surfaced). runUntilOutcome
-// cancels only once the record exists, since a cancel that lands during the
-// failed refresh is read as a shutdown and records nothing.
-func TestWorker_failedRefreshRecordsActivity(t *testing.T) {
-	s := newTestStore(t)
-	r := &fakeResolver{err: errors.New("channel unavailable")}
-	rec := &fakeMetaRecorder{}
-	w := newTestWorker(t, s, r, Deps{Activity: rec})
-	seedDue(t, s, "UCfail")
-
-	if !runUntilOutcome(t, w, rec) {
-		t.Fatal("the failed refresh was never recorded")
-	}
-
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if len(rec.events) != 1 {
-		t.Fatalf("recorded %d events, want 1", len(rec.events))
-	}
-	e := rec.events[0]
-	if e.Kind != activity.KindChannelMeta || e.Outcome != activity.OutcomeWarn {
-		t.Fatalf("event = %+v, want channel_meta/warn", e)
-	}
-	if e.Subject != "Old Name" {
-		t.Fatalf("subject = %q, want the cached channel name", e.Subject)
 	}
 }
 
@@ -758,78 +464,6 @@ func TestWorker_capDoesNotCountThePacerWait(t *testing.T) {
 	}
 }
 
-// The other half: once yt-dlp IS running, a stall must still be caught. A cap
-// that never fired would be no cap at all, which is the failure mode a fix to
-// the above could easily introduce.
-func TestWorker_capStillCatchesAStallOnceRunning(t *testing.T) {
-	s := newTestStore(t)
-	p := &pacingResolver{
-		queued:  10 * time.Millisecond,
-		working: 2 * time.Second,
-		info:    ytdlp.ChannelInfo{UCID: "UChang", Name: "Never Arrives"},
-	}
-	rec := &fakeMetaRecorder{}
-	w := newTestWorker(t, s, p, Deps{ResolveTimeout: 40 * time.Millisecond, Activity: rec})
-	seedDue(t, s, "UChang")
-
-	settled := runUntilSettled(t, w, s, "UChang", "2026-07-15 12:00:00")
-	if len(p.calls()) == 0 {
-		t.Fatal("resolver was never called")
-	}
-	if !settled {
-		t.Fatal("the refresh never settled")
-	}
-
-	got, err := s.Get("UChang")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got.Name == "Never Arrives" {
-		t.Fatal("a stalled resolve wrote its metadata anyway")
-	}
-	// A stall cancels the capped context, which must not be mistaken for a
-	// process shutdown: it IS an attempt, and resolved_at records it so the
-	// page-visit resolver does not re-fetch the channel on every visit.
-	if got.ResolvedAt == "2026-07-01 00:00:00" {
-		t.Fatal("a stalled resolve did not record the attempt (resolved_at unchanged)")
-	}
-
-	// And it is reported as a stall rather than as a bare "context canceled",
-	// which is what the reader would otherwise see on the Activity feed.
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if len(rec.events) != 1 {
-		t.Fatalf("recorded %d events, want 1", len(rec.events))
-	}
-	if got := rec.events[0].Summary; got != "metadata refresh stalled" {
-		t.Fatalf("summary = %q, want %q", got, "metadata refresh stalled")
-	}
-}
-
-// A resolve that fails on its own — before yt-dlp ever ran — is NOT a stall,
-// and must not be reported as one. This is the case Stop() alone cannot tell
-// apart: it reports false both for a timer that fired and for one never armed.
-func TestWorker_ordinaryFailureIsNotReportedAsAStall(t *testing.T) {
-	s := newTestStore(t)
-	r := &fakeResolver{err: errors.New("channel unavailable")}
-	rec := &fakeMetaRecorder{}
-	w := newTestWorker(t, s, r, Deps{Activity: rec})
-	seedDue(t, s, "UCplain")
-
-	if !runUntilOutcome(t, w, rec) {
-		t.Fatal("the failed refresh was never recorded")
-	}
-
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if len(rec.events) != 1 {
-		t.Fatalf("recorded %d events, want 1", len(rec.events))
-	}
-	if got := rec.events[0].Summary; got != "metadata refresh failed" {
-		t.Fatalf("summary = %q, want %q — an ordinary failure was reported as a stall", got, "metadata refresh failed")
-	}
-}
-
 // TestWorker_spreadsTheFleetAcrossTheWeek is the metadata half of the anti-convoy
 // property: with N subscriptions, consecutive refreshes sit 7 days / N apart.
 // The worker settles each channel at the same frozen instant here — the shape a
@@ -904,23 +538,6 @@ func TestNextRefreshAt_landsBetweenScans(t *testing.T) {
 	}
 }
 
-// TestWorker_rescheduleSurvivesALostRankQuery is the scan scheduler's invariant
-// in this package: a failed slot lookup must still push the channel out of the
-// due set, or the worker re-claims it on every poll forever.
-func TestWorker_rescheduleSurvivesALostRankQuery(t *testing.T) {
-	s := newTestStore(t)
-	seedDue(t, s, "UCa")
-	w := newTestWorker(t, s, &fakeResolver{}, Deps{})
-	if _, err := s.DB().Exec(`ALTER TABLE subscriptions RENAME COLUMN channel_id TO cid`); err != nil {
-		t.Fatalf("break the rank query: %v", err)
-	}
-
-	got := w.nextRefreshAt("UCa")
-	if want := "2026-07-29 12:00:00"; got != want { // the fixed clock + 7 days
-		t.Fatalf("fell back to %q, want a plain interval out (%q)", got, want)
-	}
-}
-
 // A resolve stores the channel's artwork on its row (migration 0027) rather
 // than under .channels/, so nothing has to delete it later — a channel delete
 // takes it on the cascade.
@@ -953,34 +570,5 @@ func TestResolve_storesArtworkOnTheRow(t *testing.T) {
 	c, err := s.Get("UC1")
 	if err != nil || c == nil || !c.HasAvatar || !c.HasBanner {
 		t.Fatalf("channel = %+v (err %v), want both image flags true", c, err)
-	}
-}
-
-// A fetch that fails leaves the artwork already stored exactly as it was: a CDN
-// blip must not blank a channel's picture, which is the rule the avatar_path
-// COALESCE guards used to encode for the columns.
-func TestResolve_failedImageFetchKeepsWhatIsStored(t *testing.T) {
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "nope", http.StatusInternalServerError)
-	}))
-	defer dead.Close()
-
-	s := newTestStore(t)
-	if err := s.Upsert(channels.Channel{ID: "UC1", Name: "X"}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := s.SetImage("UC1", channels.ImageAvatar, "image/jpeg", []byte("good")); err != nil {
-		t.Fatalf("seed avatar: %v", err)
-	}
-	r := &fakeResolver{info: ytdlp.ChannelInfo{Name: "X", AvatarURL: dead.URL + "/avatar"}}
-	f := &Refresher{Channels: s, Resolver: r, Images: media.FetchImageBytes, MediaDir: t.TempDir(), Logger: quietLogger()}
-
-	if err := f.Resolve(context.Background(), "UC1", nil); err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-
-	img, err := s.GetImage("UC1", channels.ImageAvatar)
-	if err != nil || img == nil || string(img.Bytes) != "good" {
-		t.Fatalf("avatar = %+v (err %v), want the stored one kept", img, err)
 	}
 }

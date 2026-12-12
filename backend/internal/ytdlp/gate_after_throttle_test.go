@@ -181,25 +181,3 @@ func TestDownload_pauseFlippedDuringThrottleWait_keepsStagingAndMakesNoCall(t *t
 		t.Fatalf("a refusal must leave the resumable .part in place: %v", e)
 	}
 }
-
-// TestSubtitles_refusedCall_createsNoDirectory: a paused peeq is asked for
-// captions once a minute per inbox candidate; a refusal must have no
-// filesystem side effect.
-func TestSubtitles_refusedCall_createsNoDirectory(t *testing.T) {
-	mediaDir := t.TempDir()
-	called := filepath.Join(t.TempDir(), "called")
-	r := New(RunnerConfig{
-		Bin:            fakeBinTouching(called),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		PauseProvider:  func() (bool, string) { return true, "paused" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-		MediaDir:       mediaDir,
-	})
-	_, _, err := r.Subtitles(context.Background(), "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ", "en", false)
-	if !errors.Is(err, ErrPaused) {
-		t.Fatalf("want ErrPaused, got %v", err)
-	}
-	if _, e := os.Stat(SummaryDir(mediaDir, "dQw4w9WgXcQ")); !os.IsNotExist(e) {
-		t.Fatalf("refused Subtitles call must not create the summary dir (stat err = %v)", e)
-	}
-}

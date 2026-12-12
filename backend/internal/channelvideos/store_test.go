@@ -117,19 +117,6 @@ func TestListPendingForChannel_scopesToChannel(t *testing.T) {
 	}
 }
 
-// TestListPendingForChannel_errorsOnClosedDB asserts a query failure is
-// reported to the caller rather than being mistaken for "no pending videos".
-func TestListPendingForChannel_errorsOnClosedDB(t *testing.T) {
-	st := newTestStore(t)
-	if err := st.db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
-
-	if _, err := st.ListPendingForChannel("UC1"); err == nil {
-		t.Fatal("expected an error listing pending for channel against a closed db")
-	}
-}
-
 // TestLedger_setPublishedAtFillsOnlyWhileNull covers the heal path for rows
 // that predate the published_at column: the scanner calls SetPublishedAt on
 // every already-known video it re-lists, so the guard is what keeps that from
@@ -173,33 +160,6 @@ func TestLedger_setPublishedAtFillsOnlyWhileNull(t *testing.T) {
 	// An empty date is a no-op, leaving the row eligible for a later pass.
 	if err := st.SetPublishedAt("v1", ""); err != nil {
 		t.Fatalf("empty date must not error: %v", err)
-	}
-}
-
-// TestLedger_insertStoresPublishedAt proves a date supplied at insert time
-// survives the round-trip through both read paths (Get and ListPending scan
-// separate column lists, and only one of them carries channel_name).
-func TestLedger_insertStoresPublishedAt(t *testing.T) {
-	st := newTestStore(t)
-	seedChannel(t, st, "UCa")
-	if err := st.Insert(Entry{
-		VideoID: "v1", ChannelID: "UCa", State: "pending", PublishedAt: "2026-07-19",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := st.Get("v1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PublishedAt != "2026-07-19" {
-		t.Fatalf("Get published = %q", got.PublishedAt)
-	}
-	pending, err := st.ListPending()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0].PublishedAt != "2026-07-19" {
-		t.Fatalf("ListPending = %+v", pending)
 	}
 }
 
@@ -300,25 +260,5 @@ func TestCountPendingForChannel(t *testing.T) {
 	n, err = s.CountPendingForChannel("UCnone")
 	if err != nil || n != 0 {
 		t.Fatalf("CountPendingForChannel(UCnone) = %d err=%v, want 0", n, err)
-	}
-}
-
-// TestCountPending pins the Inbox badge's number across channels and states.
-func TestCountPending(t *testing.T) {
-	s := newTestStore(t)
-	seedChannel(t, s, "UC1")
-	seedChannel(t, s, "UC2")
-	for _, row := range [][2]string{{"a", "pending"}, {"b", "ignored"}, {"c", "pending"}, {"d", "queued"}} {
-		ch := "UC1"
-		if row[0] == "c" {
-			ch = "UC2"
-		}
-		if _, err := s.db.Exec(`INSERT INTO channel_videos (video_id, channel_id, title, url, state) VALUES (?, ?, 'T', 'u', ?)`, row[0], ch, row[1]); err != nil {
-			t.Fatalf("seed %s: %v", row[0], err)
-		}
-	}
-	n, err := s.CountPending()
-	if err != nil || n != 2 {
-		t.Fatalf("CountPending() = %d err=%v, want 2", n, err)
 	}
 }

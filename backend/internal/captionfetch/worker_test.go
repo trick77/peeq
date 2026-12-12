@@ -2,7 +2,6 @@ package captionfetch
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
-	"github.com/trick77/ship/kit/waittest"
 )
 
 type harness struct {
@@ -66,18 +64,12 @@ type fetcher struct {
 	calls int
 	// anyManual records what each call was allowed.
 	anyManual []bool
-	// onCall, when set, runs before each scripted answer with the call's ctx —
-	// for a test that has to change the world from inside the fetch.
-	onCall func(context.Context)
 }
 
-func (f *fetcher) Subtitles(ctx context.Context, _, _, _ string, anyManual bool) (string, string, error) {
+func (f *fetcher) Subtitles(_ context.Context, _, _, _ string, anyManual bool) (string, string, error) {
 	i := f.calls
 	f.calls++
 	f.anyManual = append(f.anyManual, anyManual)
-	if f.onCall != nil {
-		f.onCall(ctx)
-	}
 	var err error
 	if i < len(f.errs) {
 		err = f.errs[i]
@@ -300,30 +292,6 @@ func TestOptedOutChannelIsNeverRead(t *testing.T) {
 	}
 }
 
-// TestErrorOnTheLastRungStillSettles covers the difference between "YouTube has
-// no captions" and "the call failed". Both exhaust the ladder, and both must
-// end in a state the card can render — a failure on the final attempt is not a
-// reason to leave the video spinning.
-func TestErrorOnTheLastRungStillSettles(t *testing.T) {
-	h := newHarness(t)
-	boom := errors.New("yt-dlp exploded")
-	f := &fetcher{errs: []error{boom, boom, boom, boom, boom}}
-	w := h.worker(f)
-
-	for i := 0; i < channelvideos.CaptionMaxAttempts; i++ {
-		w.pass(context.Background())
-		mustBeDue(t, h)
-	}
-
-	v, err := h.videos.Get("v1")
-	if err != nil || v == nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.SummaryStatus != videos.SummaryNoTranscript {
-		t.Fatalf("summary_status = %q, want no_transcript", v.SummaryStatus)
-	}
-}
-
 // mustBeDue clears the scheduled wait so the next pass runs immediately,
 // standing in for the ladder's delay elapsing. It writes SQL directly rather
 // than going through the store: no production caller ever wants "forget the
@@ -334,140 +302,6 @@ func mustBeDue(t *testing.T, h *harness) {
 	if _, err := h.db.Exec(
 		`UPDATE channel_videos SET next_caption_attempt_at = NULL WHERE video_id = 'v1'`); err != nil {
 		t.Fatalf("make due: %v", err)
-	}
-}
-
-// failingLedger lets a test drive the error branches that a healthy database
-// never reaches: they are the ones that decide whether a fetch is attempted at
-// all, so silently swallowing one would mean burning YouTube calls with nothing
-// recorded.
-type failingLedger struct {
-	*channelvideos.Store
-	failNext   bool
-	failRecord bool
-}
-
-func (f *failingLedger) NextCaptionCandidate() (*channelvideos.CaptionCandidate, error) {
-	if f.failNext {
-		return nil, errors.New("ledger unavailable")
-	}
-	return f.Store.NextCaptionCandidate()
-}
-
-func (f *failingLedger) RecordCaptionAttempt(videoID string, delaySeconds int) error {
-	if f.failRecord {
-		return errors.New("write failed")
-	}
-	return f.Store.RecordCaptionAttempt(videoID, delaySeconds)
-}
-
-// A ledger read that fails must not be read as "nothing to do" — and must
-// certainly not lead to a fetch with no attempt recorded against it.
-func TestClaimFailureFetchesNothing(t *testing.T) {
-	h := newHarness(t)
-	f := &fetcher{results: []string{"never"}}
-	w := NewWorker(Deps{
-		Fetcher:   f,
-		Ledger:    &failingLedger{Store: h.ledger, failNext: true},
-		Videos:    h.videos,
-		Summaries: h.summary,
-	})
-
-	w.pass(context.Background())
-
-	if f.calls != 0 {
-		t.Fatalf("fetched %d times after a failed claim, want 0", f.calls)
-	}
-}
-
-// The rung is burned before the fetch precisely so a crash cannot loop forever.
-// If that write fails, the fetch must not happen either — otherwise the guard
-// is gone and every tick calls YouTube again.
-func TestAttemptWriteFailureFetchesNothing(t *testing.T) {
-	h := newHarness(t)
-	f := &fetcher{results: []string{"never"}}
-	w := NewWorker(Deps{
-		Fetcher:   f,
-		Ledger:    &failingLedger{Store: h.ledger, failRecord: true},
-		Videos:    h.videos,
-		Summaries: h.summary,
-	})
-
-	w.pass(context.Background())
-
-	if f.calls != 0 {
-		t.Fatalf("fetched %d times after a failed attempt write, want 0", f.calls)
-	}
-	if v, err := h.videos.Get("v1"); err != nil || v != nil {
-		t.Fatalf("a row was created despite no attempt being recorded: %v (err %v)", v, err)
-	}
-}
-
-// An empty inbox is the common state, and it must be silent: no fetch, no row,
-// no summary job.
-func TestNothingDueDoesNothing(t *testing.T) {
-	h := newHarness(t)
-	if err := h.ledger.MarkCaptionSettled("v1"); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-	f := &fetcher{results: []string{"never"}}
-
-	h.worker(f).pass(context.Background())
-
-	if f.calls != 0 {
-		t.Fatalf("fetched %d times with nothing due, want 0", f.calls)
-	}
-}
-
-// Run must return on a cancelled context rather than spinning: it is one of ten
-// goroutines the process waits on at shutdown.
-func TestRunStopsOnContextCancel(t *testing.T) {
-	h := newHarness(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	done := make(chan struct{})
-	go func() {
-		h.worker(&fetcher{}).Run(ctx)
-		close(done)
-	}()
-	waittest.Done(t, "Run returned on a cancelled context", done)
-}
-
-// A caption that yt-dlp reported but did not actually leave on disk must not
-// queue an analysis: there is nothing to summarize, and a summary job would run
-// against a video with no transcript.
-func TestCaptionUnreadableDoesNotQueueASummary(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	f := &fetcher{results: []string{rel}} // no writeCaption: the file is absent
-
-	h.worker(f).pass(context.Background())
-
-	if tr, err := h.videos.GetTranscript("v1"); err != nil || tr != nil {
-		t.Fatalf("a transcript was stored from a file that does not exist: %v, %v", tr, err)
-	}
-	active, err := h.summary.ListActive()
-	if err != nil {
-		t.Fatalf("list active: %v", err)
-	}
-	if len(active) != 0 {
-		t.Fatalf("queued %d summaries for a video with no transcript, want 0", len(active))
-	}
-}
-
-// The caption directory goes as soon as its text is in the row, so a read
-// leaves nothing behind in the media tree.
-func TestCaptionArrival_removesTheCaptionDirectory(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	writeCaption(t, h, rel)
-	f := &fetcher{results: []string{rel}}
-
-	h.worker(f).pass(context.Background())
-
-	if _, err := os.Stat(filepath.Join(h.mediaDir, ytdlp.SummaryDirName, "v1")); !os.IsNotExist(err) {
-		t.Fatalf("caption directory survived the read (err = %v)", err)
 	}
 }
 

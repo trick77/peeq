@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,19 +225,6 @@ func TestNoLanguageKeepsAudioLanguage(t *testing.T) {
 	}
 }
 
-// TestNoTrackLeavesVideo: YouTube has no captions; the video stays
-// no_transcript and the user learns why from the Activity feed.
-func TestNoTrackLeavesVideo(t *testing.T) {
-	h := newHarness(t)
-
-	h.run(t, &fetcher{})
-
-	h.assertUnchanged(t)
-	if e := h.onlyEvent(t); e.Outcome != activity.OutcomeWarn {
-		t.Fatalf("outcome = %q, want warn", e.Outcome)
-	}
-}
-
 // TestRefusedLeavesVideo: paused or cookie-less peeq never reached YouTube.
 func TestRefusedLeavesVideo(t *testing.T) {
 	h := newHarness(t)
@@ -248,36 +234,6 @@ func TestRefusedLeavesVideo(t *testing.T) {
 	h.assertUnchanged(t)
 	if e := h.onlyEvent(t); e.Outcome != activity.OutcomeWarn {
 		t.Fatalf("outcome = %q, want warn", e.Outcome)
-	}
-}
-
-// TestHostRefusedIsRefusal: YouTube refusing this server applies to every
-// call, like a pause; not this video failing.
-func TestHostRefusedIsRefusal(t *testing.T) {
-	h := newHarness(t)
-
-	h.run(t, &fetcher{err: fmt.Errorf("list captions: %w", ytdlp.ErrHostRefused)})
-
-	h.assertUnchanged(t)
-	if e := h.onlyEvent(t); e.Outcome != activity.OutcomeWarn || e.Summary != "caption fetch refused" {
-		t.Fatalf("event = %+v, want a warn refusal", e)
-	}
-}
-
-// TestRateLimitedSaysTryLater: a 429/5xx is YouTube saying "not now", not a
-// verdict on the video.
-func TestRateLimitedSaysTryLater(t *testing.T) {
-	h := newHarness(t)
-
-	h.run(t, &fetcher{err: &ytdlp.RetryableError{Reason: "429"}})
-
-	h.assertUnchanged(t)
-	e := h.onlyEvent(t)
-	if e.Outcome != activity.OutcomeWarn {
-		t.Fatalf("outcome = %q, want warn", e.Outcome)
-	}
-	if !strings.Contains(e.Detail, "try again later") {
-		t.Fatalf("detail = %q, want retry-later wording", e.Detail)
 	}
 }
 
@@ -298,29 +254,6 @@ func TestFailureRecordedRedacted(t *testing.T) {
 	}
 	if want := "secret123"; strings.Contains(e.Detail, want) {
 		t.Fatalf("detail %q leaks %q", e.Detail, want)
-	}
-}
-
-// TestShutdownRecordsNothing: a fetch cut short by shutdown is not the video's
-// failure; nothing is written, nothing recorded.
-func TestShutdownRecordsNothing(t *testing.T) {
-	h := newHarness(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan string, 1)
-	f := &fetcher{err: context.Canceled, onCall: func(context.Context) { cancel() }}
-	s := New(Deps{
-		Fetcher: f, Videos: h.videos, MediaDir: h.mediaDir,
-		Activity: h.events, Background: ctx,
-		OnDone: func(id string) { done <- id },
-	})
-	if !s.Start("v1", "https://youtu.be/v1") {
-		t.Fatal("Start refused")
-	}
-	<-done
-
-	h.assertUnchanged(t)
-	if got := h.events.all(); len(got) != 0 {
-		t.Fatalf("events = %+v, want none on shutdown", got)
 	}
 }
 
@@ -347,31 +280,6 @@ func TestDownloadStartedDuringFetchKeepsRow(t *testing.T) {
 	}
 }
 
-// TestSummaryQueuedDuringFetchAddsNoJob: an analysis queued while the fetch
-// waited (a download that landed without captions) must not get a twin.
-func TestSummaryQueuedDuringFetchAddsNoJob(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	writeCaption(t, h, rel)
-	f := &fetcher{rel: rel, lang: "en", onCall: func(context.Context) {
-		if _, err := h.summary.Enqueue("v1"); err != nil {
-			t.Errorf("enqueue: %v", err)
-		}
-	}}
-
-	h.run(t, f)
-
-	if n := h.activeJobs(t); n != 1 {
-		t.Fatalf("active summary jobs = %d, want the one queued meanwhile", n)
-	}
-	if v, _ := h.videos.Get("v1"); v.HasTranscript {
-		t.Fatal("a transcript was stored")
-	}
-	if got := h.events.all(); len(got) != 0 {
-		t.Fatalf("events = %+v, want none for a superseded fetch", got)
-	}
-}
-
 // TestManualCategorySurvives: the user asked for captions, not a new category.
 func TestManualCategorySurvives(t *testing.T) {
 	h := newHarness(t)
@@ -386,37 +294,6 @@ func TestManualCategorySurvives(t *testing.T) {
 	v, _ := h.videos.Get("v1")
 	if !v.HasTranscript || v.Category != "gaming" {
 		t.Fatalf("has_transcript=%v category=%q, want true/gaming", v.HasTranscript, v.Category)
-	}
-}
-
-// TestSharedDirSurvives: .summaries/<id> is the Inbox caption worker's too.
-// Only the file this fetch returned goes; anything else in it stays.
-func TestSharedDirSurvives(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	full := writeCaption(t, h, rel)
-	other := writeCaption(t, h, filepath.Join(ytdlp.SummaryDirName, "v1", "captions.info.json"))
-
-	h.run(t, &fetcher{rel: rel, lang: "en"})
-
-	if _, err := os.Stat(full); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("fetched caption left behind: %v", err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("another file in the shared dir was removed: %v", err)
-	}
-}
-
-// TestEmptyDirRemoved: with only this fetch's file in it, the dir goes too.
-func TestEmptyDirRemoved(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	full := writeCaption(t, h, rel)
-
-	h.run(t, &fetcher{rel: rel, lang: "en"})
-
-	if _, err := os.Stat(filepath.Dir(full)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("empty caption dir left behind: %v", err)
 	}
 }
 

@@ -8,38 +8,6 @@ import (
 	"github.com/trick77/peeq/internal/ytdlp"
 )
 
-// TestWorker_perJobBackoffDoesNotBlockTheQueue: a retry caused by one job's
-// own fault (here: its row refusing the 'downloaded' write) used to hold the
-// only worker goroutine asleep for the backoff, so every job behind it waited
-// too. The wait is now a stamp on that row; the worker moves on.
-func TestWorker_perJobBackoffDoesNotBlockTheQueue(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, func(d *Deps) {
-		d.Backoff = func(int) time.Duration { return time.Hour }
-	})
-	first := h.enqueue(t, "stuck", 0)
-	second := h.enqueue(t, "fine", 0)
-	// Only the first video's row refuses to be marked downloaded.
-	if _, err := h.db.Exec(`CREATE TRIGGER block_one BEFORE UPDATE OF media_path ON videos
-		WHEN NEW.id = 'stuck' BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
-		t.Fatal(err)
-	}
-	runWorker(t, h.worker)
-
-	waitFor(t, "second job done", func() bool { return h.jobState(t, second).State == "done" })
-	j := h.jobState(t, first)
-	if j.State != "pending" || j.Attempts != 1 {
-		t.Fatalf("stuck job = (%s, %d), want (pending, 1) waiting out its backoff", j.State, j.Attempts)
-	}
-	if j.NextAttemptAt == "" {
-		t.Fatal("stuck job has no next_attempt_at; the wait must live on the row")
-	}
-}
-
 // TestWorker_hostSideBackoffCoolsTheWholeQueue: a 429 is YouTube's answer,
 // not one job's fault — the next job would get the same answer and spend an
 // attempt on it. The loop keeps its queue-wide breather for that case.

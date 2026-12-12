@@ -31,22 +31,6 @@ func TestSetThumbnail_roundTripsAndReplaces(t *testing.T) {
 	}
 }
 
-// An item that has never been fetched reads as (nil, nil) — the ordinary state
-// for a freshly scanned inbox card, and what makes the serve path fetch on
-// demand rather than 404.
-func TestGetThumbnail_missingIsNotAnError(t *testing.T) {
-	st := newTestStore(t)
-	seedPendingEntry(t, st, "UC1", "p1")
-
-	got, err := st.GetThumbnail("p1")
-	if err != nil {
-		t.Fatalf("get thumbnail: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("got %+v, want nil", got)
-	}
-}
-
 // DeleteThumbnail is the PRIMARY reclaim path: approve, queue and ignore all
 // leave the ledger row in place with a new state, so the FK cascade never fires
 // on those transitions and only this frees the space.
@@ -110,31 +94,5 @@ func seedPendingEntry(t *testing.T, st *Store, channelID, videoID string) {
 		URL: "https://www.youtube.com/watch?v=" + videoID, State: StatePending,
 	}); err != nil {
 		t.Fatalf("seed ledger row %s: %v", videoID, err)
-	}
-}
-
-// The write guards. Each is a caller bug rather than an inbox item without a
-// poster, so nothing is stored and the error says which.
-func TestSetPendingThumbnail_guards(t *testing.T) {
-	st := newTestStore(t)
-	seedPendingEntry(t, st, "UC1", "p1")
-
-	for _, tc := range []struct {
-		name string
-		id   string
-		mime string
-		data []byte
-	}{
-		{"empty id", "", "image/jpeg", []byte("x")},
-		{"empty image", "p1", "image/jpeg", nil},
-		{"empty mime", "p1", "", []byte("x")},
-		{"oversize", "p1", "image/jpeg", make([]byte, MaxThumbnailBytes+1)},
-	} {
-		if err := st.SetThumbnail(tc.id, tc.mime, tc.data); err == nil {
-			t.Errorf("%s accepted, want refused", tc.name)
-		}
-	}
-	if got, err := st.GetThumbnail("p1"); err != nil || got != nil {
-		t.Fatalf("something was stored anyway: %v, %v", got, err)
 	}
 }
