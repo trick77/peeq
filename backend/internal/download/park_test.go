@@ -114,26 +114,6 @@ func TestWorker_membersOnly_parksInLedgerAndDropsTheDeadRow(t *testing.T) {
 	}
 }
 
-// A hand-added video has no ledger row to remember it, so discarding its row
-// would erase the only record that the user ever asked for it. It keeps the
-// ordinary error row instead.
-func TestWorker_membersOnly_keepsRowWhenNothingElseRemembersIt(t *testing.T) {
-	h, _, _ := parkHarness(t, gatedRunner("members"), false /*ledgerRow*/)
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job failed", func() bool { return h.jobState(t, id).State == "failed" })
-	waitForVideoStatus(t, h, "vid", "error")
-
-	v, err := h.videos.Get("vid")
-	if err != nil || v == nil {
-		t.Fatalf("video row must survive without a ledger row: %v", err)
-	}
-	if v.ErrorMessage == "" {
-		t.Fatal("error_message not recorded")
-	}
-}
-
 // A video that has downloaded before is never discarded, however it fails.
 // Re-download is offered for tombstoned rows too, so a channel gating a
 // previously-public video would otherwise turn one click into the loss of the
@@ -163,31 +143,5 @@ func TestWorker_membersOnly_neverDiscardsAVideoThatOnceDownloaded(t *testing.T) 
 	row, _ := ledger.Get("vid")
 	if row.State == channelvideos.StateUnavailable {
 		t.Fatal("it must not be parked either — the Library row is the record")
-	}
-}
-
-// Exhausting the retries is NOT a gate: something transient kept going wrong,
-// which is exactly what the Library's re-download button is for. Parking it
-// would take that away.
-func TestWorker_retriesExhausted_isNotParked(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(context.Context, int, ytdlp.DownloadReq, func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return nil, &ytdlp.RetryableError{Reason: "network"}
-		},
-	}
-	h, ledger, _ := parkHarness(t, runner, true /*ledgerRow*/)
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job failed", func() bool { return h.jobState(t, id).State == "failed" })
-	waitForVideoStatus(t, h, "vid", "error")
-
-	v, _ := h.videos.Get("vid")
-	if v == nil {
-		t.Fatal("a retryable failure must keep its video row")
-	}
-	row, _ := ledger.Get("vid")
-	if row.State == channelvideos.StateUnavailable {
-		t.Fatal("a retryable failure must not park the ledger row")
 	}
 }

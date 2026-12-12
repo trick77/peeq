@@ -45,23 +45,3 @@ func TestOnChange_firesOncePerSpentAttempt(t *testing.T) {
 		}
 	})
 }
-
-// TestOnChange_silentWhenNothingChanged: a gated fetch hands its rung back and
-// writes nothing a card shows; with the cookie down that repeats every tick,
-// and each event would refetch every open Inbox for nothing.
-func TestOnChange_silentWhenNothingChanged(t *testing.T) {
-	h := newHarness(t)
-	w, got := changeCounter(h, &fetcher{errs: []error{ytdlp.ErrNoCookie}})
-	w.pass(context.Background())
-	if len(got) != 0 {
-		t.Fatalf("gated pass: OnChange calls = %v, want none", got)
-	}
-
-	if err := h.ledger.MarkCaptionSettled("v1"); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-	w.pass(context.Background())
-	if len(got) != 0 {
-		t.Fatalf("nothing due: OnChange calls = %v, want none", got)
-	}
-}

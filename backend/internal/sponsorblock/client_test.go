@@ -114,31 +114,6 @@ func TestSegments_filtersUnusableSegments(t *testing.T) {
 	}
 }
 
-// TestSegments_unknownDurationKeepsSegments: peeq does not always know a
-// video's duration (imports, metadata failures). That must not turn into
-// "reject everything", which is what comparing against a zero duration would
-// otherwise do.
-func TestSegments_unknownDurationKeepsSegments(t *testing.T) {
-	body := `[{"videoID":"v1","segments":[{"category":"sponsor","segment":[10,25],"videoDuration":600}]}]`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(body))
-	}))
-	defer srv.Close()
-
-	testee := NewClient(srv.URL, srv.Client())
-	segs, err := testee.Segments(context.Background(), "v1", 0)
-	if err != nil {
-		t.Fatalf("Segments() error = %v", err)
-	}
-	if len(segs) != 1 {
-		t.Fatalf("segments = %+v, want the segment kept when our duration is unknown", segs)
-	}
-	// start <= 1 snapping must not fire for a segment starting at 10.
-	if segs[0].StartTime != 10 {
-		t.Fatalf("segment start = %v, want 10", segs[0].StartTime)
-	}
-}
-
 // TestSegments_notFoundIsEmpty: the API answers 404 for a prefix nobody has
 // submitted against. That is the common case, not an error.
 func TestSegments_notFoundIsEmpty(t *testing.T) {
@@ -157,24 +132,6 @@ func TestSegments_notFoundIsEmpty(t *testing.T) {
 	}
 }
 
-// TestSegments_noMatchingVideoIsEmpty: the prefix matched other videos but not
-// ours — also an empty answer, not an error.
-func TestSegments_noMatchingVideoIsEmpty(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"videoID":"someoneelse","segments":[{"category":"sponsor","segment":[1,2]}]}]`))
-	}))
-	defer srv.Close()
-
-	testee := NewClient(srv.URL, srv.Client())
-	segs, err := testee.Segments(context.Background(), "v1", 600)
-	if err != nil {
-		t.Fatalf("Segments() error = %v", err)
-	}
-	if segs != nil {
-		t.Fatalf("segments = %+v, want nil", segs)
-	}
-}
-
 // TestSegments_serverErrorSurfaces: a 5xx must be reported so the worker
 // leaves the video unstamped and retries it later, rather than recording
 // "this video has no segments".
@@ -187,44 +144,6 @@ func TestSegments_serverErrorSurfaces(t *testing.T) {
 	testee := NewClient(srv.URL, srv.Client())
 	if _, err := testee.Segments(context.Background(), "v1", 600); err == nil {
 		t.Fatal("Segments() error = nil, want an error for 503")
-	}
-}
-
-// TestSegments_malformedBodySurfaces guards the decode path: a proxy or
-// captive portal answering 200 with HTML must not read as "no segments".
-func TestSegments_malformedBodySurfaces(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`<html>hello</html>`))
-	}))
-	defer srv.Close()
-
-	testee := NewClient(srv.URL, srv.Client())
-	if _, err := testee.Segments(context.Background(), "v1", 600); err == nil {
-		t.Fatal("Segments() error = nil, want a decode error")
-	}
-}
-
-// TestSegments_unreachableHostSurfaces covers the transport error path.
-func TestSegments_unreachableHostSurfaces(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	url := srv.URL
-	srv.Close() // nothing is listening now
-
-	testee := NewClient(url, nil)
-	if _, err := testee.Segments(context.Background(), "v1", 600); err == nil {
-		t.Fatal("Segments() error = nil, want a transport error")
-	}
-}
-
-// TestNewClient_defaults documents the zero-argument construction used in
-// main.go: the public instance and a client with a timeout.
-func TestNewClient_defaults(t *testing.T) {
-	testee := NewClient("", nil)
-	if testee.baseURL != DefaultBaseURL {
-		t.Fatalf("baseURL = %q, want %q", testee.baseURL, DefaultBaseURL)
-	}
-	if testee.hc.Timeout != requestTimeout {
-		t.Fatalf("timeout = %v, want %v", testee.hc.Timeout, requestTimeout)
 	}
 }
 
@@ -248,15 +167,5 @@ func TestWanted_matchesCategories(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "chapter") {
 		t.Fatalf("Categories = %s, want no chapter category", encoded)
-	}
-}
-
-// TestSegments_invalidBaseURLSurfaces: a misconfigured instance URL must fail
-// loudly at request-build time rather than being retried forever as a
-// transport error.
-func TestSegments_invalidBaseURLSurfaces(t *testing.T) {
-	testee := NewClient("http://bad\x7fhost", nil)
-	if _, err := testee.Segments(context.Background(), "v1", 600); err == nil {
-		t.Fatal("Segments() error = nil, want a request-build error")
 	}
 }

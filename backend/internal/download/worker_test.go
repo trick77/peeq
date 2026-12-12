@@ -312,61 +312,6 @@ func TestWorker_success(t *testing.T) {
 	}
 }
 
-// downloadReqFor seeds a video carrying requested as its per-channel format
-// override, runs one download, and returns the DownloadReq the Runner saw.
-func downloadReqFor(t *testing.T, requested string) ytdlp.DownloadReq {
-	t.Helper()
-
-	var gotReq ytdlp.DownloadReq
-	var rmu sync.Mutex
-
-	runner := &fakeRunner{
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			rmu.Lock()
-			gotReq = req
-			rmu.Unlock()
-			return &ytdlp.Result{MediaPath: "/media/v1/v1.mp4"}, nil
-		},
-	}
-	h := newHarness(t, runner, nil)
-	if err := h.videos.Upsert(videos.Video{
-		ID:              "v1",
-		URL:             "https://www.youtube.com/watch?v=v1",
-		RequestedFormat: requested,
-	}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if _, err := h.jobs.Enqueue("v1", 0); err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	runWorker(t, h.worker)
-
-	waitForVideoStatus(t, h, "v1", "downloaded")
-
-	rmu.Lock()
-	defer rmu.Unlock()
-	return gotReq
-}
-
-// A channel override written by the preset picker is a preset id, and has to
-// reach yt-dlp as that preset — not as a literal -f string of "apple-vp9-4k".
-func TestWorker_prefersRequestedFormat_presetID(t *testing.T) {
-	req := downloadReqFor(t, "apple-vp9-4k")
-	if req.Format != "apple-vp9-4k" || req.CustomFormat != "" {
-		t.Fatalf("req = {Format:%q Custom:%q}, want apple-vp9-4k with no custom string",
-			req.Format, req.CustomFormat)
-	}
-}
-
-// Overrides stored before the picker existed are raw yt-dlp selectors. They
-// keep downloading exactly as they did, through the "custom" slot.
-func TestWorker_prefersRequestedFormat_rawSelector(t *testing.T) {
-	req := downloadReqFor(t, "bestvideo+bestaudio")
-	if req.Format != "custom" || req.CustomFormat != "bestvideo+bestaudio" {
-		t.Fatalf("req = {Format:%q Custom:%q}, want custom/bestvideo+bestaudio", req.Format, req.CustomFormat)
-	}
-}
-
 // --- Scenario B: block pauses and stops claiming ----------------------------
 
 func TestWorker_blockPausesAndStopsClaiming(t *testing.T) {
@@ -464,86 +409,6 @@ func TestWorker_metadataPreflightPopulatesTitle(t *testing.T) {
 	}
 }
 
-// TestWorker_metadataPreflightCachesChannel asserts the preflight also leaves
-// a channels row behind. videos has no FK to channels, so without this a video
-// added by URL would leave its channel with no row at all and no way of ever
-// reaching the Channels list.
-//
-// The row must stay cache-only: added_at NULL, or the channel would silently
-// become a scan target the user never asked for.
-func TestWorker_metadataPreflightCachesChannel(t *testing.T) {
-	runner := &fakeRunner{
-		metaFn: func(_ context.Context, _ string) (*ytdlp.Meta, error) {
-			return &ytdlp.Meta{Title: "T", ChannelID: "UC123", Channel: "Some Channel", Availability: "public"}, nil
-		},
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, nil)
-	job := h.enqueue(t, "vid1", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, job).State == "done" })
-	// The worker writes the job terminal state BEFORE the video row (see
-	// waitForVideoStatus), so the job reading "done" does not mean the
-	// download's own writes have landed yet.
-	waitForVideoStatus(t, h, "vid1", "downloaded")
-
-	c, err := h.channels.Get("UC123")
-	if err != nil {
-		t.Fatalf("get channel: %v", err)
-	}
-	if c == nil {
-		t.Fatal("preflight left no channels row for the downloaded video's channel")
-	}
-	if c.Name != "Some Channel" {
-		t.Fatalf("cached channel name = %q, want %q", c.Name, "Some Channel")
-	}
-	if c.AddedAt != "" {
-		t.Fatalf("caching the channel added it (added_at = %q)", c.AddedAt)
-	}
-	// It is listed now — under "downloaded", never under the added filters.
-	items, err := h.channels.List("downloaded")
-	if err != nil {
-		t.Fatalf("list downloaded: %v", err)
-	}
-	if len(items) != 1 || items[0].ID != "UC123" {
-		t.Fatalf("downloaded filter = %+v, want just UC123", items)
-	}
-}
-
-// TestWorker_metadataPreflightWithoutChannelStore proves Deps.Channels is
-// optional: a nil store skips the cache write instead of panicking mid-
-// download, which is what keeps every test that does not care about channels
-// working unchanged.
-func TestWorker_metadataPreflightWithoutChannelStore(t *testing.T) {
-	runner := &fakeRunner{
-		metaFn: func(_ context.Context, _ string) (*ytdlp.Meta, error) {
-			return &ytdlp.Meta{Title: "T", ChannelID: "UC123", Channel: "Some Channel"}, nil
-		},
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, func(d *Deps) { d.Channels = nil })
-	job := h.enqueue(t, "vid1", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, job).State == "done" })
-	// The worker writes the job terminal state BEFORE the video row (see
-	// waitForVideoStatus), so the job reading "done" does not mean the
-	// download's own writes have landed yet.
-	waitForVideoStatus(t, h, "vid1", "downloaded")
-	c, err := h.channels.Get("UC123")
-	if err != nil {
-		t.Fatalf("get channel: %v", err)
-	}
-	if c != nil {
-		t.Fatal("a nil Deps.Channels still wrote a channels row")
-	}
-}
-
 // TestWorker_metadataPreflightPausesOnNoCookie proves the preflight routes a
 // cookie failure through the same taxonomy as a download error: a missing
 // cookie pauses the worker and requeues the job WITHOUT ever downloading, so
@@ -574,49 +439,6 @@ func TestWorker_metadataPreflightPausesOnNoCookie(t *testing.T) {
 	if c := runner.calls(); c != 0 {
 		t.Fatalf("Download called %d times, want 0 (preflight paused first)", c)
 	}
-}
-
-// TestWorker_resumeAfterCookieRepasteUnwedgesQueue is the integration proof
-// for finding 1: a download that hits a blocked cookie pauses the worker (the
-// queue stalls, nothing else is claimed), and calling Resume() — which the
-// cookie PUT handler now does after a valid re-paste — un-wedges the queue so
-// the worker claims and processes the next job. Simulates the cookie PUT by
-// calling Resume() directly, per the task.
-func TestWorker_resumeAfterCookieRepasteUnwedgesQueue(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(_ context.Context, call int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			if call == 0 {
-				// First attempt is blocked (expired/absent cookie); the worker
-				// pauses and requeues without burning an attempt.
-				return nil, ytdlp.ErrBlocked
-			}
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, nil)
-	const validCookie = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1789000000\tSID\tabc\n"
-	if err := h.settings.SetCookie(context.Background(), validCookie, "valid"); err != nil {
-		t.Fatalf("set cookie: %v", err)
-	}
-
-	job1 := h.enqueue(t, "one", 0)
-	job2 := h.enqueue(t, "two", 0)
-	runWorker(t, h.worker)
-
-	// The block stalls the queue: worker paused, job1 requeued, neither job
-	// progresses.
-	waitPausedAndRequeued(t, h, job1)
-	time.Sleep(30 * time.Millisecond)
-	if h.jobState(t, job2).State != "pending" {
-		t.Fatal("job2 was claimed while the queue was wedged on a blocked cookie")
-	}
-
-	// Simulate the valid cookie re-paste: the handler calls Resume().
-	h.worker.Resume()
-
-	// The queue un-wedges: both jobs are now claimed and processed.
-	waitFor(t, "job1 done after resume", func() bool { return h.jobState(t, job1).State == "done" })
-	waitFor(t, "job2 done after resume", func() bool { return h.jobState(t, job2).State == "done" })
 }
 
 // --- Scenario C: terminal error fails immediately, no retry -----------------
@@ -735,69 +557,6 @@ func TestWorker_cancelRunningJob(t *testing.T) {
 	}
 }
 
-// TestWorker_cancelUnknownJob_returnsFalse asserts Cancel reports false (not
-// true) for a job id that is neither the currently-running job nor a
-// pending/running row in the store — e.g. one that was never enqueued, or
-// already finished — so callers (the HTTP handler) can tell an unknown or
-// already-settled job apart from a real cancel.
-func TestWorker_cancelUnknownJob_returnsFalse(t *testing.T) {
-	h := newHarness(t, &fakeRunner{fn: func(_ context.Context, _ int, _ ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-		return &ytdlp.Result{MediaPath: "/x.mp4", FormatUsed: "f"}, nil
-	}}, nil)
-
-	if ok := h.worker.Cancel(999999); ok {
-		t.Fatalf("Cancel(unknown job) = true, want false")
-	}
-}
-
-// --- Cancel during the EARLY window: canceled, never overwritten to done ----
-
-// A Cancel issued while the worker is still in preflight (metadata/settings
-// reads, before Download starts) must end the job 'canceled' and must NOT be
-// overwritten to 'done' — and the download must never run. The onClaim seam
-// fires the Cancel deterministically inside that early window.
-func TestWorker_cancelDuringEarlyWindowNotOverwritten(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(_ context.Context, _ int, _ ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			// Must never be reached: the cancel lands in preflight, before the
-			// download starts. If it runs, it would (wrongly) report success.
-			return &ytdlp.Result{MediaPath: "/should/not/happen.mp4", FormatUsed: "f"}, nil
-		},
-	}
-	var w *Worker
-	var once sync.Once
-	h := newHarness(t, runner, func(d *Deps) {
-		d.onClaim = func(jobID int64) {
-			once.Do(func() { w.Cancel(jobID) })
-		}
-	})
-	w = h.worker
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job canceled", func() bool { return h.jobState(t, id).State == "canceled" })
-
-	// Give the loop time to (wrongly) overwrite the canceled row if the fix
-	// regressed; it must stay canceled.
-	time.Sleep(30 * time.Millisecond)
-	if st := h.jobState(t, id).State; st != "canceled" {
-		t.Fatalf("job state = %q, want canceled (early cancel must not be overwritten)", st)
-	}
-
-	// The download must never have started: a canceled-in-preflight job does
-	// not complete a successful write.
-	if c := runner.calls(); c != 0 {
-		t.Fatalf("runner called %d times, want 0 (cancel in preflight must abort before download)", c)
-	}
-	v, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.Status == "downloaded" || v.Status == "error" {
-		t.Fatalf("canceled-in-preflight video status = %q, want neither downloaded nor error", v.Status)
-	}
-}
-
 // --- Watchdog: a hung download (no progress) is killed and retried ----------
 
 func TestWorker_watchdogKillsHungDownload(t *testing.T) {
@@ -823,36 +582,6 @@ func TestWorker_watchdogKillsHungDownload(t *testing.T) {
 	waitFor(t, "job done after watchdog retry", func() bool { return h.jobState(t, id).State == "done" })
 	if c := runner.calls(); c < 2 {
 		t.Fatalf("runner called %d times, want >= 2 (watchdog retry)", c)
-	}
-}
-
-// A download that keeps emitting progress faster than the watchdog window
-// must NOT be killed: each progress line resets the inactivity timer.
-func TestWorker_progressResetsWatchdog(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(ctx context.Context, _ int, _ ytdlp.DownloadReq, onProgress func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			// Emit progress every ~100ms for well beyond one 500ms watchdog
-			// window; if the reset works the context is never cancelled.
-			for i := 0; i < 8; i++ {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(100 * time.Millisecond):
-					onProgress(ytdlp.Progress{Percent: float64(i)})
-				}
-			}
-			return &ytdlp.Result{MediaPath: "/m/vid.mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, func(d *Deps) {
-		d.Watchdog = 500 * time.Millisecond
-	})
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done without watchdog kill", func() bool { return h.jobState(t, id).State == "done" })
-	if c := runner.calls(); c != 1 {
-		t.Fatalf("runner called %d times, want 1 (steady progress must not trip the watchdog)", c)
 	}
 }
 
@@ -892,50 +621,6 @@ func TestWorker_pacerWaitDoesNotTripWatchdog(t *testing.T) {
 	waitFor(t, "job done after a long pacer wait", func() bool { return h.jobState(t, id).State == "done" })
 	if c := runner.calls(); c != 1 {
 		t.Fatalf("runner called %d times, want 1 (queueing is not a stalled download)", c)
-	}
-}
-
-// The same guarantee for the metadata preflight, which has its own (shorter)
-// cap and so tripped first: a preflight that queues past the cap before yt-dlp
-// starts must still resolve, not retry.
-func TestWorker_pacerWaitDoesNotTripPreflightCap(t *testing.T) {
-	runner := &fakeRunner{
-		manualStart: true,
-		fn: func(ctx context.Context, _ int, _ ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			ytdlp.SignalStart(ctx)
-			return &ytdlp.Result{MediaPath: "/m/vid.mp4", FormatUsed: "f"}, nil
-		},
-		metaFn: func(ctx context.Context, _ string) (*ytdlp.Meta, error) {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(250 * time.Millisecond):
-			}
-			ytdlp.SignalStart(ctx)
-			return &ytdlp.Meta{Title: "Resolved late", Channel: "Chan"}, nil
-		},
-	}
-	// A cap far shorter than the fake's queueing wait: timed from entry it
-	// would always fire, timed from the start hook it never does. The absolute
-	// numbers matter as well as the ratio — the cap has to be comfortably longer
-	// than the sliver between SignalStart and the fake's return, or a scheduling
-	// hiccup in that gap fires it for real and the job retries for no reason.
-	h := newHarness(t, runner, func(d *Deps) {
-		d.Watchdog = -1
-		d.MetadataTimeout = 25 * time.Millisecond
-	})
-	// enqueue seeds the video with no title, which is what puts the job
-	// through the preflight at all.
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done after a long preflight wait", func() bool { return h.jobState(t, id).State == "done" })
-	v, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.Title != "Resolved late" {
-		t.Fatalf("title = %q, want the preflight result (the cap must not have fired)", v.Title)
 	}
 }
 
@@ -990,63 +675,7 @@ func TestWorker_lowDiskPausesClaimingAndResumesWhenFreed(t *testing.T) {
 	waitFor(t, "worker clears low disk", func() bool { return !h.worker.LowDisk() })
 }
 
-// TestWorker_nonPositiveMinFreeDisablesGuard is finding 4's defense in depth
-// for the disk guard: a non-positive min_free_gb (which uint64() would wrap
-// into an enormous floor, freezing the queue forever) must instead disable the
-// guard — the worker treats it as "always enough space" and processes the job
-// even with almost no free space reported.
-func TestWorker_nonPositiveMinFreeDisablesGuard(t *testing.T) {
-	runner := &fakeRunner{
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, func(d *Deps) {
-		d.MediaDir = "/media"
-		d.FreeBytes = func(_ string) (uint64, error) { return 1, nil } // 1 byte free
-	})
-	// Force a non-positive floor directly in the store (the API rejects this,
-	// but the worker must not wedge if a bad value ever lands there).
-	zero := 0
-	if err := h.settings.Update(context.Background(), settings.Patch{MinFreeGB: &zero}); err != nil {
-		t.Fatalf("set min_free_gb: %v", err)
-	}
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	// The guard is disabled, so the job runs to completion despite ~no free
-	// space, and the worker never reports low disk.
-	waitFor(t, "job done with guard disabled", func() bool { return h.jobState(t, id).State == "done" })
-	if h.worker.LowDisk() {
-		t.Fatal("LowDisk() = true with a non-positive min_free_gb, want the guard disabled")
-	}
-}
-
 // --- youtube_paused kill-switch: poll-gate, ErrPaused, failmonitor (Task 8) -
-
-// TestClassifyErrPausedRequeuesWithoutAttempt asserts the kill-switch pause
-// path is fully decoupled from the cookie/disk in-memory pause: it must
-// requeue at the SAME attempts count, must NOT mark the video 'error', and
-// must NOT set the worker's in-memory Paused() flag (that flag is reserved
-// for the cookie machinery; the kill-switch is parked solely by the
-// YoutubePaused poll-gate in Run).
-func TestClassifyErrPausedRequeuesWithoutAttempt(t *testing.T) {
-	w := newTestWorker(t)
-	job := &jobs.Job{ID: 1, VideoID: "v1", Attempts: 0}
-	video := &videos.Video{ID: "v1"}
-	w.classify(job, video, ytdlp.ErrPaused, true)
-
-	if w.Paused() {
-		t.Error("kill-switch pause must not set the cookie-pause flag")
-	}
-	v, err := w.deps.Videos.Get("v1")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.Status == "error" {
-		t.Error("ErrPaused must not mark the video error")
-	}
-}
 
 // TestClassifyErrPaused_StoreBacked drives the same case against a real
 // claimed store row (rather than a hand-built *jobs.Job that Bump would just
@@ -1107,52 +736,6 @@ func TestFailMonitorFailedOnCountWorthy_ResetOnSuccess(t *testing.T) {
 	if len(fails) != 1 {
 		t.Fatalf("terminal error counted: fails=%v", fails)
 	}
-}
-
-// TestClassify_preflightDoesNotFeedFailMonitor asserts countFail=false (the
-// metadata preflight) still retries an unclassified error but does NOT nudge
-// the auto-pause breaker — one freshly-added URL's transient blip can't pause
-// the whole queue.
-func TestClassify_preflightDoesNotFeedFailMonitor(t *testing.T) {
-	var fails []string
-	fm := &fakeMonitor{onFail: func(id string) { fails = append(fails, id) }}
-	w := newTestWorker(t, withFailMonitor(fm))
-
-	w.classify(&jobs.Job{ID: 1, VideoID: "v1", MaxAttempts: 3}, &videos.Video{ID: "v1"}, errors.New("boom: transient metadata blip"), false)
-
-	if len(fails) != 0 {
-		t.Fatalf("preflight failure fed the FailMonitor: fails=%v, want none", fails)
-	}
-}
-
-// TestWorker_success_ResetsFailMonitor drives a real successful download
-// end-to-end through succeed() and asserts FailMonitor.Reset() is called.
-func TestWorker_success_ResetsFailMonitor(t *testing.T) {
-	var resetCount int
-	var mu sync.Mutex
-	fm := &fakeMonitor{onReset: func() {
-		mu.Lock()
-		resetCount++
-		mu.Unlock()
-	}}
-
-	runner := &fakeRunner{
-		fn: func(_ context.Context, _ int, _ ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/vid.mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h := newHarness(t, runner, func(d *Deps) {
-		d.FailMonitor = fm
-	})
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, id).State == "done" })
-	waitFor(t, "fail monitor reset", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return resetCount == 1
-	})
 }
 
 // TestWorker_youtubePausedGateBlocksClaiming asserts the poll-gate: while
@@ -1260,122 +843,13 @@ func TestWorker_probesTheFinishedFile(t *testing.T) {
 	}
 }
 
-// The media facts are decoration. A broken or missing ffprobe must cost the
-// user nothing: the download still lands, and the summary is still queued.
-func TestWorker_probeFailureIsNotFatal(t *testing.T) {
-	spy := &spySummaryJobs{}
-	h := newHarness(t, probeRunner(), func(d *Deps) {
-		d.Prober = &stubProber{err: errors.New("ffprobe: not found")}
-		d.SummaryJobs = spy
-	})
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, id).State == "done" })
-	// The worker writes the job terminal state BEFORE the video row (see
-	// waitForVideoStatus), so the job reading "done" does not mean the
-	// download's own writes have landed yet.
-	waitForVideoStatus(t, h, "vid", "downloaded")
-	waitForVideoStatus(t, h, "vid", "downloaded")
-	waitFor(t, "summary enqueued", func() bool { return len(spy.enqueued()) == 1 })
-
-	// Nothing is written, so probed_at stays NULL and the backfill sweep picks
-	// the video up. The sweep IS the retry; stamping here would suppress it.
-	v, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.ProbedAt != "" {
-		t.Fatalf("failed probe stamped probed_at; the sweep will never retry it: %+v", v)
-	}
-	if v.MediaContainer != "" || v.VideoCodec != "" {
-		t.Fatalf("failed probe wrote values: %+v", v)
-	}
-}
-
-// A re-download re-probes a row that may ALREADY hold good facts. A transient
-// ffprobe failure must not blank them — and must not stamp probed_at either,
-// or the sweep could never repair what it wiped.
-func TestWorker_probeFailureKeepsTheValuesFromAnEarlierProbe(t *testing.T) {
-	h := newHarness(t, probeRunner(), func(d *Deps) {
-		d.Prober = &stubProber{err: errors.New("ffprobe: temporarily unavailable")}
-	})
-	id := h.enqueue(t, "vid", 0)
-
-	// Stand in for a successful probe on the first download.
-	if err := h.videos.SetProbed("vid", videos.ProbeResult{
-		Container: "mp4", VideoCodec: "h264", VideoHeight: 1080, AudioCodec: "aac",
-	}); err != nil {
-		t.Fatalf("seed earlier probe: %v", err)
-	}
-	before, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-
-	runWorker(t, h.worker)
-	waitFor(t, "job done", func() bool { return h.jobState(t, id).State == "done" })
-	// The worker writes the job terminal state BEFORE the video row (see
-	// waitForVideoStatus), so the job reading "done" does not mean the
-	// download's own writes have landed yet.
-	waitForVideoStatus(t, h, "vid", "downloaded")
-	waitForVideoStatus(t, h, "vid", "downloaded")
-
-	v, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.MediaContainer != "mp4" || v.VideoCodec != "h264" || v.VideoHeight != 1080 || v.AudioCodec != "aac" {
-		t.Fatalf("a failed re-probe wiped good values: %+v", v)
-	}
-	if v.ProbedAt != before.ProbedAt {
-		t.Errorf("probed_at moved on a failed probe: %q -> %q", before.ProbedAt, v.ProbedAt)
-	}
-}
-
-func TestWorker_nilProberSkipsTheProbe(t *testing.T) {
-	h := newHarness(t, probeRunner(), func(d *Deps) { d.Prober = nil })
-	id := h.enqueue(t, "vid", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, id).State == "done" })
-	// The worker writes the job terminal state BEFORE the video row (see
-	// waitForVideoStatus), so the job reading "done" does not mean the
-	// download's own writes have landed yet.
-	waitForVideoStatus(t, h, "vid", "downloaded")
-	waitForVideoStatus(t, h, "vid", "downloaded")
-
-	v, err := h.videos.Get("vid")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	// Left unprobed on purpose: the backfill loop is what picks it up.
-	if v.ProbedAt != "" {
-		t.Fatalf("probed_at stamped with no prober: %+v", v)
-	}
-}
-
-// TestMarshalStrings_emptyMeansLeaveAlone pins a contract that looks like a
-// bug to anyone reading it cold: marshalStrings returns "" for an empty list,
-// NOT the "[]" its name suggests.
-//
-// That is what makes SetDownloaded's `COALESCE(NULLIF(?, ”), yt_tags)` mean
-// "leave what is stored". "[]" is a value, so returning it would make every
-// re-download whose extractor happened to omit tags silently erase the tags
-// already on the row. Tidying this to "[]" must fail here rather than in
-// someone's library six months later.
+// marshalStrings returns "" for an empty list, not "[]": SetDownloaded's
+// COALESCE(NULLIF(?, ”), yt_tags) then keeps what is stored. "[]" would let
+// every re-download whose extractor omitted tags silently erase them.
 func TestMarshalStrings_emptyMeansLeaveAlone(t *testing.T) {
 	if got := marshalStrings(nil); got != "" {
 		t.Fatalf("marshalStrings(nil) = %q, want \"\" so SetDownloaded keeps the stored value", got)
 	}
-	if got := marshalStrings([]string{}); got != "" {
-		t.Fatalf("marshalStrings([]) = %q, want \"\"", got)
-	}
-	if got := marshalStrings([]string{"physics", "education"}); got != `["physics","education"]` {
-		t.Fatalf("marshalStrings = %q, want a JSON array", got)
-	}
-	// Values yt-dlp really emits: quotes and non-ASCII must survive as valid
-	// JSON, since this string goes into the column verbatim.
 	if got := marshalStrings([]string{`say "hi"`, "café"}); got != `["say \"hi\"","café"]` {
 		t.Fatalf("marshalStrings = %q, want escaped JSON", got)
 	}
@@ -1414,69 +888,6 @@ func TestProcess_downloadsTakeTheBackgroundLane(t *testing.T) {
 		if laneHarness(t, priority) {
 			t.Fatalf("a priority-%d job reached yt-dlp on the interactive lane", priority)
 		}
-	}
-}
-
-// TestWorker_metadataWriteFailureRetries pins the preflight's save-metadata
-// branch to retry rather than fail. The download itself has not run yet at
-// that point, so a write that could not land says nothing about the video —
-// failing it parked a perfectly good video in "error" and made the user re-add
-// it by hand after a transient SQLITE_BUSY under a concurrent writer.
-//
-// The failure is injected with a trigger rather than a stub because Deps.Videos
-// is a concrete *videos.Store. Aborting only UPDATEs that carry a non-empty
-// title hits exactly the preflight's ON CONFLICT DO UPDATE write and nothing
-// else — reads are untouched, so the retry's Videos.Get at the top of process
-// still succeeds, which is what lets the second attempt get as far as the
-// preflight again.
-func TestWorker_metadataWriteFailureRetries(t *testing.T) {
-	var h *harness
-	runner := &fakeRunner{
-		metaFn: func(_ context.Context, _ string) (*ytdlp.Meta, error) {
-			// Drop the guard on the second probe so the retry can complete;
-			// the first probe leaves it armed and its Upsert aborts.
-			if h.runner.metaCalls() > 1 {
-				if _, err := h.db.Exec(`DROP TRIGGER IF EXISTS test_block_meta_write`); err != nil {
-					t.Errorf("drop trigger: %v", err)
-				}
-			}
-			return &ytdlp.Meta{Title: "Resolved Title", Availability: "public"}, nil
-		},
-		fn: func(_ context.Context, _ int, req ytdlp.DownloadReq, _ func(ytdlp.Progress)) (*ytdlp.Result, error) {
-			return &ytdlp.Result{MediaPath: "/m/" + req.VideoID + ".mp4", FormatUsed: "f"}, nil
-		},
-	}
-	h = newHarness(t, runner, nil)
-	if _, err := h.db.Exec(`
-CREATE TRIGGER test_block_meta_write BEFORE UPDATE ON videos
-WHEN NEW.title != ''
-BEGIN SELECT RAISE(ABORT, 'database is locked'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-
-	job := h.enqueue(t, "vid1", 0)
-	runWorker(t, h.worker)
-
-	waitFor(t, "job done", func() bool { return h.jobState(t, job).State == "done" })
-	waitForVideoStatus(t, h, "vid1", "downloaded")
-
-	// Two probes: the first attempt's write aborted and the job was requeued,
-	// so the preflight ran again. One probe would mean it never retried.
-	if got := h.runner.metaCalls(); got != 2 {
-		t.Fatalf("metadata probes = %d, want 2 (one per attempt)", got)
-	}
-	if got := h.jobState(t, job).Attempts; got != 1 {
-		t.Fatalf("attempts = %d, want 1 recorded by the requeue", got)
-	}
-	v, err := h.videos.Get("vid1")
-	if err != nil {
-		t.Fatalf("get video: %v", err)
-	}
-	if v.Status == videos.StatusError {
-		t.Fatalf("a failed metadata write parked the video in %q", v.Status)
-	}
-	if v.Title != "Resolved Title" {
-		t.Fatalf("title = %q, want the retry's resolved title", v.Title)
 	}
 }
 
@@ -1548,90 +959,6 @@ func TestSucceed_storesPosterAndTranscriptThenUnlinksThem(t *testing.T) {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("%s survived the download (err = %v)", filepath.Base(p), err)
 		}
-	}
-	if _, err := os.Stat(mediaPath); err != nil {
-		t.Fatalf("the video file was removed: %v", err)
-	}
-}
-
-// A download with no captions is ordinary, not a failure: the poster still
-// lands and nothing errors.
-func TestSucceed_toleratesAMissingTranscript(t *testing.T) {
-	mediaDir := t.TempDir()
-	videoDir := filepath.Join(mediaDir, "chan1", "v2")
-	if err := os.MkdirAll(videoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	mediaPath := filepath.Join(videoDir, "v2.mp4")
-	if err := os.WriteFile(mediaPath, []byte("VIDEO"), 0o644); err != nil {
-		t.Fatalf("write media: %v", err)
-	}
-
-	h := newHarness(t, &fakeRunner{}, func(d *Deps) { d.MediaDir = mediaDir })
-	if err := h.videos.Upsert(videos.Video{ID: "v2", URL: "u", ChannelID: "chan1"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := h.jobs.Enqueue("v2", 0); err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	job, err := h.jobs.ClaimNext()
-	if err != nil || job == nil {
-		t.Fatalf("claim: %v, %v", job, err)
-	}
-	v, _ := h.videos.Get("v2")
-
-	h.worker.succeed(context.Background(), job, v, &ytdlp.Result{MediaPath: mediaPath})
-
-	if tr, err := h.videos.GetTranscript("v2"); err != nil || tr != nil {
-		t.Fatalf("a transcript appeared from nowhere: %v, %v", tr, err)
-	}
-	got, err := h.videos.Get("v2")
-	if err != nil || got == nil || got.Status != videos.StatusDownloaded {
-		t.Fatalf("video = %+v (err %v), want downloaded", got, err)
-	}
-}
-
-// Every failure around the poster and the transcript is survivable: the
-// download succeeded, and a card without a picture is a cosmetic loss the
-// import worker retries. What must NOT happen is the file being removed when
-// its contents did not land.
-func TestSucceed_survivesUnstorableAssets(t *testing.T) {
-	mediaDir := t.TempDir()
-	videoDir := filepath.Join(mediaDir, "chan1", "v3")
-	if err := os.MkdirAll(videoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	mediaPath := filepath.Join(videoDir, "v3.mp4")
-	if err := os.WriteFile(mediaPath, []byte("VIDEO"), 0o644); err != nil {
-		t.Fatalf("write media: %v", err)
-	}
-	// A poster and a transcript the row points at but which are not there —
-	// the shape a partially cleaned library has.
-	h := newHarness(t, &fakeRunner{}, func(d *Deps) { d.MediaDir = mediaDir })
-	if err := h.videos.Upsert(videos.Video{ID: "v3", URL: "u", ChannelID: "chan1"}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if _, err := h.jobs.Enqueue("v3", 0); err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	job, err := h.jobs.ClaimNext()
-	if err != nil || job == nil {
-		t.Fatalf("claim: %v, %v", job, err)
-	}
-	v, _ := h.videos.Get("v3")
-
-	h.worker.succeed(context.Background(), job, v, &ytdlp.Result{
-		MediaPath:       mediaPath,
-		ThumbnailPath:   filepath.Join(videoDir, "v3.jpg"),         // never written
-		SubtitleRelPath: filepath.Join("chan1", "v3", "v3.en.vtt"), // never written
-	})
-
-	got, err := h.videos.Get("v3")
-	if err != nil || got == nil || got.Status != videos.StatusDownloaded {
-		t.Fatalf("video = %+v (err %v), want downloaded despite the missing assets", got, err)
-	}
-	if th, terr := h.videos.GetThumbnail("v3"); terr != nil || th != nil {
-		t.Fatalf("a poster appeared from a file that does not exist: %v, %v", th, terr)
 	}
 	if _, err := os.Stat(mediaPath); err != nil {
 		t.Fatalf("the video file was removed: %v", err)

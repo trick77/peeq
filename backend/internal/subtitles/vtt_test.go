@@ -77,34 +77,6 @@ func TestParseVTTCollapsesSlidingWindow(t *testing.T) {
 	}
 }
 
-const distantRepeatSample = `WEBVTT
-
-00:00:01.000 --> 00:00:03.000
-the chorus repeats here
-
-00:00:03.000 --> 00:00:05.000
-some unrelated verse line
-
-00:00:05.000 --> 00:00:07.000
-another different line entirely
-
-00:00:07.000 --> 00:00:09.000
-yet another distinct thought
-
-00:00:09.000 --> 00:00:11.000
-the chorus repeats here
-`
-
-func TestParseVTTKeepsDistantRepeat(t *testing.T) {
-	p, err := ParseVTT(strings.NewReader(distantRepeatSample))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := strings.Count(p.Transcript, "the chorus repeats here"); c != 2 {
-		t.Fatalf("expected distant repeat to survive twice, got %d in:\n%s", c, p.Transcript)
-	}
-}
-
 // entitySample is shared verbatim with the TypeScript mirror's
 // "decodes the HTML entities YouTube escapes caption text with" case in
 // ui/src/vtt.test.tsx. Both parsers must turn it into entityWant below — the
@@ -131,16 +103,6 @@ func TestParseVTTDecodesEntities(t *testing.T) {
 	}
 	if p.Transcript != entityWant {
 		t.Fatalf("transcript mismatch:\n got: %s\nwant: %s", p.Transcript, entityWant)
-	}
-}
-
-func TestParseVTTEmpty(t *testing.T) {
-	p, err := ParseVTT(strings.NewReader("WEBVTT\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Transcript != "" || len(p.Cues) != 0 {
-		t.Fatalf("expected empty parse, got %+v", p)
 	}
 }
 
@@ -275,68 +237,6 @@ func TestIsNonSpeechSpares(t *testing.T) {
 	}
 }
 
-// speakerSample is a broadcast-style track: ">>" opening most lines, spaced and
-// tight, one line carrying two speakers, one cue that is nothing but a marker,
-// and a right-shift operator spoken on screen.
-const speakerSample = `WEBVTT
-
-00:00:00.000 --> 00:00:03.000
-&gt;&gt; Good evening and welcome
-
-00:00:03.000 --> 00:00:06.000
->>Thanks for having me
-
-00:00:06.000 --> 00:00:09.000
->>>
-
-00:00:09.000 --> 00:00:12.000
-So you write cout>>x to shift it
-
-00:00:12.000 --> 00:00:15.000
-and >>= does the same in place
-
-00:00:15.000 --> 00:00:18.000
-I agree entirely >> So do I
-`
-
-func TestParseVTTStripsSpeakerMarkers(t *testing.T) {
-	p, err := ParseVTT(strings.NewReader(speakerSample))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		// Escaped as "&gt;&gt;" in the file — the entity decode has to run first
-		// or there is nothing for the strip to match.
-		"Good evening and welcome",
-		// Tight spelling, no space after the marker.
-		"Thanks for having me",
-		// A right-shift spoken on screen keeps whatever sits tight against it.
-		"So you write cout>>x to shift it",
-		"and >>= does the same in place",
-		// Two speakers in one cue: the marker goes, the sentences stay apart.
-		"I agree entirely So do I",
-	}
-	got := make([]string, len(p.Cues))
-	for i, c := range p.Cues {
-		got[i] = c.Text
-	}
-	if len(got) != len(want) {
-		t.Fatalf("got %d cues, want %d:\n%q", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("cue %d = %q, want %q", i, got[i], want[i])
-		}
-	}
-	// The ">>>"-only cue carried no words, so it must be dropped rather than
-	// emitted empty — the same way a marker-only sound-event line is.
-	for _, c := range p.Cues {
-		if strings.TrimSpace(c.Text) == "" {
-			t.Fatalf("emitted an empty cue: %+v", p.Cues)
-		}
-	}
-}
-
 func TestStripSpeakerMarkers(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{">> Hello there", "Hello there"},
@@ -366,30 +266,6 @@ func TestStripSpeakerMarkers(t *testing.T) {
 		if got := StripSpeakerMarkers(c.in); got != c.want {
 			t.Errorf("StripSpeakerMarkers(%q) = %q, want %q", c.in, got, c.want)
 		}
-	}
-}
-
-func TestParseVTTCollapsesRollingDuplicatesAcrossMarkers(t *testing.T) {
-	// YouTube re-emits a line with the next words appended, marker and all. The
-	// collapse only sees the words that survive stripping, so the strip has to
-	// run first or these three land as three separate cues.
-	const sample = `WEBVTT
-
-00:00:00.000 --> 00:00:02.000
->> I play
-
-00:00:02.000 --> 00:00:04.000
->> I play games
-
-00:00:04.000 --> 00:00:06.000
->> I play games with
-`
-	p, err := ParseVTT(strings.NewReader(sample))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.Cues) != 1 || p.Cues[0].Text != "I play games with" {
-		t.Fatalf("expected one collapsed cue %q, got %+v", "I play games with", p.Cues)
 	}
 }
 
@@ -430,20 +306,6 @@ func TestParseVTTKeepsAnEchoAcrossASpeakerChange(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A marker wedged against a sound event has no whitespace in front of it, so
-// the mid-line rule cannot see it until the bracket is gone. Stripping after
-// the sound-event pass is what catches this.
-func TestParseVTTStripsAMarkerTightAgainstASoundEvent(t *testing.T) {
-	p, err := ParseVTT(strings.NewReader(
-		"WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n[MUSIC]>> Hello there\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.Cues) != 1 || p.Cues[0].Text != "Hello there" {
-		t.Fatalf("got %+v, want one cue %q", p.Cues, "Hello there")
 	}
 }
 

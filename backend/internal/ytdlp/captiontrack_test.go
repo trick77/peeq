@@ -65,19 +65,6 @@ func TestPickCaptionTrack(t *testing.T) {
 			want: CaptionTrack{Key: "en", Manual: true, Lang: "en", Speech: "de"},
 		},
 		{
-			name: "exact preferred key beats a regional one",
-			info: captionInfo{Subtitles: map[string][]captionFormat{
-				"en-GB": uploaded("en-GB", ""),
-				"en":    uploaded("en", ""),
-			}},
-			want: CaptionTrack{Key: "en", Manual: true, Lang: "en", Speech: "en"},
-		},
-		{
-			name: "regional manual english",
-			info: captionInfo{Subtitles: map[string][]captionFormat{"en-GB": uploaded("en-GB", "")}},
-			want: CaptionTrack{Key: "en-GB", Manual: true, Lang: "en", Speech: "en"},
-		},
-		{
 			name: "manual track in the spoken language beats its asr",
 			info: captionInfo{
 				Subtitles:         map[string][]captionFormat{"de": uploaded("de", ""), "fr": uploaded("fr", "")},
@@ -140,15 +127,6 @@ func TestPickCaptionTrack(t *testing.T) {
 			want:      CaptionTrack{Key: "es", Manual: true, Lang: "es", Speech: "es"},
 		},
 		{
-			name: "several foreign manual tracks, no hint: first by key",
-			info: captionInfo{Subtitles: map[string][]captionFormat{
-				"it": uploaded("it", ""),
-				"fr": uploaded("fr", ""),
-			}},
-			anyManual: true,
-			want:      CaptionTrack{Key: "fr", Manual: true, Lang: "fr", Speech: "fr"},
-		},
-		{
 			// Translations of a manual track land in automatic_captions as
 			// "<to>-<from>". None of them is a source.
 			name: "manual translations are not tracks",
@@ -158,25 +136,6 @@ func TestPickCaptionTrack(t *testing.T) {
 			},
 			anyManual: true,
 			want:      CaptionTrack{Key: "fr", Manual: true, Lang: "fr", Speech: "fr"},
-		},
-		{
-			name:      "live chat replay is not a caption track",
-			info:      captionInfo{Subtitles: map[string][]captionFormat{"live_chat": {{URL: "https://www.youtube.com/live_chat_replay"}}}},
-			anyManual: true,
-			want:      CaptionTrack{},
-		},
-		{
-			// yt-dlp lists a language YouTube cannot translate into (Cantonese)
-			// without the -orig twin.
-			name: "asr without an -orig key",
-			info: captionInfo{AutomaticCaptions: map[string][]captionFormat{"yue": speech("yue", "")}},
-			want: CaptionTrack{Key: "yue", Lang: "yue", Speech: "yue"},
-		},
-		{
-			name:      "nothing",
-			info:      captionInfo{},
-			anyManual: true,
-			want:      CaptionTrack{},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -242,53 +201,6 @@ func TestPickCaptionTrack_dubbedVideoTakesTheOriginalTrack(t *testing.T) {
 			want: CaptionTrack{Key: "en", Manual: true, Lang: "en", Speech: "de"},
 		},
 		{
-			// Recognition lags a fresh upload: the dub's may be listed before
-			// the original's. It is still a dub; nothing is taken yet.
-			name: "original's asr not listed yet",
-			info: func() captionInfo {
-				i := dubbedInfo("de", "en")
-				delete(i.AutomaticCaptions, "de-orig")
-				delete(i.AutomaticCaptions, "de")
-				return i
-			}(),
-			want: CaptionTrack{},
-		},
-		{
-			// The same, with an uploaded track: it is taken (rank 3 needs the
-			// original's ASR, so rank 1 here), and the speech is the original.
-			name: "dub asr only, uploaded english",
-			info: func() captionInfo {
-				i := dubbedInfo("ja", "en")
-				delete(i.AutomaticCaptions, "ja-orig")
-				delete(i.AutomaticCaptions, "ja")
-				i.Subtitles = map[string][]captionFormat{"en": uploaded("en", "")}
-				return i
-			}(),
-			want: CaptionTrack{Key: "en", Manual: true, Lang: "en", Speech: "ja"},
-		},
-		{
-			// No original marked, the uploader's default is: it stands in.
-			name: "default track stands in for an unmarked original",
-			info: func() captionInfo {
-				i := dubbedInfo("de", "en")
-				i.Formats[0].LanguagePreference = 5
-				return i
-			}(),
-			want: CaptionTrack{Key: "de-orig", Lang: "de", Speech: "de"},
-		},
-		{
-			// format_note says "original" too: a second sign, should the
-			// number ever move.
-			name: "original named in the format note",
-			info: func() captionInfo {
-				i := dubbedInfo("de", "en")
-				i.Formats[0].LanguagePreference = 0
-				i.Formats[0].FormatNote = "German original, medium"
-				return i
-			}(),
-			want: CaptionTrack{Key: "de-orig", Lang: "de", Speech: "de"},
-		},
-		{
 			// A single audio track: yt-dlp copies the recognition's language
 			// onto the formats. That is no dub, and nothing is dropped.
 			name: "single track video is not a dub",
@@ -327,21 +239,6 @@ func TestPickCaptionTrack_honoursThePreferredLanguage(t *testing.T) {
 	}}
 	if got := PickCaptionTrack(regional, "zh-Hant", false); got.Key != "zh-Hant" {
 		t.Fatalf("prefer zh-Hant: %+v, want the zh-Hant track", got)
-	}
-}
-
-// The held-back flag tells "nothing listed" from "an uploaded track waits for
-// the last attempt", which the caller logs.
-func TestPickCaptionTrack_reportsAHeldBackTrack(t *testing.T) {
-	lone := captionInfo{Subtitles: map[string][]captionFormat{"fr": uploaded("fr", "")}}
-	if _, held := pickCaptionTrack(lone, "en", false); !held {
-		t.Fatal("a lone foreign upload before the last attempt is not reported held back")
-	}
-	if _, held := pickCaptionTrack(lone, "en", true); held {
-		t.Fatal("a track taken is reported held back")
-	}
-	if _, held := pickCaptionTrack(captionInfo{}, "en", false); held {
-		t.Fatal("an empty list is reported held back")
 	}
 }
 

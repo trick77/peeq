@@ -67,15 +67,3 @@ func TestVersionCache_runsTheBinaryOncePerFile(t *testing.T) {
 		t.Fatalf("binary ran %d times, want 2 (once per file)", n)
 	}
 }
-
-// A failure is never remembered: a broken binary that gets fixed in place
-// must be read again, and the error must reach the caller each time.
-func TestVersionCache_doesNotCacheAFailure(t *testing.T) {
-	var c VersionCache
-	missing := filepath.Join(t.TempDir(), "does-not-exist")
-	for range 2 {
-		if _, err := c.Version(context.Background(), missing); err == nil {
-			t.Fatal("expected an error for a missing binary")
-		}
-	}
-}

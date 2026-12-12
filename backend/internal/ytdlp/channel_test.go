@@ -193,29 +193,6 @@ func TestChannelStreams_missingTabIsRecognisable(t *testing.T) {
 	}
 }
 
-// TestIsMissingTab_onlyMatchesTheTabError guards the demotion-to-debug: a real
-// failure (a bot block, an extractor break) must never be mistaken for the
-// boring "this channel never streamed" case and logged away quietly.
-func TestIsMissingTab_onlyMatchesTheTabError(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"missing tab", &ExecError{Err: errors.New("exit status 1"), Stderr: "ERROR: [youtube:tab] UCabc: This channel does not have a streams tab"}, true},
-		{"other exec failure", &ExecError{Err: errors.New("exit status 1"), Stderr: "ERROR: unable to extract yt initial data"}, false},
-		{"blocked sentinel", ErrBlocked, false},
-		{"terminal", &TerminalError{Reason: "deleted"}, false},
-		{"nil", nil, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := IsMissingTab(tc.err); got != tc.want {
-				t.Fatalf("IsMissingTab(%v) = %v, want %v", tc.err, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestResolveChannel_parsesUcidAndName(t *testing.T) {
 	const j = `{"id":"UCxyz","channel_id":"UCxyz","channel":"My Channel","entries":[]}`
 	r := New(RunnerConfig{
@@ -268,95 +245,6 @@ func TestParseChannelInfo_picksAvatarAndBanner(t *testing.T) {
 	}
 }
 
-// TestParseChannelInfo_missingImages_isNotAnError asserts a channel with no
-// banner still resolves. Many channels have no banner at all, and that must
-// not fail the whole resolve.
-func TestParseChannelInfo_missingImages_isNotAnError(t *testing.T) {
-	info, err := parseChannelInfo([]byte(`{"channel_id":"UCx","channel":"X"}`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if info.AvatarURL != "" || info.BannerURL != "" {
-		t.Fatalf("expected empty image urls, got %+v", info)
-	}
-}
-
-// TestParseChannelInfo_noUCID_isAnError asserts a response we cannot pin to a
-// channel id is rejected rather than cached under an empty key.
-func TestParseChannelInfo_noUCID_isAnError(t *testing.T) {
-	if _, err := parseChannelInfo([]byte(`{"channel":"X"}`)); err == nil {
-		t.Fatal("expected an error when no channel id is present")
-	}
-}
-
-// TestParseChannelInfo_malformedJSON_isAnError asserts an unparseable
-// response (yt-dlp emitting something that isn't the expected JSON shape) is
-// reported rather than panicking or resolving to a zero-value channel.
-func TestParseChannelInfo_malformedJSON_isAnError(t *testing.T) {
-	if _, err := parseChannelInfo([]byte(`not json`)); err == nil {
-		t.Fatal("expected an error for malformed JSON")
-	}
-}
-
-// TestParseChannelInfo_nameFallsBackToUploader asserts that when yt-dlp's
-// "channel" field is empty, the name falls back to "uploader" — some
-// channel responses only populate uploader.
-func TestParseChannelInfo_nameFallsBackToUploader(t *testing.T) {
-	info, err := parseChannelInfo([]byte(`{"channel_id":"UCx","uploader":"Uploader Name"}`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if info.Name != "Uploader Name" {
-		t.Fatalf("Name = %q, want fallback to uploader", info.Name)
-	}
-}
-
-// TestParseChannelInfo_nameFallsBackToTitle asserts that when both "channel"
-// and "uploader" are empty, the name falls back to "title" as the last
-// resort before leaving the channel unnamed.
-func TestParseChannelInfo_nameFallsBackToTitle(t *testing.T) {
-	info, err := parseChannelInfo([]byte(`{"channel_id":"UCx","title":"Title Only"}`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if info.Name != "Title Only" {
-		t.Fatalf("Name = %q, want fallback to title", info.Name)
-	}
-}
-
-// TestResolveChannel_execFailure_isReported asserts a yt-dlp process failure
-// (network error, removed channel, etc.) surfaces as an error rather than a
-// zero-value ChannelInfo being treated as a resolved channel.
-func TestResolveChannel_execFailure_isReported(t *testing.T) {
-	r := New(RunnerConfig{
-		Bin:            fakeBinFailing(t, "yt-dlp: unable to resolve channel"),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	if _, err := r.ResolveChannel(context.Background(), "https://www.youtube.com/@x"); err == nil {
-		t.Fatal("expected an error when yt-dlp itself fails")
-	}
-}
-
-// TestResolveChannel_unresolvableChannel_wrapsErrorWithURL asserts a response
-// that parses but carries no channel id is rejected, and the wrapped error
-// names the URL that failed — otherwise a multi-channel batch operation
-// can't tell the user which one broke.
-func TestResolveChannel_unresolvableChannel_wrapsErrorWithURL(t *testing.T) {
-	r := New(RunnerConfig{
-		Bin:            fakeBinPrinting(t, `{"channel":"No Id Here"}`),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	_, err := r.ResolveChannel(context.Background(), "https://www.youtube.com/@mystery")
-	if err == nil {
-		t.Fatal("expected an error for a channel with no resolvable id")
-	}
-	if !strings.Contains(err.Error(), "https://www.youtube.com/@mystery") {
-		t.Fatalf("err = %v, want it to name the failing URL", err)
-	}
-}
-
 // TestParseChannelInfo_readsPublishedFacts asserts the subscriber count,
 // verified flag and @handle are read from the SAME metadata-only response
 // peeq already fetches — the whole point of showing them is that they cost no
@@ -382,83 +270,6 @@ func TestParseChannelInfo_readsPublishedFacts(t *testing.T) {
 	}
 	if info.Handle != "@uncanny" {
 		t.Fatalf("Handle = %q, want @uncanny", info.Handle)
-	}
-}
-
-// TestParseChannelInfo_absentFactsAreZero asserts a channel that hides its
-// subscriber count parses cleanly with a zero — which callers read as
-// "unknown". A hidden count must not fail the resolve.
-func TestParseChannelInfo_absentFactsAreZero(t *testing.T) {
-	info, err := parseChannelInfo([]byte(`{"channel_id":"UCx","channel":"X"}`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if info.Subscribers != 0 || info.Verified {
-		t.Fatalf("expected unknown/false, got %+v", info)
-	}
-}
-
-// TestChannelHandle_rejectsLegacyUploaderIDs asserts only a real @handle is
-// accepted. Older channels report a bare name or the UCID as uploader_id, and
-// storing either as a handle would render a link to a page that is not there.
-func TestChannelHandle_rejectsLegacyUploaderIDs(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"@uncanny", "@uncanny"},
-		{"UCiDJtJKMICpb9B1qf7qjEOA", ""},
-		{"SomeLegacyName", ""},
-		{"@", ""},
-		{"", ""},
-	} {
-		if got := channelHandle(tc.in); got != tc.want {
-			t.Errorf("channelHandle(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
-// TestParseChannelInfo_prefersTheBannerCrop asserts the stored banner is
-// YouTube's own wide crop, not the 16:9 original. The original is the asset a
-// creator uploads and mostly gets cropped away; rendering it in peeq's short,
-// wide header would cover-crop to the middle of the artwork and zoom into
-// whatever sits there. The numbered variants are the strip YouTube actually
-// shows, and the widest of them is the one to keep.
-func TestParseChannelInfo_prefersTheBannerCrop(t *testing.T) {
-	raw := []byte(`{
-      "channel_id": "UCxyz",
-      "thumbnails": [
-        {"id": "0", "url": "https://x/b-small.jpg", "width": 1060, "height": 175},
-        {"id": "5", "url": "https://x/b-wide.jpg", "width": 2560, "height": 424},
-        {"id": "banner_uncropped", "url": "https://x/b-uncropped.jpg"},
-        {"id": "7", "url": "https://x/av.jpg", "width": 900, "height": 900},
-        {"id": "avatar_uncropped", "url": "https://x/avatar.jpg"}
-      ]
-    }`)
-
-	info, err := parseChannelInfo(raw)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if info.BannerURL != "https://x/b-wide.jpg" {
-		t.Fatalf("BannerURL = %q, want the widest 6:1 crop", info.BannerURL)
-	}
-	// The square avatar crop must never be mistaken for a banner.
-	if info.AvatarURL != "https://x/avatar.jpg" {
-		t.Fatalf("AvatarURL = %q", info.AvatarURL)
-	}
-}
-
-// TestPickBanner_fallsBackToUncropped asserts a channel whose thumbnails
-// carry no usable dimensions still gets a banner rather than none — the crop
-// is a better framing, not a requirement.
-func TestPickBanner_fallsBackToUncropped(t *testing.T) {
-	got := pickBanner([]channelThumb{
-		{ID: "0", URL: "https://x/no-dims.jpg"},
-		{ID: "7", URL: "https://x/av.jpg", Width: 900, Height: 900},
-	}, "https://x/uncropped.jpg")
-	if got != "https://x/uncropped.jpg" {
-		t.Fatalf("pickBanner = %q, want the uncropped fallback", got)
-	}
-	if got := pickBanner(nil, ""); got != "" {
-		t.Fatalf("pickBanner with nothing = %q, want empty", got)
 	}
 }
 

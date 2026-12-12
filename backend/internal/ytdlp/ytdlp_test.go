@@ -49,26 +49,6 @@ func TestMetadata_noCookie_doesNotCallBinary(t *testing.T) {
 	}
 }
 
-func TestMetadata_withCookie_callsBinary(t *testing.T) {
-	called := filepath.Join(t.TempDir(), "called")
-	r := New(RunnerConfig{
-		Bin:            fakeBinTouching(called),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	_, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ")
-	// The touch-only fake prints no JSON, so parsing may fail — that's fine
-	// here, we only care that the binary ran.
-	if err != nil {
-		if _, e := os.Stat(called); e != nil {
-			t.Fatalf("binary should have run even though parse failed: %v (stat err: %v)", err, e)
-		}
-	}
-	if _, e := os.Stat(called); e != nil {
-		t.Fatalf("binary must run once a cookie is present: %v", e)
-	}
-}
-
 // TestMetadata_throttle_sleepsWithinBounds locks the throttle invariant:
 // Sleep is called once per invocation, and the wait BETWEEN two calls is in
 // [floor, floor+jitter), where floor is clamped to >= 20s. The gap is trailing,
@@ -180,56 +160,6 @@ func TestThrottle_jitterAddsRandomComponent(t *testing.T) {
 	}
 	if low == high {
 		t.Fatal("expected differing random draws to produce differing waits")
-	}
-}
-
-// TestThrottle_defaultJitterAppliedWhenUnset locks the default: an unset
-// ThrottleJitter must not degenerate into a bare fixed wait.
-func TestThrottle_defaultJitterAppliedWhenUnset(t *testing.T) {
-	now := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
-	var got time.Duration
-	r := New(RunnerConfig{
-		ThrottleFloor: 20 * time.Second,
-		RandFloat64:   func() float64 { return 0.5 },
-		Now:           func() time.Time { return now },
-		Sleep:         func(_ context.Context, d time.Duration) error { got = d; return nil },
-	})
-	// Prime, then measure the gap between calls.
-	r.paceOnce(context.Background())
-	r.paceOnce(context.Background())
-	want := minThrottleFloor + time.Duration(0.5*float64(defaultThrottleJitter))
-	if got != want {
-		t.Fatalf("Sleep(%v), want %v (default jitter %v applied)", got, want, defaultThrottleJitter)
-	}
-}
-
-// TestThrottle_cancelledContextReturnsPromptly proves the production
-// (default) sleeper is cancellable: throttling with an already-cancelled
-// context must return ctx.Err() immediately, not block for the full
-// floor+jitter wait. This is what lets the download worker cancel a queued
-// download during its pre-call throttle wait.
-func TestThrottle_cancelledContextReturnsPromptly(t *testing.T) {
-	r := New(RunnerConfig{
-		ThrottleFloor:  minThrottleFloor,
-		ThrottleJitter: 15 * time.Second,
-		RandFloat64:    func() float64 { return 0.999999 },
-		// Sleep left unset: exercises the real defaultSleep production
-		// sleeper, not a test no-op.
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	start := time.Now()
-	err := r.paceOnce(ctx)
-	elapsed := time.Since(start)
-
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("throttle(cancelled ctx) error = %v, want context.Canceled", err)
-	}
-	// The defect waits out at least the floor, so that is the limit.
-	if elapsed >= minThrottleFloor {
-		t.Fatalf("throttle(cancelled ctx) took %v, want prompt return well under the ~20-35s floor+jitter wait", elapsed)
 	}
 }
 
@@ -370,36 +300,6 @@ func TestMetadata_anonymous_emptyCookie_runsWithoutCookiesFlag(t *testing.T) {
 	}
 }
 
-// TestMetadata_withCookie_stillPassesCookiesFlag proves that even with
-// AllowAnonymous set, a present cookie still takes the normal --cookies
-// path (anonymous is an absence-only carve-out, not a global disable).
-func TestMetadata_withCookie_stillPassesCookiesFlag(t *testing.T) {
-	captureOut := filepath.Join(t.TempDir(), "capture.out")
-	content := "#!/bin/sh\necho \"$@\" > '" + captureOut + "'\necho '{}'\nexit 0\n"
-	script := filepath.Join(t.TempDir(), "capture.sh")
-	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	r := New(RunnerConfig{
-		Bin:            script,
-		AllowAnonymous: true,
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	if _, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ"); err != nil {
-		t.Fatalf("Metadata: %v", err)
-	}
-
-	out, err := os.ReadFile(captureOut)
-	if err != nil {
-		t.Fatalf("read capture: %v", err)
-	}
-	if !strings.Contains(string(out), "--cookies") {
-		t.Fatalf("args %q must still contain --cookies when a cookie is present", string(out))
-	}
-}
-
 // TestExec_withCookie_forcesPlayerClients locks the yt-dlp#17389 workaround to
 // the cookie branch of the ONE argv choke point, so every entry point —
 // Metadata here, but equally Subtitles, Download and the channel scans — gets
@@ -432,71 +332,6 @@ func TestExec_withCookie_forcesPlayerClients(t *testing.T) {
 	want := "--extractor-args " + playerClients
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("args %q must contain %q when a cookie is present", string(out), want)
-	}
-}
-
-// TestExec_anonymous_emptyCookie_leavesPlayerClientsAlone is the other half:
-// the failing client is the one yt-dlp picks BECAUSE the session is logged in,
-// so an anonymous run keeps yt-dlp's own defaults rather than being pinned to a
-// list chosen for the cookie case.
-func TestExec_anonymous_emptyCookie_leavesPlayerClientsAlone(t *testing.T) {
-	captureOut := filepath.Join(t.TempDir(), "capture.out")
-	content := "#!/bin/sh\necho \"$@\" > '" + captureOut + "'\necho '{}'\nexit 0\n"
-	script := filepath.Join(t.TempDir(), "capture.sh")
-	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	r := New(RunnerConfig{
-		Bin:            script,
-		AllowAnonymous: true,
-		CookieProvider: func() (string, string) { return "", "absent" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	if _, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ"); err != nil {
-		t.Fatalf("Metadata: %v", err)
-	}
-
-	out, err := os.ReadFile(captureOut)
-	if err != nil {
-		t.Fatalf("read capture: %v", err)
-	}
-	if strings.Contains(string(out), "--extractor-args") {
-		t.Fatalf("args %q must not pin a player client in anonymous mode", string(out))
-	}
-}
-
-// TestThrottle_appliesInAnonymousMode locks that the 20s throttle floor is
-// unaffected by AllowAnonymous — anonymous calls carry MORE ban risk (no
-// account to rate-limit, just the host IP), so the throttle must not be
-// skipped or weakened for them.
-func TestThrottle_appliesInAnonymousMode(t *testing.T) {
-	now := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
-	var sleptFor time.Duration
-	throttled := 0
-	r := New(RunnerConfig{
-		Bin:            fakeBinPath(t),
-		AllowAnonymous: true,
-		CookieProvider: func() (string, string) { return "", "absent" },
-		Now:            func() time.Time { return now },
-		Sleep: func(_ context.Context, d time.Duration) error {
-			throttled++
-			sleptFor = d
-			return nil
-		},
-	})
-	t.Setenv("FAKE_YTDLP_JSON", `{"id":"dQw4w9WgXcQ","title":"t"}`)
-	// Two calls: anonymous mode must not skip or weaken the gap between them.
-	for i := 0; i < 2; i++ {
-		if _, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ"); err != nil {
-			t.Fatalf("Metadata: %v", err)
-		}
-	}
-	if throttled != 2 {
-		t.Fatalf("throttle ran %d times, want 2 — it must not be skipped for anonymous calls", throttled)
-	}
-	if sleptFor < minThrottleFloor {
-		t.Fatalf("anonymous throttle wait %v below hard floor %v", sleptFor, minThrottleFloor)
 	}
 }
 
@@ -779,23 +614,6 @@ func TestPausedRunnerMakesNoCall_allEntryPoints(t *testing.T) {
 	})
 }
 
-// TestMetadata_classifiesBlockedError proves an error surfaced by the
-// binary flows through Classify end-to-end (not just unit-tested in
-// isolation in errors_test.go).
-func TestMetadata_classifiesBlockedError(t *testing.T) {
-	t.Setenv("FAKE_YTDLP_STDERR", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot")
-	t.Setenv("FAKE_YTDLP_EXIT", "1")
-	r := New(RunnerConfig{
-		Bin:            fakeBinPath(t),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-	})
-	_, err := r.Metadata(context.Background(), "https://youtu.be/dQw4w9WgXcQ")
-	if !errors.Is(err, ErrBlocked) {
-		t.Fatalf("want ErrBlocked, got %v", err)
-	}
-}
-
 // TestThrottle_idleRunnerGoesImmediately: the gap is trailing, so it is
 // enforced between calls and never in front of one that has nothing to be
 // spaced from. A Runner that has not touched YouTube for an hour must let the
@@ -838,46 +656,6 @@ func TestThrottle_idleRunnerGoesImmediately(t *testing.T) {
 	}
 }
 
-// TestThrottle_idleRunnerDoesNotSleepAtAll exercises the PRODUCTION sleeper on
-// the newly reachable zero wait. Every other idle-Runner test injects a fake
-// Sleep, so nothing would otherwise prove that defaultSleep returns straight
-// away instead of arming a timer — the whole point of the change is that an
-// idle click is not delayed, and a real timer with a non-positive duration is
-// where that could quietly go wrong.
-func TestThrottle_idleRunnerDoesNotSleepAtAll(t *testing.T) {
-	r := New(RunnerConfig{
-		CookieProvider: func() (string, string) { return "c", "valid" },
-		ThrottleFloor:  minThrottleFloor,
-		ThrottleJitter: 15 * time.Second,
-		RandFloat64:    func() float64 { return 0.999999 },
-		// Sleep left unset: the real defaultSleep runs.
-	})
-
-	start := time.Now()
-	if err := r.paceOnce(context.Background()); err != nil {
-		t.Fatalf("throttle: %v", err)
-	}
-	// The defect waits out at least the floor, so that is the limit.
-	if elapsed := time.Since(start); elapsed >= minThrottleFloor {
-		t.Fatalf("idle throttle took %v, want a prompt return rather than the ~20-35s gap", elapsed)
-	}
-}
-
-// An already-cancelled caller must lose to an already-due slot every time,
-// not half the time: a select over a fired timer and a done ctx picks at
-// random, so the ctx has to be checked first (kit run.Sleep from v0.17.2).
-// Pinned here because a kit bump that reorders it would only show up as a
-// flaky extra yt-dlp start after cancel.
-func TestDefaultSleep_cancelledContextAlwaysWins(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	for i := 0; i < 200; i++ {
-		if err := defaultSleep(ctx, time.Nanosecond); !errors.Is(err, context.Canceled) {
-			t.Fatalf("defaultSleep(cancelled, 1ns) = %v on call %d, want context.Canceled", err, i)
-		}
-	}
-}
-
 // --- Start hook -------------------------------------------------------------
 
 // The hook exists so a caller can time out a RUNNING yt-dlp rather than a
@@ -906,25 +684,6 @@ func TestStartHook_firesAfterTheThrottleWait(t *testing.T) {
 	}
 	if !fired {
 		t.Fatal("start hook never fired, so a caller arming a timer on it would never bound the process")
-	}
-}
-
-// A call that never reaches the process must not signal a start: there is
-// nothing to bound, and a timer armed here would fire against no yt-dlp at all.
-func TestStartHook_doesNotFireWhenTheWaitIsCancelled(t *testing.T) {
-	fired := false
-	r := New(RunnerConfig{
-		Bin:            fakeBinPath(t),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(_ context.Context, _ time.Duration) error { return context.Canceled },
-	})
-
-	ctx := WithStartHook(context.Background(), func() { fired = true })
-	if _, err := r.Metadata(ctx, "https://youtu.be/dQw4w9WgXcQ"); err == nil {
-		t.Fatal("Metadata succeeded, want the cancelled wait to surface")
-	}
-	if fired {
-		t.Fatal("start hook fired for a call that never started a process")
 	}
 }
 

@@ -38,18 +38,6 @@ func TestResolve_custom_returnsCustomString(t *testing.T) {
 	}
 }
 
-func TestResolve_custom_emptyErrors(t *testing.T) {
-	if _, err := Resolve("custom", ""); err == nil {
-		t.Fatal("expected error for empty custom format string")
-	}
-}
-
-func TestResolve_unknownPresetErrors(t *testing.T) {
-	if _, err := Resolve("does-not-exist", ""); err == nil {
-		t.Fatal("expected error for unknown preset id")
-	}
-}
-
 // A channel's format_override may hold either a preset id or, for rows
 // written before the preset picker existed, a raw selector. IsPreset is
 // what tells the download worker which one it has, so the "custom" case

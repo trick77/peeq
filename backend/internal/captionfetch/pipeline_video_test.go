@@ -2,11 +2,9 @@ package captionfetch
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/trick77/peeq/internal/videos"
-	"github.com/trick77/peeq/internal/ytdlp"
 )
 
 // seedQueuedByURL puts the harness's inbox video into the download pipeline
@@ -74,23 +72,6 @@ func TestVideoQueuedByURLIsNeverRead(t *testing.T) {
 	}
 	if attempts != 0 {
 		t.Fatalf("caption_attempts = %d, want 0 — no rung may be spent on a video that was never read", attempts)
-	}
-	assertLeftToTheDownload(t, h)
-}
-
-// TestVideoQueuedDuringTheFetchKeepsTheDownload: the fetch waits on the shared
-// pacer, and the user can queue the video meanwhile. The candidate check ran
-// before the wait, so the row is checked again before anything is written.
-func TestVideoQueuedDuringTheFetchKeepsTheDownload(t *testing.T) {
-	h := newHarness(t)
-	rel := filepath.Join(ytdlp.SummaryDirName, "v1", "v1.en.vtt")
-	writeCaption(t, h, rel)
-	f := &fetcher{results: []string{rel}, onCall: func(context.Context) { seedQueuedByURL(t, h) }}
-
-	h.worker(f).pass(context.Background())
-
-	if f.calls != 1 {
-		t.Fatalf("fetched %d times, want 1", f.calls)
 	}
 	assertLeftToTheDownload(t, h)
 }

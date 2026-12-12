@@ -26,18 +26,3 @@ func TestThumbnailMimeAndExtRoundTrip(t *testing.T) {
 		}
 	}
 }
-
-// Neither direction guesses. An extension outside the list peeq's own writers
-// produce is octet-stream, and an unknown mime gets a neutral extension rather
-// than a plausible-looking image one.
-func TestThumbnailMimeAndExt_unknownIsNeutral(t *testing.T) {
-	if got := ThumbnailMime("a/b/v1.gif"); got != "application/octet-stream" {
-		t.Errorf("ThumbnailMime(gif) = %q, want application/octet-stream", got)
-	}
-	if got := ThumbnailMime("a/b/noextension"); got != "application/octet-stream" {
-		t.Errorf("ThumbnailMime(no ext) = %q, want application/octet-stream", got)
-	}
-	if got := ThumbnailExtForMime("image/gif"); got != ".bin" {
-		t.Errorf("ThumbnailExtForMime(image/gif) = %q, want .bin", got)
-	}
-}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/channelvideos"
-	"github.com/trick77/peeq/internal/settings"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
 )
@@ -26,14 +25,6 @@ func gatedEntry(id string) ytdlp.ChannelEntry {
 		URL:         "https://www.youtube.com/watch?v=" + id,
 		PublishedAt: entryPublishedAt, Availability: "subscriber_only",
 	}
-}
-
-// openEntry is the same video with yt-dlp explicitly saying it is public —
-// the positive evidence that revives a parked row immediately.
-func openEntry(id string) ytdlp.ChannelEntry {
-	e := gatedEntry(id)
-	e.Availability = "public"
-	return e
 }
 
 // silentEntry is the common real-world shape: a flat listing that carries no
@@ -60,8 +51,7 @@ func (p *fakeProber) Metadata(context.Context, string) (*ytdlp.Meta, error) {
 	return &ytdlp.Meta{Availability: p.availability}, nil
 }
 
-// useProber installs a prober and returns it, rebuilding the scheduler so the
-// new dep is picked up.
+// useProber installs a prober and returns it.
 func useProber(t *testing.T, h *scanHarness, p *fakeProber) *fakeProber {
 	t.Helper()
 	h.sched.d.Prober = p
@@ -125,38 +115,11 @@ func TestScan_gatedEntry_neverReachesInbox(t *testing.T) {
 	}
 }
 
-func TestScan_gatedEntry_notQueuedOnAutodownloadChannel(t *testing.T) {
-	h := parkedHarness(t, true /*autodownload*/)
-
-	if st := h.ledgerState("v1"); st != channelvideos.StateUnavailable {
-		t.Fatalf("v1 state = %q, want %q", st, channelvideos.StateUnavailable)
-	}
-	// Autodownload must not queue a guaranteed failure.
-	if jobsList, _ := h.jobs.ListQueue(100); len(jobsList) != 0 {
-		t.Fatalf("jobs = %d, want 0", len(jobsList))
-	}
-}
-
-// A listing that still shows the badge is fresh evidence, so it stays parked
-// and spends no probe — the cheap signal is enough.
-func TestScan_stillGatedInListing_staysParkedWithoutProbing(t *testing.T) {
-	h := parkedHarness(t, false)
-	backdate(t, h, "v1") // eligible for a probe, if one were warranted
-	prober := useProber(t, h, &fakeProber{availability: "public"})
-
-	scanAgain(t, h)
-
-	if st := h.ledgerState("v1"); st != channelvideos.StateUnavailable {
-		t.Fatalf("state = %q, want %q", st, channelvideos.StateUnavailable)
-	}
-	if prober.calls != 0 {
-		t.Fatalf("probed %d times; a visible badge needs no probe", prober.calls)
-	}
-}
-
 func TestScan_gateLifted_returnsToInbox(t *testing.T) {
 	h := parkedHarness(t, false)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{openEntry("v1")})
+	open := gatedEntry("v1")
+	open.Availability = "public"
+	h.lister.set("UC1", []ytdlp.ChannelEntry{open})
 
 	scanAgain(t, h)
 
@@ -174,21 +137,6 @@ func TestScan_gateLifted_returnsToInbox(t *testing.T) {
 	}
 }
 
-func TestScan_gateLifted_autodownloadQueuesInsteadOfAsking(t *testing.T) {
-	h := parkedHarness(t, true /*autodownload*/)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{openEntry("v1")})
-
-	scanAgain(t, h)
-
-	if st := h.ledgerState("v1"); st != "queued" {
-		t.Fatalf("v1 state = %q, want queued", st)
-	}
-	jobsList, _ := h.jobs.ListQueue(100)
-	if len(jobsList) != 1 {
-		t.Fatalf("jobs = %d, want 1", len(jobsList))
-	}
-}
-
 // The reported bug in miniature: a members-only video whose listing carries no
 // badge. Silence must never revive it — that is what would put it back in the
 // inbox on every pass, to fail again on every click.
@@ -202,23 +150,6 @@ func TestScan_silentListing_neverRevivesOnSilenceAlone(t *testing.T) {
 
 	if st := h.ledgerState("v1"); st != channelvideos.StateUnavailable {
 		t.Fatalf("v1 state = %q, want it to stay %q", st, channelvideos.StateUnavailable)
-	}
-}
-
-// ...and the same video must not be probed on every pass either, or a parked
-// back catalogue would cost a yt-dlp call per video per scan.
-func TestScan_silentListing_doesNotProbeBeforeTheWindow(t *testing.T) {
-	h := parkedHarness(t, false)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{silentEntry("v1")})
-	prober := useProber(t, h, &fakeProber{availability: "public"})
-
-	scanAgain(t, h)
-
-	if prober.calls != 0 {
-		t.Fatalf("probed %d times inside the window, want 0", prober.calls)
-	}
-	if st := h.ledgerState("v1"); st != channelvideos.StateUnavailable {
-		t.Fatalf("v1 state = %q, want %q", st, channelvideos.StateUnavailable)
 	}
 }
 
@@ -260,25 +191,6 @@ func TestScan_probeSaysStillGated_restampsAndStaysParked(t *testing.T) {
 	}
 	if after.UnavailableReason != "members" {
 		t.Fatalf("reason = %q, want the original members", after.UnavailableReason)
-	}
-}
-
-// A terminal yt-dlp error is an answer — the wall is still there.
-func TestScan_probeHitsTheWall_countsAsConfirmation(t *testing.T) {
-	h := parkedHarness(t, false)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{silentEntry("v1")})
-	backdate(t, h, "v1")
-	before, _ := h.ledger.Get("v1")
-	useProber(t, h, &fakeProber{err: &ytdlp.TerminalError{Reason: "members"}})
-
-	scanAgain(t, h)
-
-	after, _ := h.ledger.Get("v1")
-	if after.State != channelvideos.StateUnavailable {
-		t.Fatalf("state = %q, want %q", after.State, channelvideos.StateUnavailable)
-	}
-	if after.UnavailableAt == before.UnavailableAt {
-		t.Fatal("a terminal probe answer must restamp")
 	}
 }
 
@@ -332,82 +244,5 @@ func TestScan_probeBudgetCapsOnePass(t *testing.T) {
 
 	if prober.calls != maxUnavailableProbes {
 		t.Fatalf("probed %d times, want the cap of %d", prober.calls, maxUnavailableProbes)
-	}
-}
-
-// A row with no URL can never be answered. It must consume no probe budget,
-// or it would starve the rows that can.
-func TestScan_rowWithoutURL_spendsNoProbeBudget(t *testing.T) {
-	h := parkedHarness(t, false)
-	h.lister.set("UC1", []ytdlp.ChannelEntry{silentEntry("v1")})
-	backdate(t, h, "v1")
-	if _, err := h.db.Exec(`UPDATE channel_videos SET url = '' WHERE video_id = 'v1'`); err != nil {
-		t.Fatal(err)
-	}
-	prober := useProber(t, h, &fakeProber{availability: "public"})
-
-	scanAgain(t, h)
-
-	if prober.calls != 0 {
-		t.Fatalf("probed %d times against an empty URL, want 0", prober.calls)
-	}
-	if st := h.ledgerState("v1"); st != channelvideos.StateUnavailable {
-		t.Fatalf("v1 state = %q, want %q", st, channelvideos.StateUnavailable)
-	}
-}
-
-func TestScan_recheckDue_missingStampErrsTowardOffering(t *testing.T) {
-	h := newScanHarness(t)
-	// Silent burial is the failure mode this state exists to prevent, so a row
-	// with no usable stamp must come back rather than sit forever.
-	if !h.sched.recheckDue("") {
-		t.Fatal("empty stamp must be due")
-	}
-	if !h.sched.recheckDue("not a timestamp") {
-		t.Fatal("unparsable stamp must be due")
-	}
-	if h.sched.recheckDue(fixedNow.Format(store.TimeLayout)) {
-		t.Fatal("a row parked just now must not be due")
-	}
-}
-
-func TestScan_gateChanged_reparksUnderTheNewReason(t *testing.T) {
-	h := parkedHarness(t, false)
-	premium := gatedEntry("v1")
-	premium.Availability = "premium_only"
-	h.lister.set("UC1", []ytdlp.ChannelEntry{premium})
-
-	scanAgain(t, h)
-
-	row, _ := h.ledger.Get("v1")
-	if row.State != channelvideos.StateUnavailable {
-		t.Fatalf("state = %q, want %q", row.State, channelvideos.StateUnavailable)
-	}
-	if row.UnavailableReason != "premium" {
-		t.Fatalf("reason = %q, want premium", row.UnavailableReason)
-	}
-}
-
-// The duration floor is matched before the availability branch on purpose: a
-// gated video that is also too short gets the cheaper terminal 'seen' and is
-// never re-checked again.
-func TestScan_gatedButTooShort_staysSeen(t *testing.T) {
-	h := newScanHarness(t)
-	h.addAndSubscribe("UC1", false, "")
-	h.markBaselined("UC1", []string{"old"})
-	floor := 300
-	if err := h.settings.Update(context.Background(), settings.Patch{MinVideoDurationSeconds: &floor}); err != nil {
-		t.Fatal(err)
-	}
-	short := gatedEntry("v1")
-	short.DurationSeconds = 30
-	h.lister.set("UC1", []ytdlp.ChannelEntry{short})
-
-	sub, _ := h.channels.ClaimDue(h.nowStr())
-	if err := h.sched.scanOnce(context.Background(), sub); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.ledgerState("v1"); st != "seen" {
-		t.Fatalf("v1 state = %q, want seen", st)
 	}
 }

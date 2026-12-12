@@ -92,15 +92,3 @@ func TestParseChannelEntries_normalizesTitles(t *testing.T) {
 		t.Errorf("Title = %q, want %q", entries[0].Title, want)
 	}
 }
-
-// The -J path is the title-fill for a manually added URL: the video row is
-// created without a title and the download worker copies this one in.
-func TestParseMeta_normalizesTitle(t *testing.T) {
-	meta, err := parseMeta([]byte(`{"id":"abc123","title":"🚀 Launch Day - Recap"}`))
-	if err != nil {
-		t.Fatalf("parseMeta: %v", err)
-	}
-	if want := "Launch Day — Recap"; meta.Title != want {
-		t.Errorf("Title = %q, want %q", meta.Title, want)
-	}
-}

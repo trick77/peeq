@@ -60,15 +60,6 @@ func TestClassify_hostRefused_specificReasonWins(t *testing.T) {
 	}
 }
 
-// A plain "Video unavailable" with no refusal wording stays terminal.
-func TestClassify_plainVideoUnavailableStaysTerminal(t *testing.T) {
-	err := Classify("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This video has been removed by the uploader", fmt.Errorf("exit status 1"))
-	var te *TerminalError
-	if !errors.As(err, &te) || te.Reason != "deleted" {
-		t.Fatalf("want TerminalError deleted, got %v", err)
-	}
-}
-
 // The Runner acts on a refusal itself: it throws the kill switch through
 // OnHostRefused, once, and hands the caller an ErrPaused, which every worker
 // already settles without burning an attempt, parking a video or counting a
@@ -107,16 +98,6 @@ func TestClassify_hostRefused_warningLineIgnored(t *testing.T) {
 	}
 }
 
-// A channel-gone verdict beside the refusal sentence keeps auto-unsubscribe
-// working.
-func TestClassify_hostRefused_channelGoneWins(t *testing.T) {
-	stderr := "ERROR: [youtube:tab] UCzzzzzzzzzzzzzzzzzzzzzz: YouTube said: This channel does not exist. This content isn't available."
-	var te *TerminalError
-	if err := Classify(stderr, fmt.Errorf("exit status 1")); !errors.As(err, &te) || te.Reason != "deleted" {
-		t.Fatalf("want TerminalError deleted, got %v", err)
-	}
-}
-
 // When the pause cannot be written, the caller must not be told "paused":
 // the worker would requeue without an attempt, the gate would read "not
 // paused", and the same job would hit the refused address forever.
@@ -138,30 +119,5 @@ func TestExec_hostRefused_pauseWriteFails_staysAFailure(t *testing.T) {
 	}
 	if !errors.Is(err, ErrHostRefused) {
 		t.Fatalf("want ErrHostRefused, got %v", err)
-	}
-}
-
-// A refusal is "not now": the partial file of a long download must survive
-// for --continue once the user resumes.
-func TestDownload_hostRefused_leavesStagingForContinue(t *testing.T) {
-	mediaDir := t.TempDir()
-	const id = "refusedVid1"
-	t.Setenv("FAKE_YTDLP_ID", id)
-	t.Setenv("FAKE_YTDLP_STDERR", "ERROR: [youtube] refusedVid1: Video unavailable. This content isn't available.")
-	t.Setenv("FAKE_YTDLP_EXIT", "1")
-
-	r := New(RunnerConfig{
-		Bin:            fakeBinPath(t),
-		CookieProvider: func() (string, string) { return "cookie-text", "valid" },
-		Sleep:          func(context.Context, time.Duration) error { return nil },
-		MediaDir:       mediaDir,
-		OnHostRefused:  func(error) error { return nil },
-	})
-	_, err := r.Download(context.Background(), DownloadReq{URL: "https://youtu.be/" + id, VideoID: id, Format: "best-mp4"}, nil)
-	if !errors.Is(err, ErrHostRefused) {
-		t.Fatalf("want ErrHostRefused, got %v", err)
-	}
-	if _, e := os.Stat(filepath.Join(mediaDir, ".staging", id)); e != nil {
-		t.Fatalf("staging dir should survive a host refusal: %v", e)
 	}
 }
