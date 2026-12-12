@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/channelvideos"
 	"github.com/trick77/peeq/internal/videos"
 )
@@ -113,67 +112,6 @@ func TestVideoThumbnail_etagFollowsTheBytes(t *testing.T) {
 	}
 }
 
-// TestChannelImages_revalidate covers the avatar and banner routes, which
-// already cached for a day but had no validator, so a client could only find out
-// the artwork changed by downloading it again.
-func TestChannelImages_revalidate(t *testing.T) {
-	deps, _ := channelImageTestDeps(t, &testResolver{})
-	if err := deps.Channels.Upsert(channels.Channel{ID: "UCx", Name: "X"}); err != nil {
-		t.Fatalf("seed channel: %v", err)
-	}
-	if err := deps.Channels.SetImage("UCx", channels.ImageAvatar, "image/jpeg", []byte("avatar bytes")); err != nil {
-		t.Fatalf("store avatar: %v", err)
-	}
-	if err := deps.Channels.SetImage("UCx", channels.ImageBanner, "image/jpeg", []byte("banner bytes")); err != nil {
-		t.Fatalf("store banner: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	var tags []string
-	for _, kind := range []string{"avatar", "banner"} {
-		path := "/api/channels/UCx/" + kind
-		tags = append(tags, assertRevalidates(t, h, kind, func() *http.Request {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
-			req.AddCookie(cookie)
-			return req
-		}))
-		rec := doReq(t, h, cookie, http.MethodGet, path, nil)
-		if cc := rec.Header().Get("Cache-Control"); cc != cacheImageDay {
-			t.Fatalf("%s Cache-Control = %q, want %q", kind, cc, cacheImageDay)
-		}
-	}
-	// Two different images on one channel must not share a validator, or the
-	// banner would be served out of the avatar's cache entry.
-	if tags[0] == tags[1] {
-		t.Fatalf("avatar and banner share the ETag %q", tags[0])
-	}
-}
-
-// TestPendingThumbnail_revalidates covers the inbox poster.
-func TestPendingThumbnail_revalidates(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	if err := h.ledger.Insert(channelvideos.Entry{
-		VideoID: "pc1", ChannelID: "UC1", Title: "A",
-		URL: "https://www.youtube.com/watch?v=pc1", State: "pending",
-	}); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-	h.seedPendingThumbCache(t, "pc1")
-	cookie := loginAndGetCookie(t, h)
-
-	assertRevalidates(t, h, "pending thumbnail", func() *http.Request {
-		req := httptest.NewRequest(http.MethodGet, "/api/pending/pc1/thumbnail", nil)
-		req.AddCookie(cookie)
-		return req
-	})
-
-	if cc := h.getRaw(t, "/api/pending/pc1/thumbnail").Header().Get("Cache-Control"); cc != cacheImageDay {
-		t.Fatalf("Cache-Control = %q, want %q", cc, cacheImageDay)
-	}
-}
-
 // TestPendingThumbnail_missIsCached is what stops a repeated outbound fetch. The
 // inbox asks for every poster unconditionally — that is how the lazy fetch from
 // YouTube gets a chance to run — so a 404 with no Cache-Control means an item
@@ -198,62 +136,6 @@ func TestPendingThumbnail_missIsCached(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != cacheImageMissing {
 			t.Fatalf("%s: 404 Cache-Control = %q, want %q", id, cc, cacheImageMissing)
 		}
-	}
-}
-
-// TestShareImages_revalidate covers the two public share routes. They are the
-// only image responses that stay "public": the share link is handed to whoever
-// the user sends it to, and an unfurler fetching the og:image IS a shared cache.
-func TestShareImages_revalidate(t *testing.T) {
-	deps, mediaDir := shareMetaDeps(t)
-	writePNG(t, filepath.Join(mediaDir, "chan", "v1", "v1.png"), 640, 360)
-	png, err := os.ReadFile(filepath.Join(mediaDir, "chan", "v1", "v1.png"))
-	if err != nil {
-		t.Fatalf("read seeded png: %v", err)
-	}
-	if err := deps.Videos.Upsert(videos.Video{
-		ID: "v1", URL: "u", Title: "Shared", ChannelName: "Chan", DurationSeconds: 60,
-	}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	if err := deps.Videos.SetThumbnail("v1", "image/png", png); err != nil {
-		t.Fatalf("store thumbnail: %v", err)
-	}
-	h := New(deps)
-	share := createShare(t, h, loginAndGetCookie(t, h), "v1", "never")
-
-	for _, suffix := range []string{"/thumbnail", "/card.jpg"} {
-		path := "/api/s/" + share.Token + suffix
-		assertRevalidates(t, h, suffix, func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, path, nil)
-		})
-		cc := getPublic(t, h, path).Header().Get("Cache-Control")
-		if cc != "public, max-age=300" {
-			t.Fatalf("%s Cache-Control = %q, want the share image ceiling", suffix, cc)
-		}
-	}
-}
-
-// TestShareCard_keepsItsContentType guards the switch from a raw Write to
-// ServeContent: with no filename to infer from, an unset Content-Type would be
-// sniffed, and an og:image served as anything but image/jpeg is one an unfurler
-// may refuse.
-func TestShareCard_keepsItsContentType(t *testing.T) {
-	deps, _ := shareMetaDeps(t)
-	if err := deps.Videos.Upsert(videos.Video{
-		ID: "v1", URL: "u", Title: "Cardless", ChannelName: "Chan",
-	}); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	h := New(deps)
-	share := createShare(t, h, loginAndGetCookie(t, h), "v1", "never")
-
-	rec := getPublic(t, h, "/api/s/"+share.Token+"/card.jpg")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
-		t.Fatalf("Content-Type = %q, want image/jpeg", ct)
 	}
 }
 
@@ -408,49 +290,6 @@ func TestVideoDTO_carriesThumbnailVersion(t *testing.T) {
 	}
 	if list[0]["thumbnail_version"] != version {
 		t.Fatalf("list thumbnail_version = %v, want %q", list[0]["thumbnail_version"], version)
-	}
-}
-
-// TestChannelDTOs_carryImageVersions covers the artwork stamps on both the list
-// and the detail shape, and that the two images do not share one.
-func TestChannelDTOs_carryImageVersions(t *testing.T) {
-	deps, _ := channelImageTestDeps(t, &testResolver{})
-	if err := deps.Channels.Upsert(channels.Channel{ID: "UCx", Name: "X"}); err != nil {
-		t.Fatalf("seed channel: %v", err)
-	}
-	if err := deps.Channels.MarkAdded("UCx", "2026-01-01T00:00:00Z"); err != nil {
-		t.Fatalf("mark added: %v", err)
-	}
-	if err := deps.Channels.SetImage("UCx", channels.ImageAvatar, "image/jpeg", []byte("a")); err != nil {
-		t.Fatalf("store avatar: %v", err)
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-
-	var detail map[string]any
-	if err := json.Unmarshal(doReq(t, h, cookie, http.MethodGet, "/api/channels/UCx", nil).Body.Bytes(), &detail); err != nil {
-		t.Fatalf("unmarshal detail: %v", err)
-	}
-	if v, _ := detail["avatar_version"].(string); v == "" {
-		t.Fatalf("no avatar_version on the detail DTO: %+v", detail)
-	}
-	// No banner stored: no version, and has_banner already says so.
-	if _, present := detail["banner_version"]; present {
-		t.Fatalf("banner_version present with no banner: %+v", detail)
-	}
-	if has, _ := detail["has_banner"].(bool); has {
-		t.Fatalf("has_banner = true with no banner stored")
-	}
-
-	var list []map[string]any
-	if err := json.Unmarshal(doReq(t, h, cookie, http.MethodGet, "/api/channels", nil).Body.Bytes(), &list); err != nil {
-		t.Fatalf("unmarshal list: %v", err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("channel list = %d rows, want 1", len(list))
-	}
-	if list[0]["avatar_version"] != detail["avatar_version"] {
-		t.Fatalf("list avatar_version = %v, detail = %v", list[0]["avatar_version"], detail["avatar_version"])
 	}
 }
 

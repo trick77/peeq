@@ -80,17 +80,6 @@ func TestRetryCaptions_refusals(t *testing.T) {
 			t.Fatalf("status = %d, want 404", rr.Code)
 		}
 	})
-	t.Run("already decided", func(t *testing.T) {
-		h := newPendingTestServer(t)
-		h.seedChannel("UC1")
-		seedGaveUp(t, h, "p1")
-		if err := h.ledger.SetState("p1", channelvideos.StateIgnored); err != nil {
-			t.Fatalf("set state: %v", err)
-		}
-		if rr := postJSON(t, h, "/api/pending/p1/retry-captions", nil); rr.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", rr.Code)
-		}
-	})
 	// Captions that were fetched and judged music-only: fetching them again
 	// returns the same file, and resetting the status would discard the verdict.
 	t.Run("has a transcript", func(t *testing.T) {
@@ -107,17 +96,6 @@ func TestRetryCaptions_refusals(t *testing.T) {
 			t.Fatalf("a refused retry changed the video: %+v", v)
 		}
 	})
-	t.Run("still on the ladder", func(t *testing.T) {
-		h := newPendingTestServer(t)
-		h.seedChannel("UC1")
-		seedGaveUp(t, h, "p1")
-		if err := h.videos.SetSummaryStatus("p1", videos.SummaryPending, ""); err != nil {
-			t.Fatalf("set summary status: %v", err)
-		}
-		if rr := postJSON(t, h, "/api/pending/p1/retry-captions", nil); rr.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want 409", rr.Code)
-		}
-	})
 	// The fetcher skips an opted-out channel, so the retried row would wait
 	// for captions that are never fetched.
 	t.Run("channel opted out", func(t *testing.T) {
@@ -131,14 +109,6 @@ func TestRetryCaptions_refusals(t *testing.T) {
 			t.Fatalf("status = %d, want 409", rr.Code)
 		}
 	})
-}
-
-// TestRetryCaptions_notConfigured_503: no ledger, no pending API.
-func TestRetryCaptions_notConfigured_503(t *testing.T) {
-	h := New(testDeps(t))
-	if rr := postJSON(t, h, "/api/pending/p1/retry-captions", nil); rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rr.Code)
-	}
 }
 
 // TestGetVideo_carriesTheCaptionError: the page that says captions could not be

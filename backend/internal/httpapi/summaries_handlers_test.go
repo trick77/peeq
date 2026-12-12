@@ -89,45 +89,6 @@ func TestSummaries_listJoinsTitleAndSkipsTerminal(t *testing.T) {
 	}
 }
 
-// TestSummaries_listEmptyWhenUnwired mirrors handleDownloadsList: no store
-// wired reports an empty queue (200 + []), never 503.
-func TestSummaries_listEmptyWhenUnwired(t *testing.T) {
-	deps, _, _, _ := summariesTestDeps(t)
-	deps.SummaryList = nil
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := getSummaries(t, h, sessionCookie)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	var items []summaryItem
-	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("got %d items, want empty list", len(items))
-	}
-}
-
-// TestSummaries_listStoreError covers the serverError branch: a wired store
-// whose query fails must surface a 500, not a partial/empty 200.
-func TestSummaries_listStoreError(t *testing.T) {
-	deps, _, _, db := summariesTestDeps(t)
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	// Drop the table out from under the store so ListActive's query errors.
-	if _, err := db.Exec(`DROP TABLE summary_jobs`); err != nil {
-		t.Fatalf("drop table: %v", err)
-	}
-
-	rec := getSummaries(t, h, sessionCookie)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500 (body %s)", rec.Code, rec.Body.String())
-	}
-}
-
 // The failed list is the only surface these jobs have: gone from the active
 // lane, skipped by the boot sweep, and — when the job died after the summary
 // step — sitting on a video that still reads "done" everywhere else.

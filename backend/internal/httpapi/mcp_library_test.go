@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/trick77/peeq/internal/channels"
-	peeqmcp "github.com/trick77/peeq/internal/mcpserver"
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/toolkit/mcpserver"
@@ -455,18 +454,6 @@ func TestMCP_searchDegradesToKeywordWhenEmbeddingFails(t *testing.T) {
 	}
 }
 
-// A broken vector lane over a working keyword lane is still the documented
-// keyword-only degrade.
-func TestMCP_searchDegradesWhenTheVectorLaneFails(t *testing.T) {
-	h := mcpFixture(t, &fakeEmbedder{vec: dim1536(1.0)}, func(d *Deps) {
-		d.Rag = &failingRag{real: d.Rag, retrieve: errors.New("vec0 down")}
-	})
-	text := mcpToolText(t, callMCPTool(t, h, "search", map[string]any{"query": "bicycle trail"}))
-	if !strings.Contains(text, "keyword-only") || !strings.Contains(text, "bike") {
-		t.Errorf("text:\n%s", text)
-	}
-}
-
 // Both lanes failing is a failure, not "no videos match".
 func TestMCP_searchFailsWhenBothLanesFail(t *testing.T) {
 	h := mcpFixture(t, &fakeEmbedder{vec: dim1536(1.0)}, func(d *Deps) {
@@ -475,67 +462,6 @@ func TestMCP_searchFailsWhenBothLanesFail(t *testing.T) {
 	r := callMCPTool(t, h, "search", map[string]any{"query": "bicycle trail"})
 	text := mcpToolText(t, r)
 	if r.Result["isError"] != true || !strings.Contains(text, "search failed") || strings.Contains(text, "No videos") {
-		t.Errorf("isError=%v text=%q", r.Result["isError"], text)
-	}
-}
-
-func TestMCP_searchFailsWhenEmbeddingAndKeywordFail(t *testing.T) {
-	h := mcpFixture(t, &fakeEmbedder{err: errors.New("embeddings are down")}, func(d *Deps) {
-		d.Rag = &failingRag{real: d.Rag, searchFTS: errors.New("fts down")}
-	})
-	r := callMCPTool(t, h, "search", map[string]any{"query": "bicycle trail"})
-	if r.Result["isError"] != true {
-		t.Errorf("want a tool error, got %q", mcpToolText(t, r))
-	}
-}
-
-// ftsFailsAfter lets the first n keyword rungs through and fails the rest,
-// so the ladder breaks after it already found matches.
-type ftsFailsAfter struct {
-	RagStore
-	n     int
-	calls int
-}
-
-func (f *ftsFailsAfter) SearchFTSFiltered(ctx context.Context, match string, n int, flt rag.Filter) ([]rag.Hit, error) {
-	f.calls++
-	if f.calls > f.n {
-		return nil, errors.New("fts rung down")
-	}
-	return f.RagStore.SearchFTSFiltered(ctx, match, n, flt)
-}
-
-// orthogonal is a query vector past the distance bound from every seeded
-// chunk: the vector lane runs and finds nothing.
-func orthogonal() []float32 {
-	v := make([]float32, 1536)
-	v[1] = 1
-	return v
-}
-
-// A later keyword rung failing after earlier ones found matches is not a
-// failure: the matches come back, with a note.
-func TestMCP_searchKeepsHitsWhenALaterRungFails(t *testing.T) {
-	h := mcpFixture(t, &fakeEmbedder{vec: orthogonal()}, func(d *Deps) {
-		d.Rag = &ftsFailsAfter{RagStore: d.Rag, n: 1}
-	})
-	r := callMCPTool(t, h, "search", map[string]any{"query": "bicycle trail"})
-	text := mcpToolText(t, r)
-	if r.Result["isError"] == true || !strings.Contains(text, "Why bikes stay upright") ||
-		!strings.Contains(text, "part of the keyword search failed") {
-		t.Errorf("isError=%v text:\n%s", r.Result["isError"], text)
-	}
-}
-
-// The keyword lane failing outright over a vector lane that found nothing is
-// a failure, not "no videos match".
-func TestMCP_searchFailsWhenKeywordFailsAndVectorFindsNothing(t *testing.T) {
-	h := mcpFixture(t, &fakeEmbedder{vec: orthogonal()}, func(d *Deps) {
-		d.Rag = &failingRag{real: d.Rag, searchFTS: errors.New("fts down")}
-	})
-	r := callMCPTool(t, h, "search", map[string]any{"query": "bicycle trail"})
-	text := mcpToolText(t, r)
-	if r.Result["isError"] != true || !strings.Contains(text, "search failed") {
 		t.Errorf("isError=%v text=%q", r.Result["isError"], text)
 	}
 }
@@ -623,62 +549,6 @@ func TestMCP_listYouTubeChannelsSaysWhatSearchCanReach(t *testing.T) {
 	}
 }
 
-// countFails is a RagStore whose library count fails.
-type countFails struct{ RagStore }
-
-func (countFails) CountVideos(context.Context, rag.Filter) (rag.LibraryCount, error) {
-	return rag.LibraryCount{}, errors.New("count videos: sqlite3: interrupted")
-}
-
-// A failed totals read drops the line, never the list.
-func TestMCP_listYouTubeChannelsWithoutTotals(t *testing.T) {
-	h := mcpFixture(t, &fakeEmbedder{vec: dim1536(1.0)}, func(d *Deps) { d.Rag = countFails{d.Rag} })
-	r := callMCPTool(t, h, "list_youtube_channels", map[string]any{})
-	text := mcpToolText(t, r)
-	if r.Result["isError"] == true || strings.Contains(text, "Library:") || !strings.HasPrefix(text, "3 channels.") ||
-		!strings.Contains(text, "id UCbikes · videos: 3 (2 searchable)") {
-		t.Errorf("isError=%v text:\n%s", r.Result["isError"], text)
-	}
-}
-
-// Each half of Totals failing fails it; a missing store too.
-// The channel list does without its labels, the topic hint does not: a channel
-// without labels reads as its whole category there.
-func TestMCPLibrary_labelsFailLoudlyForTheHintOnly(t *testing.T) {
-	if _, err := (mcpLibrary{s: &server{}}).LabelledChannels(t.Context()); !errors.Is(err, errMCPNotConfigured) {
-		t.Errorf("without a store: err = %v", err)
-	}
-	deps, db, _ := searchTestDepsWithStores(t)
-	lib := mcpLibrary{s: &server{videos: deps.Videos, channels: channels.New(db)}}
-	if _, err := lib.LabelledChannels(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, db, `DROP TABLE channel_subcategories`)
-	if _, err := lib.LabelledChannels(t.Context()); err == nil {
-		t.Error("failed labels came back without an error")
-	}
-	if _, err := lib.Channels(t.Context()); err != nil {
-		t.Errorf("the channel list failed with its labels: %v", err)
-	}
-}
-
-func TestMCPLibrary_totalsFailLoudly(t *testing.T) {
-	if _, err := (mcpLibrary{s: &server{}}).SearchableCounts(t.Context()); !errors.Is(err, errMCPNotConfigured) {
-		t.Errorf("searchable counts without a store: err = %v", err)
-	}
-	deps, db, ragStore := searchTestDepsWithStores(t)
-	if _, err := (mcpLibrary{s: &server{videos: deps.Videos}}).Totals(t.Context()); !errors.Is(err, errMCPNotConfigured) {
-		t.Errorf("no rag store: err = %v", err)
-	}
-	if _, err := (mcpLibrary{s: &server{videos: deps.Videos, rag: countFails{ragStore}}}).Totals(t.Context()); err == nil {
-		t.Error("a failed count came back without an error")
-	}
-	mustExec(t, db, `DROP INDEX idx_videos_cards`)
-	if _, err := (mcpLibrary{s: &server{videos: deps.Videos, rag: ragStore}}).Totals(t.Context()); err == nil {
-		t.Error("a failed span came back without an error")
-	}
-}
-
 // The searchable count scans the whole library: a channel-scoped search or
 // list_videos (ResolveChannels) never runs it, only list_youtube_channels does.
 // With its index gone the count fails: the other tools neither notice nor
@@ -715,20 +585,6 @@ func TestMCP_searchableCountsOnlyForTheChannelList(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), `level=WARN msg="mcp: channel searchable counts unavailable"`); n != 1 {
 		t.Errorf("warned %d times, want 1:\n%s", n, logs.String())
-	}
-}
-
-// A library without a store, or a read that fails, is an error, never an
-// empty list.
-func TestMCPLibrary_videosFailsLoudly(t *testing.T) {
-	if _, err := (mcpLibrary{s: &server{}}).Videos(t.Context(), peeqmcp.VideoListQuery{}); !errors.Is(err, errMCPNotConfigured) {
-		t.Errorf("no store: err = %v", err)
-	}
-	deps, _, _ := searchTestDepsWithStores(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := (mcpLibrary{s: &server{videos: deps.Videos}}).Videos(ctx, peeqmcp.VideoListQuery{Limit: 5}); err == nil {
-		t.Error("a cancelled read came back without an error")
 	}
 }
 

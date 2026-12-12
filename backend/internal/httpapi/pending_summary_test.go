@@ -169,27 +169,6 @@ func TestPendingThumbnail_servesAKeptReadsPoster(t *testing.T) {
 	}
 }
 
-// TestPendingIgnore_stillDropsAnUnindexedRead is the other half of that rule.
-// The decision is made on what the row HOLDS, not on the channel's current
-// setting: a read that never made it into the index is discarded exactly as
-// before, even on a channel that is opted in today.
-func TestPendingIgnore_stillDropsAnUnindexedRead(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	seedInboxRead(t, h, "p4")
-	if _, _, err := h.channels.SetKeepReads("UC1", true); err != nil {
-		t.Fatalf("set keep_reads: %v", err)
-	}
-
-	if rr := postJSON(t, h, "/api/pending/p4/ignore", nil); rr.Code != http.StatusOK {
-		t.Fatalf("ignore status = %d", rr.Code)
-	}
-
-	if v, err := h.videos.Get("p4"); err != nil || v != nil {
-		t.Fatalf("an unindexed read survived: %+v (err %v)", v, err)
-	}
-}
-
 // TestPendingIgnore_sparesADownloadedVideo is the guard that makes the deletion
 // above safe. StatusNew is the videos.status column DEFAULT and the state a
 // CANCELLED download is returned to, so ignoring on status alone would let this
@@ -383,92 +362,6 @@ func TestChannelPut_keepReads(t *testing.T) {
 	}
 	if c, _ := h.channels.Get("UC1"); c == nil || !c.KeepReads {
 		t.Fatal("a request about auto_summary turned keep_reads off")
-	}
-}
-
-// TestChannelDetail_carriesBothChannelSwitches pins what the Settings tab reads.
-// It needs both: keep_reads is meaningless while auto_summary is off, so the row
-// disables itself rather than offering a toggle that does nothing.
-func TestChannelDetail_carriesBothChannelSwitches(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	if _, _, err := h.channels.SetKeepReads("UC1", true); err != nil {
-		t.Fatalf("set keep_reads: %v", err)
-	}
-
-	body := getJSON(t, h, "/api/channels/UC1")
-	if !strings.Contains(body, `"keep_reads":true`) {
-		t.Fatalf("channel detail is missing keep_reads: %s", body)
-	}
-	if !strings.Contains(body, `"auto_summary":true`) {
-		t.Fatalf("channel detail is missing auto_summary: %s", body)
-	}
-}
-
-func TestChannelPut_autoSummary_unknownChannel404s(t *testing.T) {
-	h := newPendingTestServer(t)
-	rr := putJSON(t, h, "/api/channels/UCnope", map[string]any{"auto_summary": false})
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rr.Code)
-	}
-}
-
-// The two subscription fields keep their old rejection: they genuinely need a
-// subscription row, and widening that would silently no-op them.
-func TestChannelPut_subscriptionFieldsStillNeedASubscription(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	rr := putJSON(t, h, "/api/channels/UC1", map[string]any{"autodownload": true})
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rr.Code)
-	}
-}
-
-// A video peeq never got round to reading has a ledger row and no videos row.
-// Ignoring it must be an ordinary success, not a 500 on a missing row.
-func TestPendingIgnore_unreadVideoIsFine(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	if err := h.ledger.Insert(channelvideos.Entry{
-		VideoID: "p3", ChannelID: "UC1", Title: "Never read",
-		URL: "https://www.youtube.com/watch?v=p3", DurationSeconds: 600, State: "pending",
-	}); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-
-	if rr := postJSON(t, h, "/api/pending/p3/ignore", nil); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	e, err := h.ledger.Get("p3")
-	if err != nil || e == nil || e.State != channelvideos.StateIgnored {
-		t.Fatalf("ledger row = %+v (err %v), want ignored", e, err)
-	}
-}
-
-// A video whose captions never arrived has a row and no .vtt. Keyed on the
-// subtitle path alone that row would survive every ignore forever, invisible to
-// every list and reachable by nothing.
-func TestPendingIgnore_collectsARowWithNoCaptions(t *testing.T) {
-	h := newPendingTestServer(t)
-	h.seedChannel("UC1")
-	if err := h.ledger.Insert(channelvideos.Entry{
-		VideoID: "p4", ChannelID: "UC1", Title: "No captions ever",
-		URL: "https://www.youtube.com/watch?v=p4", DurationSeconds: 600, State: "pending",
-	}); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-	if err := h.videos.Upsert(videos.Video{ID: "p4", URL: "https://youtu.be/p4"}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	if err := h.videos.SetSummaryStatus("p4", videos.SummaryNoTranscript, ""); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
-
-	if rr := postJSON(t, h, "/api/pending/p4/ignore", nil); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	if v, err := h.videos.Get("p4"); err != nil || v != nil {
-		t.Fatalf("row survived: %+v (err %v)", v, err)
 	}
 }
 

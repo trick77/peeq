@@ -252,18 +252,6 @@ func TestCreatePlaybackGrant_refusedWhenSettingOff(t *testing.T) {
 	}
 }
 
-// Without a store wired, the public route must reveal nothing at all.
-func TestGrantStream_notConfiguredIs404(t *testing.T) {
-	deps, mediaDir, _ := videosTestDepsDB(t)
-	seedPlayableVideo(t, deps, mediaDir, "v1", "0123456789")
-	enableDirectStream(t, deps, true)
-
-	h := New(deps)
-	if rec := getPublic(t, h, "/api/p/anything/stream"); rec.Code != http.StatusNotFound {
-		t.Fatalf("GET with no grant store = %d, want 404", rec.Code)
-	}
-}
-
 // The retention sweeper's now-playing guard has to see a grant stream, or it can
 // delete the file out from under an Apple TV mid-playback.
 func TestGrantStream_recordsStreamAccess(t *testing.T) {

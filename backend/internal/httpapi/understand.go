@@ -130,13 +130,6 @@ type queryFilters struct {
 	ChannelSubcategory string `json:"channel_subcategory"`
 }
 
-// empty reports that the question carried no structured constraint at all, so
-// the whole resolution step can be skipped.
-func (f queryFilters) empty() bool {
-	return len(f.Channels) == 0 && f.Watched == "" && !f.Favorite &&
-		f.Category == "" && f.After == "" && f.Before == "" && f.ChannelSubcategory == ""
-}
-
 // queryUnderstanding is what the call reports.
 type queryUnderstanding struct {
 	// Topic is the question with its framing removed: "bike geometry" from

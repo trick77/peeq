@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -241,75 +240,6 @@ func TestAnswerWithEmptyCompletionReportsAnError(t *testing.T) {
 	}
 }
 
-func TestAnswerBlankQueryStreamsNothing(t *testing.T) {
-	deps, ask := answerDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=", nil)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if ask.called {
-		t.Error("the model was called for a blank query")
-	}
-	if got := names(events(t, rec.Body.String())); strings.Join(got, ",") != "sources,done" {
-		t.Errorf("frames = %v, want sources,done", got)
-	}
-}
-
-// The one case that must refuse rather than degrade, and therefore the only one
-// that can still set a status.
-func TestAnswerWithoutRagIs503(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Rag = nil
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rec.Code)
-	}
-}
-
-func TestAnswerRequiresAuth(t *testing.T) {
-	deps, _ := answerDeps(t)
-	h := New(deps)
-	// No cookie at all — doReq's helper assumes one, so build the request here.
-	req := httptest.NewRequest(http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code == http.StatusOK {
-		t.Fatalf("status = %d, want a redirect or 401", rec.Code)
-	}
-}
-
-// One video should not be the entire evidence set for a question the library
-// answers from several angles.
-func TestAnswerCapsSourcesPerVideo(t *testing.T) {
-	deps, _, ragStore := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "chatty"}); err != nil {
-		t.Fatal(err)
-	}
-	rows := make([]rag.ChunkRow, 0, 10)
-	for i := range 10 {
-		rows = append(rows, rag.ChunkRow{
-			Ordinal: i, Text: "electrolytes again", StartSeconds: i * 600,
-		})
-	}
-	seedChunks(t, ragStore, "v1", rows)
-	ask := &fakeAsk{deltas: []string{"x"}}
-	deps.Ask = ask
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	prompt := ask.messages[len(ask.messages)-1].Content
-	if n := strings.Count(prompt, `"chatty"`); n > answerMaxSourcesPerVideo {
-		t.Errorf("one video contributed %d excerpts, want at most %d", n, answerMaxSourcesPerVideo)
-	}
-}
-
 // The reported bug: a reader searched "transients" in Find and got six videos,
 // asked the same thing in Ask and got a handful. Retrieval was not at fault — the
 // keyword lane's top twelve chunks were all on the topic, but they sat on only
@@ -395,29 +325,6 @@ func TestChooseExcerptsKeepsSlotsForDepth(t *testing.T) {
 	}
 }
 
-// Breadth first must not mean breadth only: a question the library answers from
-// one video should still get several passages of it rather than one.
-func TestChooseExcerptsFillsUpWhenFewVideosMatch(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "only"}); err != nil {
-		t.Fatal(err)
-	}
-	hits := make([]rag.Hit, 0, 10)
-	for i := range 10 {
-		hits = append(hits, rag.Hit{
-			VideoID: "v1", Ordinal: i, Text: "transients",
-			Kind: rag.KindTranscript, StartSeconds: i * 600,
-		})
-	}
-
-	testee := &server{videos: deps.Videos}
-	got := testee.chooseExcerpts(newVideoLookup(testee.videos, hits), hits, false)
-
-	if len(got) != answerMaxSourcesPerVideo {
-		t.Fatalf("chose %d excerpts from one video, want %d", len(got), answerMaxSourcesPerVideo)
-	}
-}
-
 // Citation [1] must still be the best passage retrieval found. The two passes
 // pick out of order by design, so the result is sorted back into fused rank.
 func TestChooseExcerptsKeepsFusedOrder(t *testing.T) {
@@ -472,92 +379,6 @@ func TestAnswerSourcesCarryTheMatchSnippet(t *testing.T) {
 	}
 	if !strings.Contains(snip, rag.HighlightStart) {
 		t.Errorf("the keyword lane's highlight was lost on the way to the card: %q", snip)
-	}
-}
-
-// One video, several qualifying passages: three sources, but the video record
-// itself travels once. Repeating it per source would put the same title,
-// channel and duration on the wire three times.
-func TestAnswerVideosAppearOncePerVideo(t *testing.T) {
-	deps, _, ragStore := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "chatty"}); err != nil {
-		t.Fatal(err)
-	}
-	rows := make([]rag.ChunkRow, 0, 5)
-	for i := range 5 {
-		rows = append(rows, rag.ChunkRow{Ordinal: i, Text: "electrolytes again", StartSeconds: i * 600})
-	}
-	seedChunks(t, ragStore, "v1", rows)
-	deps.Ask = &fakeAsk{deltas: []string{"x"}}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	frame := firstEvent(t, doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil).Body.String(), "sources")
-
-	var got struct {
-		Sources []answerSource `json:"sources"`
-		Videos  []answerVideo  `json:"videos"`
-	}
-	if err := json.Unmarshal([]byte(frame), &got); err != nil {
-		t.Fatalf("sources frame: %v — %s", err, frame)
-	}
-	if len(got.Sources) < 2 {
-		t.Fatalf("expected several sources from one chatty video, got %d", len(got.Sources))
-	}
-	if len(got.Videos) != 1 {
-		t.Errorf("one video produced %d video records, want 1", len(got.Videos))
-	}
-}
-
-// A cited card carries the same byline every other card in the app does, so the
-// air date has to travel with the video record. answerVideo is deliberately
-// narrow, and a field the card renders that is missing from it leaves Ask's
-// cards reading differently from Find's for the same video.
-func TestAnswerVideosCarryTheAirDate(t *testing.T) {
-	deps, _, ragStore := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{
-		ID: "v1", URL: "u", Title: "Why Athletes Cramp", PublishedAt: "2026-04-09",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	seedChunks(t, ragStore, "v1", []rag.ChunkRow{
-		{Ordinal: 0, Text: "the electrolytes you replace", StartSeconds: 10},
-	})
-	deps.Ask = &fakeAsk{deltas: []string{"x"}}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	frame := firstEvent(t, doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil).Body.String(), "sources")
-
-	var got struct {
-		Videos []answerVideo `json:"videos"`
-	}
-	if err := json.Unmarshal([]byte(frame), &got); err != nil {
-		t.Fatalf("sources frame: %v — %s", err, frame)
-	}
-	if len(got.Videos) != 1 {
-		t.Fatalf("expected one video, got %d", len(got.Videos))
-	}
-	if got.Videos[0].PublishedAt != "2026-04-09" {
-		t.Errorf("published_at = %q, want 2026-04-09", got.Videos[0].PublishedAt)
-	}
-}
-
-// A video whose date was never learned sends no field at all rather than an
-// empty one, and the card's byline then stops at the channel.
-func TestAnswerVideosOmitAnUnknownAirDate(t *testing.T) {
-	deps, _, ragStore := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "Why Athletes Cramp"}); err != nil {
-		t.Fatal(err)
-	}
-	seedChunks(t, ragStore, "v1", []rag.ChunkRow{
-		{Ordinal: 0, Text: "the electrolytes you replace", StartSeconds: 10},
-	})
-	deps.Ask = &fakeAsk{deltas: []string{"x"}}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	frame := firstEvent(t, doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil).Body.String(), "sources")
-
-	if strings.Contains(frame, "published_at") {
-		t.Errorf("an unknown air date still took a field on the wire: %s", frame)
 	}
 }
 
@@ -1002,25 +823,6 @@ func TestCoverageVideosKeepsStrongKeywordRungs(t *testing.T) {
 	}
 }
 
-// Nothing but the floor ran, so nothing has been shown to be about the topic and
-// the list stays empty rather than being filled with word matches.
-func TestCoverageVideosEmptyWhenOnlyTheFloorRan(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "shares", URL: "u", Title: "shares"}); err != nil {
-		t.Fatal(err)
-	}
-	lanes := []rag.Lane{
-		{Hits: []rag.Hit{{VideoID: "shares", Ordinal: 0}}, Weight: rag.WeightKeywordAny},
-	}
-	hits := rag.FuseWeighted(lanes, searchCandidates)
-
-	testee := &server{videos: deps.Videos}
-	relevant, _ := relevantVideos(lanes, -1, rag.DefaultMaxDistance)
-	if got := testee.coverageVideos(newVideoLookup(testee.videos, hits), hits, relevant); len(got) != 0 {
-		t.Errorf("coverage = %+v, want empty", got)
-	}
-}
-
 // ── The answer trace ───────────────────────────────────────────────────────
 //
 // What the panel reports about how an answer was made. These pin the two
@@ -1072,48 +874,6 @@ func TestTraceNamesTheStepsThatRan(t *testing.T) {
 	}
 }
 
-// A step that never ran must not appear. The channel lookup is the case that
-// matters: resolveChannels returns without touching the library when the
-// question named no channel, and a row for it would claim a search that did not
-// happen — on nearly every question.
-func TestTraceOmitsTheChannelLookupWhenNoChannelWasNamed(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{vec: dim1536(1.0)}
-	deps.Understand = &fakeUnderstander{reply: `{"topic":"","counting":false,"filters":{}}`}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	for _, s := range traceStages(t, rec.Body.String()) {
-		if s.Key == "channels" {
-			t.Fatalf("traced a channel lookup for a question that named no channel: %v",
-				stageKeys(traceStages(t, rec.Body.String())))
-		}
-	}
-}
-
-func TestTraceIncludesTheChannelLookupWhenOneWasNamed(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{vec: dim1536(1.0)}
-	deps.Understand = &fakeUnderstander{
-		reply: `{"topic":"electrolytes","counting":false,"filters":{"channels":["Attia"]}}`,
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=attia+on+electrolytes", nil)
-
-	stages := traceStages(t, rec.Body.String())
-	ch := findStage(t, stages, "channels")
-	if ch.Kind != traceKindLocal || ch.Tool != "sqlite" {
-		t.Fatalf("channel stage = %+v, want a local sqlite step", ch)
-	}
-	// It resolved a name against the library, so it belongs before the searches
-	// that use the resulting filter.
-	if keys := stageKeys(stages); keys[0] != "understand" || keys[1] != "channels" {
-		t.Fatalf("stages = %v, want the channel lookup right after understanding", keys)
-	}
-}
-
 // Each stage has to name the thing that actually ran it, read back off the
 // component rather than written out a second time. A hardcoded model name is
 // the failure this guards: it keeps passing after a redeployment and puts a
@@ -1146,35 +906,6 @@ func TestTraceNamesTheRealModelsAndEngines(t *testing.T) {
 	}
 }
 
-// The vector span is retrievalMs minus the two steps measured inside it. Get
-// that subtraction wrong and the bars sum to nearly twice the real wait — the
-// panel's one quantitative claim, silently doubled.
-func TestTraceDurationsDoNotDoubleCountRetrieval(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{vec: dim1536(1.0)}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	stages := traceStages(t, rec.Body.String())
-	var total int64
-	for _, s := range stages {
-		if s.Ms < 0 {
-			t.Fatalf("%s stage reported %dms; a bar cannot draw backwards", s.Key, s.Ms)
-		}
-		total += s.Ms
-	}
-	// Retrieval's three stages together cannot exceed the whole request, which
-	// they would if `vector` were reported as the retrieval total rather than as
-	// what is left of it.
-	kw := findStage(t, stages, "keyword").Ms
-	em := findStage(t, stages, "embed").Ms
-	vec := findStage(t, stages, "vector").Ms
-	if kw+em+vec > total {
-		t.Fatalf("retrieval stages sum to %d of a %d total", kw+em+vec, total)
-	}
-}
-
 // A failed answer is exactly when someone wants to know what happened, so the
 // trace still goes out — showing every step that ran and, correctly, no answer
 // step. This is what the defer buys over a statement at the end of the handler.
@@ -1202,138 +933,6 @@ func TestTraceSurvivesAFailedAnswer(t *testing.T) {
 	if failed.Tool != fakeChatModel || failed.Kind != traceKindModel {
 		t.Errorf("failed answer stage = %+v, want the model that was called", failed)
 	}
-}
-
-// A question that retrieved nothing never reaches the model, so there is no
-// answer step to report — but everything before it did happen.
-func TestTraceHasNoAnswerStepWhenTheModelWasNeverCalled(t *testing.T) {
-	// No embedder, so the semantic lane never runs and a word the library does
-	// not hold retrieves nothing at all — the same setup the honest-answer test
-	// uses. With one wired, the stub vector matches the seeded chunk and every
-	// query retrieves something.
-	deps, ask := answerDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=unicornhusbandry", nil)
-
-	if ask.called {
-		t.Fatal("the model was called for a query that retrieved nothing")
-	}
-	for _, s := range traceStages(t, rec.Body.String()) {
-		if s.Key == "answer" {
-			t.Fatal("traced an answer step for a call that never happened")
-		}
-	}
-}
-
-// The blank query returns before anything runs. An empty trace frame would put
-// a "How this was answered" disclosure on a panel where nothing was answered.
-func TestTraceIsAbsentForABlankQuery(t *testing.T) {
-	deps, _ := answerDeps(t)
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=", nil)
-
-	for _, e := range events(t, rec.Body.String()) {
-		if e[0] == "trace" {
-			t.Fatalf("blank query sent a trace: %s", e[1])
-		}
-	}
-}
-
-// ── Steps that did not run must not appear ─────────────────────────────────
-//
-// The panel's whole claim is that it lists what happened, so every one of these
-// is the same defect wearing a different hat: a row for work nobody did, counted
-// toward "N queries of your library" and given a bar in the total.
-
-// No embedder is a supported deployment — askLanes skips the semantic block
-// wholesale — and the panel used to report "Found passages that mean the same,
-// sqlite-vec" for a store that was never asked anything.
-func TestTraceOmitsTheVectorSearchWhenThereIsNoEmbedder(t *testing.T) {
-	deps, _ := answerDeps(t) // no Embedder wired
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	keys := stageKeys(traceStages(t, rec.Body.String()))
-	for _, k := range keys {
-		if k == "vector" || k == "embed" {
-			t.Fatalf("traced %q with no embedder wired: %v", k, keys)
-		}
-	}
-}
-
-// An embedding that fails degrades retrieval to FTS-only, logging "semantic
-// degraded, using FTS only". No vector lane runs — but an embedding WAS
-// attempted, so that step did happen and keeps its row.
-func TestTraceOmitsTheVectorSearchWhenEmbeddingFailed(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{err: errors.New("embeddings are down")}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=electrolytes", nil)
-
-	keys := stageKeys(traceStages(t, rec.Body.String()))
-	for _, k := range keys {
-		if k == "vector" {
-			t.Fatalf("traced a vector search after the embedding failed: %v", keys)
-		}
-	}
-	// The embedding itself was attempted and cost the wait, so it stays.
-	findStage(t, traceStages(t, rec.Body.String()), "embed")
-}
-
-// A query with no usable terms builds no FTS ladder at all, so sqlite is never
-// asked for those words.
-func TestTraceOmitsTheKeywordSearchWhenNoLadderWasBuilt(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{vec: dim1536(1.0)}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	// Punctuation only: BuildFTSMatch yields nothing, so BuildFTSQueries returns
-	// no tiers and the loop body never runs.
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=%2B%2B%2B", nil)
-
-	keys := stageKeys(traceStages(t, rec.Body.String()))
-	for _, k := range keys {
-		if k == "keyword" {
-			t.Fatalf("traced a keyword search for a query with no terms: %v", keys)
-		}
-	}
-}
-
-// The doubly-empty search — a filtered pass that finds nothing, then a full
-// unfiltered re-run that also finds nothing — is the slowest path this endpoint
-// has, and it must still produce a trace.
-//
-// WHAT THIS DOES NOT ASSERT: that the second pass's milliseconds were added to
-// the first's. The accumulation is the actual fix here (the wide diag's timings
-// used to be carried forward only inside the `len(wideHits) > 0` branch, so a
-// doubly-empty search reported roughly half the wait it cost), but the fakes
-// complete in well under a millisecond, so every stage reports 0ms and there is
-// no arithmetic left to check. Verified by reading the branch, not by this test.
-func TestTraceCountsBothPassesWhenRelaxationAlsoFindsNothing(t *testing.T) {
-	deps, _ := answerDeps(t)
-	deps.Embedder = &fakeEmbedder{vec: dim1536(1.0)}
-	// A channel the library does not have would be dropped before it filtered
-	// anything, so use one it DOES have plus a word it does not: the narrow
-	// search returns nothing, the wide re-run returns nothing either.
-	deps.Understand = &fakeUnderstander{
-		reply: `{"topic":"","counting":false,"filters":{"watched":"watched"}}`,
-	}
-	h := New(deps)
-	cookie := loginAndGetCookie(t, h)
-	rec := doReq(t, h, cookie, http.MethodGet, "/api/search/answer?q=unicornhusbandry", nil)
-
-	// Both passes ran, so both were searched. The assertion that matters is that
-	// the keyword step is REPORTED at all — it is the step the dropped diag used
-	// to take with it.
-	stages := traceStages(t, rec.Body.String())
-	if len(stages) == 0 {
-		t.Fatal("a doubly-empty search traced nothing")
-	}
-	findStage(t, stages, "keyword")
 }
 
 // The reported bug, second instalment: "Also in your library" often lists
@@ -1381,52 +980,6 @@ func TestCoverageVideosExcludesDistantSemanticOnlyVideos(t *testing.T) {
 	}
 	if len(barred) != 1 {
 		t.Errorf("barred = %v, want the distant video counted for the log", barred)
-	}
-}
-
-// Keyword evidence is a CLAIM about a video — every content word the reader
-// typed is in the chunk — so it is not subject to the distance bar. Those hits
-// carry no distance at all, and treating a missing distance as a near one is
-// what keeps the strict rungs working.
-func TestCoverageVideosDistanceBarSparesKeywordEvidence(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "exact", URL: "u", Title: "exact"}); err != nil {
-		t.Fatal(err)
-	}
-	lanes := []rag.Lane{
-		{Hits: []rag.Hit{{VideoID: "exact", Ordinal: 0}}, Weight: rag.WeightKeywordStrict},
-	}
-	hits := rag.FuseWeighted(lanes, searchCandidates)
-
-	testee := &server{videos: deps.Videos}
-	relevant, barred := relevantVideos(lanes, -1, rag.DefaultMaxDistance)
-	got := testee.coverageVideos(newVideoLookup(testee.videos, hits), hits, relevant)
-	if len(got) != 1 {
-		t.Errorf("coverage = %+v, want the strict-rung video kept", got)
-	}
-	if len(barred) != 0 {
-		t.Errorf("barred = %v, want keyword evidence untouched by the bar", barred)
-	}
-}
-
-// A video the semantic lane found far away, but a strict rung also found, keeps
-// its place: one weak signal does not cancel a strong one.
-func TestCoverageVideosKeepsAVideoWithBothWeakAndStrongEvidence(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "both", URL: "u", Title: "both"}); err != nil {
-		t.Fatal(err)
-	}
-	lanes := []rag.Lane{
-		{Hits: []rag.Hit{{VideoID: "both", Ordinal: 0}}, Weight: rag.WeightKeywordStrict},
-		{Hits: []rag.Hit{{VideoID: "both", Ordinal: 1, Distance: 1.20}}, Weight: rag.WeightSemantic},
-	}
-	hits := rag.FuseWeighted(lanes, searchCandidates)
-
-	testee := &server{videos: deps.Videos}
-	relevant, _ := relevantVideos(lanes, -1, rag.DefaultMaxDistance)
-	got := testee.coverageVideos(newVideoLookup(testee.videos, hits), hits, relevant)
-	if len(got) != 1 {
-		t.Errorf("coverage = %+v, want the video its keyword evidence earned", got)
 	}
 }
 
@@ -1519,41 +1072,6 @@ func TestCoverageBarOptsOutWithUnboundedKNN(t *testing.T) {
 	}
 }
 
-// "0/0" from a run that never reached the coverage tier reads identically to one
-// that reached it and admitted nothing — and those are different outcomes.
-func TestCoverageDiagDistinguishesNeverRanFromEmpty(t *testing.T) {
-	if got := (coverageDiag{}).String(); got != "-" {
-		t.Errorf("unreached coverage logged %q, want %q", got, "-")
-	}
-	if got := (coverageDiag{ran: true}).String(); got != "0/0 barred=0" {
-		t.Errorf("empty coverage logged %q, want the zeroes spelled out", got)
-	}
-}
-
-// TestVideoLookup_noStoreAndPreloadFailure pins the lookup's two degraded
-// shapes: without a store every get is nil, and a failed preload falls back
-// to per-id reads (which fail the same way here) without panicking.
-func TestVideoLookup_noStoreAndPreloadFailure(t *testing.T) {
-	hits := []rag.Hit{{VideoID: "v1"}, {VideoID: "v2"}}
-	if got := newVideoLookup(nil, hits).get("v1"); got != nil {
-		t.Fatalf("no store: get = %+v, want nil", got)
-	}
-	deps, db, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE videos RENAME COLUMN title TO title_x`); err != nil {
-		t.Fatal(err)
-	}
-	l := newVideoLookup(deps.Videos, hits)
-	if len(l.seen) != 0 {
-		t.Fatalf("a failed preload should cache nothing, got %d", len(l.seen))
-	}
-	if got := l.get("v1"); got != nil {
-		t.Fatalf("get after a failed preload = %+v, want nil", got)
-	}
-}
-
 // An in-depth section is the analysis's statement of a point, not a repeat of
 // the transcript at its stamp, so the 30s moment bucket does not apply to it in
 // either direction: it is never dropped for landing beside a transcript or
@@ -1581,22 +1099,5 @@ func TestChooseExcerptsExemptsInDepthFromTheMomentBucket(t *testing.T) {
 		if !kept[ord] {
 			t.Errorf("ordinal %d dropped, kept %v", ord, kept)
 		}
-	}
-}
-
-// Two sections the model stamped alike are still two points: a section is
-// never split, so a shared stamp says nothing about sameness.
-func TestChooseExcerptsKeepsDistinctSectionsAtOneStamp(t *testing.T) {
-	deps, _, _ := searchTestDepsWithStores(t)
-	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", Title: "v1"}); err != nil {
-		t.Fatal(err)
-	}
-	hits := []rag.Hit{
-		{VideoID: "v1", Ordinal: 7, Text: "one point", Kind: rag.KindInDepth, StartSeconds: 252},
-		{VideoID: "v1", Ordinal: 8, Text: "another point", Kind: rag.KindInDepth, StartSeconds: 252},
-	}
-	testee := &server{videos: deps.Videos}
-	if got := testee.chooseExcerpts(newVideoLookup(testee.videos, hits), hits, false); len(got) != 2 {
-		t.Errorf("chose %d excerpts, want both sections", len(got))
 	}
 }

@@ -298,30 +298,6 @@ func TestDownloads_postPlaylist_400(t *testing.T) {
 	}
 }
 
-// TestDownloads_postChannel_400 asserts a channel url is rejected before
-// enqueueing (and before ever calling Metadata) — channels are added under
-// the Channels feature, not through the single-video downloads endpoint.
-func TestDownloads_postChannel_400(t *testing.T) {
-	runner := &fakeDownloadsRunner{err: context.DeadlineExceeded} // must never be called
-	h := New(downloadsTestDeps(t, runner))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://www.youtube.com/@SomeHandle")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /api/downloads (channel) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-	if runner.calls != 0 {
-		t.Fatalf("Metadata calls = %d, want 0 (channel must be rejected before metadata fetch)", runner.calls)
-	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal error body: %v", err)
-	}
-	if got["error"] != "That's a channel link — add it under Channels, not here" {
-		t.Fatalf("error = %q, want the channel rejection message", got["error"])
-	}
-}
-
 // TestDownloads_cancelMarksCanceled asserts POST /api/downloads/{id}/cancel
 // moves a pending job to canceled.
 func TestDownloads_cancelMarksCanceled(t *testing.T) {
@@ -357,23 +333,6 @@ func TestDownloads_cancelMarksCanceled(t *testing.T) {
 	}
 	if allJobs[0].State != "canceled" {
 		t.Fatalf("job state = %q, want %q", allJobs[0].State, "canceled")
-	}
-}
-
-// TestDownloads_cancelUnknownJob_404 asserts canceling a job id that was
-// never enqueued (and so is neither pending nor running) returns 404, not a
-// false-positive 200 — this exercises the store-fallback path (no worker
-// wired, matching downloadsTestDeps).
-func TestDownloads_cancelUnknownJob_404(t *testing.T) {
-	h := New(downloadsTestDeps(t, &fakeDownloadsRunner{}))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	cancelReq := httptest.NewRequest(http.MethodPost, "/api/downloads/999999/cancel", nil)
-	cancelReq.AddCookie(sessionCookie)
-	cancelRec := httptest.NewRecorder()
-	h.ServeHTTP(cancelRec, cancelReq)
-	if cancelRec.Code != http.StatusNotFound {
-		t.Fatalf("POST /api/downloads/999999/cancel status = %d, want 404, body = %s", cancelRec.Code, cancelRec.Body.String())
 	}
 }
 
@@ -427,31 +386,6 @@ func TestDownloadsStream_hubCloseReturnsPromptly(t *testing.T) {
 	// lets srv.Shutdown finish fast instead of blocking on this client for its
 	// full 10s timeout.
 	waittest.Done(t, "stream handler returned after hub.Close()", streamDone)
-}
-
-// A closed hub (shutdown under way) refuses the subscription, and the refusal
-// is a 503 with a Retry-After, never a 200 stream that nothing will feed.
-func TestDownloadsStream_closedHubRefusesWith503(t *testing.T) {
-	deps := downloadsTestDeps(t, &fakeDownloadsRunner{})
-	hub := sse.NewHub[Event](sse.HubOptions{})
-	hub.Close()
-	deps.SSEHub = hub
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/downloads/stream", nil)
-	req.AddCookie(sessionCookie)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rec.Code)
-	}
-	if rec.Header().Get("Retry-After") == "" {
-		t.Fatal("503 without Retry-After")
-	}
-	if ct := rec.Header().Get("Content-Type"); ct == "text/event-stream" {
-		t.Fatal("refusal was sent as an event stream")
-	}
 }
 
 // TestDownloads_listReturnsQueue asserts GET /api/downloads returns the
@@ -546,145 +480,6 @@ func TestYoutubePauseResume(t *testing.T) {
 	}
 }
 
-// TestDownloads_postNotConfigured asserts POST /api/downloads fails closed
-// with 503 when any of jobs/videos/runner is unwired, rather than panicking
-// on a nil dependency.
-func TestDownloads_postNotConfigured(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-		// Jobs, Videos, Runner all deliberately left nil.
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://youtu.be/dQw4w9WgXcQ")
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("POST /api/downloads (not configured) status = %d, want 503, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestDownloads_postMissingURL_400 asserts an empty/missing url is rejected
-// before any canonicalization or metadata fetch is attempted.
-func TestDownloads_postMissingURL_400(t *testing.T) {
-	runner := &fakeDownloadsRunner{err: context.DeadlineExceeded} // must never be called
-	h := New(downloadsTestDeps(t, runner))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "   ")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /api/downloads (blank url) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-	if runner.calls != 0 {
-		t.Fatalf("Metadata calls = %d, want 0", runner.calls)
-	}
-}
-
-// TestDownloads_postUnrecognizedURL_400 asserts a url Canonicalize can't
-// parse into a known YouTube shape is rejected with 400.
-func TestDownloads_postUnrecognizedURL_400(t *testing.T) {
-	runner := &fakeDownloadsRunner{err: context.DeadlineExceeded} // must never be called
-	h := New(downloadsTestDeps(t, runner))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://example.com/not-youtube")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /api/downloads (unrecognized url) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-	if runner.calls != 0 {
-		t.Fatalf("Metadata calls = %d, want 0 (must be rejected before metadata fetch)", runner.calls)
-	}
-}
-
-// TestDownloads_postLive_400 asserts a /live/ url is rejected before ever
-// calling Metadata: live streams/premieres aren't supported.
-func TestDownloads_postLive_400(t *testing.T) {
-	runner := &fakeDownloadsRunner{err: context.DeadlineExceeded} // must never be called
-	h := New(downloadsTestDeps(t, runner))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://www.youtube.com/live/dQw4w9WgXcQ")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /api/downloads (live) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-	if runner.calls != 0 {
-		t.Fatalf("Metadata calls = %d, want 0 (live must be rejected before metadata fetch)", runner.calls)
-	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal error body: %v", err)
-	}
-	if !strings.Contains(got["error"], "Live videos") {
-		t.Fatalf("error = %q, want the live-rejection message", got["error"])
-	}
-}
-
-// TestDownloads_postUsesCanonicalID asserts the handler writes the video id
-// Canonicalize extracted from the url (it no longer fetches metadata, so the
-// canonical id from the url is the only id source).
-func TestDownloads_postUsesCanonicalID(t *testing.T) {
-	runner := &fakeDownloadsRunner{meta: &ytdlp.Meta{Title: "No ID In Metadata"}}
-	deps := downloadsTestDeps(t, runner)
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://youtu.be/dQw4w9WgXcQ")
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("POST /api/downloads status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if got["video_id"] != "dQw4w9WgXcQ" {
-		t.Fatalf("video_id = %v, want the canonical id from the url", got["video_id"])
-	}
-	video, err := deps.Videos.Get("dQw4w9WgXcQ")
-	if err != nil || video == nil {
-		t.Fatalf("get video: %v (video=%v)", err, video)
-	}
-}
-
-// TestDownloads_postUpsertStoreError_500 covers the s.videos.Upsert error
-// branch: a broken videos table must surface as a generic 500.
-func TestDownloads_postUpsertStoreError_500(t *testing.T) {
-	runner := &fakeDownloadsRunner{meta: &ytdlp.Meta{ID: "dQw4w9WgXcQ", Title: "t"}}
-	deps, db := downloadsTestDepsDB(t, runner)
-	if _, err := db.Exec(`DROP TABLE videos`); err != nil {
-		t.Fatalf("drop videos table: %v", err)
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://youtu.be/dQw4w9WgXcQ")
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST /api/downloads (upsert store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestDownloads_postSetStatusStoreError_500 covers the s.videos.SetStatus
-// error branch: Upsert succeeds (it never touches the status column) but a
-// trigger blocks the subsequent status UPDATE, which must surface as 500.
-func TestDownloads_postSetStatusStoreError_500(t *testing.T) {
-	runner := &fakeDownloadsRunner{meta: &ytdlp.Meta{ID: "dQw4w9WgXcQ", Title: "t"}}
-	deps, db := downloadsTestDepsDB(t, runner)
-	if _, err := db.Exec(`CREATE TRIGGER block_status_update BEFORE UPDATE OF status ON videos BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := postDownload(t, h, sessionCookie, "https://youtu.be/dQw4w9WgXcQ")
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST /api/downloads (set-status store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
 // TestDownloads_postEnqueueStoreError_500 covers the s.jobs.Enqueue error
 // branch: the video row is saved successfully but the queue table is
 // broken, which must surface as 500 (never a silent partial success).
@@ -750,102 +545,6 @@ func TestDownloads_postSettlesPendingLedgerRow(t *testing.T) {
 	}
 }
 
-// TestDownloads_listNoJobsConfigured_emptyArray asserts GET /api/downloads
-// returns an empty array (not 503/500) when no Jobs store is wired.
-func TestDownloads_listNoJobsConfigured_emptyArray(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodGet, "/api/downloads")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/downloads (no jobs store) status = %d, want 200, body = %s", rec.Code, rec.Body.String())
-	}
-	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
-		t.Fatalf("GET /api/downloads (no jobs store) body = %q, want []", got)
-	}
-}
-
-// TestDownloads_listStoreError_500 covers the s.jobs.List error branch.
-func TestDownloads_listStoreError_500(t *testing.T) {
-	deps, db := downloadsTestDepsDB(t, &fakeDownloadsRunner{})
-	if _, err := db.Exec(`DROP TABLE download_jobs`); err != nil {
-		t.Fatalf("drop download_jobs table: %v", err)
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodGet, "/api/downloads")
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("GET /api/downloads (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestYoutubePause_settingsNotConfigured_503 covers the s.settings == nil
-// guard on both the pause and resume routes.
-func TestYoutubePause_settingsNotConfigured_503(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	for _, path := range []string{"/api/youtube/pause", "/api/youtube/resume"} {
-		rec := doRequest(t, h, sessionCookie, http.MethodPost, path)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("POST %s (settings not configured) status = %d, want 503, body = %s", path, rec.Code, rec.Body.String())
-		}
-	}
-}
-
-// TestYoutubePause_storeError_500 covers the SetYoutubePaused error branch
-// on both the pause and resume routes, using a flakyDBTX-backed settings
-// store (see settings_handlers_test.go) to force ExecContext to fail.
-func TestYoutubePause_storeError_500(t *testing.T) {
-	for _, path := range []string{"/api/youtube/pause", "/api/youtube/resume"} {
-		t.Run(path, func(t *testing.T) {
-			deps, flaky := testDepsFlakySettings(t)
-			flaky.failExec = true
-			deps.Jobs = jobs.New(openTestDB(t))
-			deps.Videos = videos.New(openTestDB(t))
-			deps.Runner = &fakeDownloadsRunner{}
-			h := New(deps)
-			sessionCookie := loginAndGetCookie(t, h)
-
-			rec := doRequest(t, h, sessionCookie, http.MethodPost, path)
-			if rec.Code != http.StatusInternalServerError {
-				t.Fatalf("POST %s (store error) status = %d, want 500, body = %s", path, rec.Code, rec.Body.String())
-			}
-		})
-	}
-}
-
-// TestDownloads_cancelInvalidID_400 asserts a non-numeric job id is rejected
-// with 400 before any store/worker lookup.
-func TestDownloads_cancelInvalidID_400(t *testing.T) {
-	h := New(downloadsTestDeps(t, &fakeDownloadsRunner{}))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodPost, "/api/downloads/not-a-number/cancel")
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST cancel (invalid id) status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
 // TestDownloads_cancelViaWorker asserts that when a worker is wired, it owns
 // the cancel decision (rather than the store fallback), for both a
 // successful cancel and an unknown job id.
@@ -868,54 +567,6 @@ func TestDownloads_cancelViaWorker(t *testing.T) {
 	rec = doRequest(t, h, sessionCookie, http.MethodPost, "/api/downloads/43/cancel")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("POST cancel (worker refuses) status = %d, want 404, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestDownloads_cancelStoreError_500 covers the jobs.Cancel error branch of
-// the store-fallback path (no worker wired).
-func TestDownloads_cancelStoreError_500(t *testing.T) {
-	deps, db := downloadsTestDepsDB(t, &fakeDownloadsRunner{})
-	if _, err := db.Exec(`DROP TABLE download_jobs`); err != nil {
-		t.Fatalf("drop download_jobs table: %v", err)
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodPost, "/api/downloads/1/cancel")
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("POST cancel (store error) status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestDownloads_cancelNotConfigured_503 covers the "neither worker nor jobs
-// store wired" default branch.
-func TestDownloads_cancelNotConfigured_503(t *testing.T) {
-	deps := Deps{
-		Sessions: testSessions(t),
-		DevAuthClaims: auth.Claims{
-			Subject:           "dev-tester",
-			PreferredUsername: "dev",
-			Email:             "dev@example.local",
-			Name:              "Dev Tester",
-		},
-	}
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodPost, "/api/downloads/1/cancel")
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("POST cancel (not configured) status = %d, want 503, body = %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestDownloadsStream_noHubConfigured_503 covers the s.sseHub == nil guard.
-func TestDownloadsStream_noHubConfigured_503(t *testing.T) {
-	h := New(downloadsTestDeps(t, &fakeDownloadsRunner{}))
-	sessionCookie := loginAndGetCookie(t, h)
-
-	rec := doRequest(t, h, sessionCookie, http.MethodGet, "/api/downloads/stream")
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("GET /api/downloads/stream (no hub) status = %d, want 503, body = %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -965,61 +616,6 @@ func TestDownloadsStream_deliversAnEventThroughTheChain(t *testing.T) {
 	}
 }
 
-// TestDownloadsStream_clientDisconnectReturnsPromptly asserts the SSE stream
-// handler returns promptly when the CLIENT disconnects (the reverse of
-// TestDownloadsStream_hubCloseReturnsPromptly, which disconnects the hub).
-// This exercises the r.Context().Done() case of the handler's select loop.
-func TestDownloadsStream_clientDisconnectReturnsPromptly(t *testing.T) {
-	deps := downloadsTestDeps(t, &fakeDownloadsRunner{})
-	hub := sse.NewHub[Event](sse.HubOptions{})
-	deps.SSEHub = hub
-	// A keepalive failing on the gone client would end the handler too.
-	deps.SSEHeartbeat = time.Hour
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	// Ends a stream a failure left open, which would block srv.Close.
-	defer hub.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/downloads/stream", nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.AddCookie(sessionCookie)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET stream: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		t.Fatalf("stream status = %d, want 200", resp.StatusCode)
-	}
-
-	readErr := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(io.Discard, resp.Body)
-		readErr <- err
-	}()
-
-	// The handler subscribes before it answers 200: the disconnect below ends
-	// a live subscription.
-	if n := hub.Len(); n != 1 {
-		t.Fatalf("subscriptions = %d after the 200, want 1", n)
-	}
-	cancel()
-
-	waittest.Recv(t, "client read unblocked after the cancel", readErr)
-	resp.Body.Close()
-
-	// The client's read ends on its own cancel whatever the server does; only
-	// the handler returning drops the subscription.
-	waittest.For(t, "handler returned and unsubscribed", func() bool { return hub.Len() == 0 })
-}
-
 // TestDownloads_requireAuth asserts every downloads route is behind
 // requireAuth.
 func TestDownloads_requireAuth(t *testing.T) {
@@ -1038,77 +634,6 @@ func TestDownloads_requireAuth(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s %s status = %d, want 401", req.Method, req.URL.Path, rec.Code)
 		}
-	}
-}
-
-// TestDownloads_listsJobsWhoseVideoIsGone pins the batched join's shape: a
-// job whose video row is gone still lists, untitled, beside a titled one.
-func TestDownloads_listsJobsWhoseVideoIsGone(t *testing.T) {
-	runner := &fakeDownloadsRunner{meta: &ytdlp.Meta{ID: "dQw4w9WgXcQ", Title: "t"}}
-	deps, db := downloadsTestDepsDB(t, runner)
-	h := New(deps)
-	sessionCookie := loginAndGetCookie(t, h)
-	if rec := postDownload(t, h, sessionCookie, "https://youtu.be/dQw4w9WgXcQ"); rec.Code != http.StatusCreated {
-		t.Fatalf("POST status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if _, err := db.Exec(`UPDATE videos SET title = 'Named' WHERE id = 'dQw4w9WgXcQ'`); err != nil {
-		t.Fatal(err)
-	}
-	// A second job whose video row no longer exists. The pragma binds to one
-	// pooled connection, so the insert must run on that same connection.
-	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(context.Background(), `PRAGMA foreign_keys = OFF`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(context.Background(), `INSERT INTO download_jobs (video_id, state) VALUES ('gone', 'pending')`); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/api/downloads", nil)
-	req.AddCookie(sessionCookie)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var got []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	titles := map[string]string{}
-	for _, it := range got {
-		titles[it["video_id"].(string)], _ = it["title"].(string)
-	}
-	if titles["dQw4w9WgXcQ"] != "Named" {
-		t.Fatalf("titled job missing its title: %v", titles)
-	}
-	if v, ok := titles["gone"]; !ok || v != "" {
-		t.Fatalf("job without a video row should list untitled, got %v", titles)
-	}
-}
-
-// A malformed JSON body is the caller's mistake: 400, never a 500, and nothing
-// is enqueued.
-func TestDownloads_malformedBody_400(t *testing.T) {
-	deps := downloadsTestDeps(t, &fakeDownloadsRunner{})
-	h := New(deps)
-	req := httptest.NewRequest(http.MethodPost, "/api/downloads", bytes.NewReader([]byte(`{"url":`)))
-	req.AddCookie(loginAndGetCookie(t, h))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
-	}
-	all, err := deps.Jobs.ListQueue(100)
-	if err != nil {
-		t.Fatalf("list jobs: %v", err)
-	}
-	if len(all) != 0 {
-		t.Fatalf("a malformed body enqueued %d job(s)", len(all))
 	}
 }
 

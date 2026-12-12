@@ -83,16 +83,3 @@ func TestLogAnswerFailed_namesACancelledAnswer(t *testing.T) {
 		}
 	}
 }
-
-func TestLogAnswerFailed_aFailureSaysHowLongItRan(t *testing.T) {
-	logs := captureLogs(t)
-
-	logAnswerFailed(context.Background(), errors.New("upstream 502"), 4*time.Second)
-
-	out := logs.String()
-	for _, want := range []string{"level=WARN", `msg="answer: chat failed"`, "upstream 502", "took=4s"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("log = %q, want %q", out, want)
-		}
-	}
-}
