@@ -117,6 +117,8 @@ services:
       traefik.http.middlewares.peeq-compress.compress.includedcontenttypes: "application/json,text/html,text/css,text/javascript,application/javascript,image/svg+xml,text/vtt,text/plain"
       traefik.http.routers.peeq.middlewares: peeq-compress
       traefik.http.services.peeq.loadbalancer.server.port: "8080"
+      com.centurylinklabs.watchtower.enable: "false"
+      ship.deploy: "true"
 
 networks:
   traefik:
