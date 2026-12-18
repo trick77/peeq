@@ -425,8 +425,12 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 			m := *qv
 			memo = &m
 		}
+		// Cancelled only when this returns, never by the wait's own bound: while
+		// the ladder still runs, a KNN past it costs the reader nothing.
+		semCtx, cancelSem := context.WithCancel(ctx)
+		defer cancelSem()
 		semantic = make(chan semanticResult, 1) // buffered: the send never blocks
-		go func() { semantic <- s.semanticLanes(ctx, q, topic, filter, memo) }()
+		go func() { semantic <- s.semanticLanes(semCtx, q, topic, filter, memo) }()
 	}
 
 	ftsStart := time.Now()
@@ -508,8 +512,15 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 	ladderEnd := time.Now()
 	diag.ftsMs = ladderEnd.Sub(ftsStart).Milliseconds()
 
-	if semantic != nil {
-		got := <-semantic
+	var semOver <-chan struct{} // nil never fires
+	if until, ok := s.semanticWaitUntil(ctx, start, len(lanes) > 0); ok {
+		waitCtx, cancelWait := context.WithDeadline(ctx, until)
+		defer cancelWait()
+		semOver = waitCtx.Done()
+	}
+	got, arrived := awaitSemantic(semantic, semOver)
+	switch {
+	case arrived:
 		if !reuse && qv != nil {
 			*qv = got.vectors
 		}
@@ -526,6 +537,19 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 			diag.topicLane = len(lanes)
 			lanes = append(lanes, got.topic)
 		}
+	case semantic != nil:
+		// Walked away from. Whether the embedding or the KNN was the slow half
+		// is in the warning the goroutine logs when it ends; here the whole
+		// wait is billed to the KNN.
+		diag.vectorMs = time.Since(ladderEnd).Milliseconds()
+		diag.vectorTookMs = time.Since(start).Milliseconds()
+		if ctx.Err() != nil {
+			// The caller's end, not the budget's.
+			diag.semRaw.failed = true
+			break
+		}
+		diag.semRaw.timedOut = true
+		slog.Warn("search: semantic search out of time", "ms", diag.vectorTookMs)
 	}
 
 	diag.retrievalMs = time.Since(start).Milliseconds()
@@ -564,6 +588,52 @@ func (s *server) floorBudgetFor(ctx context.Context) (budget time.Duration, ok b
 		budget = min(budget, half)
 	}
 	return budget, true
+}
+
+// semanticWaitUntil is when a search with a deadline stops waiting for the
+// vector half (embedding and KNN). With keyword hits in hand, after three fifths
+// of the time it had: 15 s of the MCP tool's 25 s. The rest is for reading the
+// found videos' rows, seconds of their own on a cold disk. Without any there is
+// nothing to save, so it waits for nine tenths. ok is false without a deadline:
+// Ask waits for the vector half.
+//
+// In production a first search after hours idle ran its KNN for 29.8 s (0.3 s
+// for the next one), and the 82 videos the keyword rungs had found after 10 s
+// were lost with it.
+func (s *server) semanticWaitUntil(ctx context.Context, start time.Time, keywordHits bool) (until time.Time, ok bool) {
+	dl, has := ctx.Deadline()
+	if !has {
+		return time.Time{}, false
+	}
+	wait := dl.Sub(start) * 9 / 10
+	if keywordHits {
+		wait = dl.Sub(start) * 3 / 5
+	}
+	if s.semanticBudget > 0 {
+		wait = min(wait, s.semanticBudget)
+	}
+	return start.Add(wait), true
+}
+
+// awaitSemantic waits for the vector half until over fires, then walks away:
+// sqlite-vec honours a cancel only between its reads, which on a cold disk came
+// 6.6 s after the deadline. A result already there wins over a budget that is
+// up, so a slow ladder cannot discard it. ok is false with no result.
+func awaitSemantic(semantic <-chan semanticResult, over <-chan struct{}) (got semanticResult, ok bool) {
+	if semantic == nil {
+		return got, false
+	}
+	select {
+	case got = <-semantic:
+		return got, true
+	default:
+	}
+	select {
+	case got = <-semantic:
+		return got, true
+	case <-over:
+		return got, false
+	}
 }
 
 // semanticResult is the vector half of one retrieval, built beside the keyword
@@ -720,13 +790,19 @@ type semLaneDiag struct {
 	// failed is the vector store erroring, which is a THIRD state: without it a
 	// broken RetrieveWithin prints the same "-" as a lane that never ran, and the
 	// log would read as "no topic lane" on the one occasion it matters most.
-	failed                 bool
+	failed bool
+	// timedOut is the wait for the vector half given up (semanticWaitUntil).
+	// Only a caller with a deadline gives up, so never Ask.
+	timedOut               bool
 	bounded, boundedVideos int
 	kept, keptVideos       int
 	nearest, farthest      float64
 }
 
 func (d semLaneDiag) String() string {
+	if d.timedOut {
+		return "timeout"
+	}
 	if d.failed {
 		return "err"
 	}

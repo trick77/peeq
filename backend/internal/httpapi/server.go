@@ -342,14 +342,18 @@ type server struct {
 	floorBudget time.Duration
 	// floorMinimum is the least a deadline may leave that rung; zero is
 	// floorBudgetMin. A field so tests can raise it.
-	floorMinimum  time.Duration
-	ask           StreamCompleter
-	understand    Completer
-	summaryJobs   SummaryEnqueuer
-	captions      CaptionRefetcher
-	summaryList   SummaryLister
-	activity      ActivityReader
-	activityWrite ActivityWriter
+	floorMinimum time.Duration
+	// semanticBudget caps the wait for the vector half below its share of the
+	// caller's deadline (semanticWaitUntil); zero is no cap. A field so tests
+	// can shorten it.
+	semanticBudget time.Duration
+	ask            StreamCompleter
+	understand     Completer
+	summaryJobs    SummaryEnqueuer
+	captions       CaptionRefetcher
+	summaryList    SummaryLister
+	activity       ActivityReader
+	activityWrite  ActivityWriter
 
 	allowAnonymous bool
 
