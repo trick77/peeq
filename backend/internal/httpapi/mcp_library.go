@@ -358,6 +358,7 @@ func (l mcpLibrary) Search(ctx context.Context, q mcpserver.SearchQuery) (mcpser
 			}
 		}
 		res.SemanticDegraded = !diag.semRaw.ran
+		res.SemanticTimedOut = diag.semRaw.timedOut && !diag.embedLate
 		res.KeywordFailed = diag.ftsFailed && keywordLanes == 0
 		res.KeywordPartial = (diag.ftsFailed && keywordLanes > 0) || diag.ftsTimedOut
 	}

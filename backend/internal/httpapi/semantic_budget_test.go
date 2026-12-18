@@ -13,7 +13,9 @@ import (
 )
 
 // stuckKNNRag is sqlite-vec on a cold disk: a KNN that does not react to its
-// ctx ending. It returns only once release is closed.
+// ctx ending. It returns only once release is closed. The keyword rungs wait
+// for it to start, so the budget never ends before the embedding on a busy
+// machine.
 type stuckKNNRag struct {
 	RagStore
 	started chan struct{}
@@ -21,9 +23,14 @@ type stuckKNNRag struct {
 }
 
 func (f stuckKNNRag) RetrieveWithinFiltered(context.Context, []float32, int, float64, rag.Filter) ([]rag.Hit, error) {
-	f.started <- struct{}{}
+	close(f.started)
 	<-f.release
 	return nil, errors.New("sqlite3: SQL logic error: chunks iter error")
+}
+
+func (f stuckKNNRag) SearchFTSFiltered(ctx context.Context, match string, n int, flt rag.Filter) ([]rag.Hit, error) {
+	<-f.started
+	return f.RagStore.SearchFTSFiltered(ctx, match, n, flt)
 }
 
 func stuckKNNServer(t *testing.T) (*server, stuckKNNRag) {
@@ -31,7 +38,7 @@ func stuckKNNServer(t *testing.T) (*server, stuckKNNRag) {
 	testee := slowFloorServer(t)
 	stuck := stuckKNNRag{
 		RagStore: testee.rag.(slowFloorRag).RagStore,
-		started:  make(chan struct{}, 1),
+		started:  make(chan struct{}),
 		release:  make(chan struct{}),
 	}
 	t.Cleanup(func() { close(stuck.release) })
@@ -54,9 +61,37 @@ func TestMCPSearchSurvivesAStuckKNN(t *testing.T) {
 	if ids := resultIDs(res); len(ids) != 1 || ids[0] != "v1" {
 		t.Errorf("videos = %v, want v1 from the keyword rungs", ids)
 	}
-	if !res.SemanticDegraded || res.KeywordFailed || res.KeywordPartial {
-		t.Errorf("notes: semanticDegraded=%v failed=%v partial=%v, want semantic degraded only",
-			res.SemanticDegraded, res.KeywordFailed, res.KeywordPartial)
+	if !res.SemanticDegraded || !res.SemanticTimedOut || res.KeywordFailed || res.KeywordPartial {
+		t.Errorf("notes: semanticDegraded=%v semanticTimedOut=%v failed=%v partial=%v, want a semantic timeout only",
+			res.SemanticDegraded, res.SemanticTimedOut, res.KeywordFailed, res.KeywordPartial)
+	}
+}
+
+// stuckEmbedder is an embedding endpoint that takes the call and never answers.
+type stuckEmbedder struct {
+	fakeEmbedder
+}
+
+func (*stuckEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A hung embedding never reached the disk, so a second try is no faster: it is
+// reported as unavailable, not as worth repeating.
+func TestMCPSearchStuckEmbeddingIsNotWorthARetry(t *testing.T) {
+	testee, stuck := stuckKNNServer(t)
+	testee.rag = stuck.RagStore // its keyword rungs wait for a KNN that never starts here
+	testee.embedder = &stuckEmbedder{}
+
+	res, err := mcpLibrary{s: testee}.Search(waittest.Context(t), mcpserver.SearchQuery{Text: "electrolytes replace", Videos: 10})
+
+	if err != nil {
+		t.Fatalf("search failed: %v", err)
+	}
+	if len(res.Videos) != 1 || !res.SemanticDegraded || res.SemanticTimedOut {
+		t.Errorf("videos=%d degraded=%v timedOut=%v, want the keyword hit, degraded, not timed out",
+			len(res.Videos), res.SemanticDegraded, res.SemanticTimedOut)
 	}
 }
 

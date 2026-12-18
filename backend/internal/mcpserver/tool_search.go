@@ -118,7 +118,15 @@ func (h *handler) renderSearch(q SearchQuery, res SearchResult) mcp.Result {
 		// Searched past; without this the result reads as covering them.
 		b.WriteString("No videos yet in " + strings.Join(q.Channel.Empty, ", ") + ".\n\n")
 	}
-	if res.SemanticDegraded && !q.Keyword {
+	switch {
+	case q.Keyword:
+	case res.SemanticTimedOut:
+		// The server keeps no state, so a second timeout gets this same text: it
+		// has to say itself when to stop, or a slow disk makes a model loop.
+		b.WriteString("Note: semantic search ran out of time, so these are keyword-only results. " +
+			"If they do not answer the question and this is the first time you see this note for this query, " +
+			"run the same search once more: it is usually fast the second time. Otherwise use these results.\n\n")
+	case res.SemanticDegraded:
 		b.WriteString("Note: semantic search was unavailable, so these are keyword-only results.\n\n")
 	}
 	switch {
