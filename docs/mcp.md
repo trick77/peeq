@@ -115,7 +115,8 @@ Each tool carries a display title, sent both as `title` and `annotations.title`
   (`YYYY-MM-DD`, inclusive), `mode` (`hybrid` default: keyword + semantic fused like
   the Search page, no query-understanding model call; `keyword`: literal full-text
   match), `k` (videos, default 6, max 10). If the query cannot be embedded, hybrid
-  falls back to keyword-only and says so. Every filter narrows every lane, keyword mode included.
+  falls back to keyword-only and says so. If the vector query is too slow for the tool's
+  deadline, it does the same and suggests one more try (the note says when to stop: no state is kept). Every filter narrows every lane, keyword mode included.
   A result header ends in ` · watched` / ` · favorite` when the user marked the video so; `get_video`'s
   metadata line too.
 - `video_id` is checked before any channel is resolved or lane runs (an empty channel's answer never

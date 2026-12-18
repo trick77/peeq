@@ -145,3 +145,26 @@ func TestSearch_channelsEntryMissNamesIt(t *testing.T) {
 		t.Error("searched fewer channels than asked")
 	}
 }
+
+// Only a vector search that was too slow is worth a second try; a broken one
+// fails again, and a keyword search never had one.
+func TestSearch_retryIsSuggestedOnlyAfterATimeout(t *testing.T) {
+	const retry = "run the same search once more"
+	for name, tc := range map[string]struct {
+		mode               string
+		degraded, timedOut bool
+		note, retry        bool
+	}{
+		"timed out":         {mode: "hybrid", degraded: true, timedOut: true, note: true, retry: true},
+		"broken":            {mode: "hybrid", degraded: true, note: true},
+		"healthy":           {mode: "hybrid"},
+		"keyword timed out": {mode: "keyword", degraded: true, timedOut: true},
+	} {
+		lib := searchFixture()
+		lib.result.SemanticDegraded, lib.result.SemanticTimedOut = tc.degraded, tc.timedOut
+		text := toolText(t, callTool(t, lib, "search", map[string]any{"query": "x", "mode": tc.mode}))
+		if strings.Contains(text, "keyword-only results") != tc.note || strings.Contains(text, retry) != tc.retry {
+			t.Errorf("%s: want note=%v retry=%v, got %q", name, tc.note, tc.retry, text)
+		}
+	}
+}

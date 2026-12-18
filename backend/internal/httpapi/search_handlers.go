@@ -416,6 +416,7 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 	// reuse is the one place "this pass embeds or reuses the memo" is decided.
 	reuse := qv != nil && qv.done
 	var semantic chan semanticResult
+	embedded := make(chan struct{}) // closed once the query vectors are there
 	if s.embedder != nil {
 		// Set whether the vectors are computed here or reused from the first pass
 		// of a relaxed search: either way this question got embedded.
@@ -430,7 +431,7 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 		semCtx, cancelSem := context.WithCancel(ctx)
 		defer cancelSem()
 		semantic = make(chan semanticResult, 1) // buffered: the send never blocks
-		go func() { semantic <- s.semanticLanes(semCtx, q, topic, filter, memo) }()
+		go func() { semantic <- s.semanticLanes(semCtx, q, topic, filter, memo, embedded) }()
 	}
 
 	ftsStart := time.Now()
@@ -538,18 +539,22 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 			lanes = append(lanes, got.topic)
 		}
 	case semantic != nil:
-		// Walked away from. Whether the embedding or the KNN was the slow half
-		// is in the warning the goroutine logs when it ends; here the whole
-		// wait is billed to the KNN.
-		diag.vectorMs = time.Since(ladderEnd).Milliseconds()
-		diag.vectorTookMs = time.Since(start).Milliseconds()
+		// Walked away from. The whole wait is billed to the step it was stuck in.
+		waited, took := time.Since(ladderEnd).Milliseconds(), time.Since(start).Milliseconds()
+		select {
+		case <-embedded:
+			diag.vectorMs, diag.vectorTookMs = waited, took
+		default:
+			diag.embedLate = true
+			diag.embedMs, diag.embedTookMs = waited, took
+		}
 		if ctx.Err() != nil {
 			// The caller's end, not the budget's.
 			diag.semRaw.failed = true
 			break
 		}
 		diag.semRaw.timedOut = true
-		slog.Warn("search: semantic search out of time", "ms", diag.vectorTookMs)
+		slog.Warn("search: semantic search out of time", "ms", took, "embedded", !diag.embedLate)
 	}
 
 	diag.retrievalMs = time.Since(start).Milliseconds()
@@ -680,7 +685,7 @@ func maxTime(a, b time.Time) time.Time {
 // semanticLanes embeds the question (or reuses memo) and runs both vector
 // lanes. BOTH vector queries go out in ONE embedding request: the topic lane
 // costs a lane, not a round-trip.
-func (s *server) semanticLanes(ctx context.Context, q, topic string, filter rag.Filter, memo *queryVectors) semanticResult {
+func (s *server) semanticLanes(ctx context.Context, q, topic string, filter rag.Filter, memo *queryVectors, embedded chan<- struct{}) semanticResult {
 	r := semanticResult{start: time.Now()}
 	if memo != nil {
 		// Second pass over the same question: reuse rather than re-embed.
@@ -705,6 +710,7 @@ func (s *server) semanticLanes(ctx context.Context, q, topic string, filter rag.
 	if len(r.vectors.vecs) == 0 {
 		return r
 	}
+	close(embedded)
 	// The two vector queries are independent reads, so they run side by side. A
 	// reply too short to hold the second vector is a misbehaving endpoint, not a
 	// reason to fail: the topic lane simply does not run and the log says it
@@ -840,6 +846,9 @@ type askDiag struct {
 	ftsTimedOut bool
 	semRaw      semLaneDiag
 	semTopic    semLaneDiag
+	// embedLate is a wait given up before the embedding was back: no KNN ran,
+	// so nothing is warmer for a second try.
+	embedLate bool
 
 	// The query-understanding step, filled by the caller that ran it.
 	topic        string

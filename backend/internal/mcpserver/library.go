@@ -177,6 +177,11 @@ type SearchResult struct {
 	// SemanticDegraded is set when a hybrid search ran keyword-only because the
 	// query could not be embedded or the vector lane failed.
 	SemanticDegraded bool
+	// SemanticTimedOut is the part of SemanticDegraded worth a second try: the
+	// vector query itself was too slow, usually on a cold disk cache the first
+	// try has warmed. A broken one, or an embedding that never answered, fails
+	// the same way again.
+	SemanticTimedOut bool
 	// KeywordFailed is the keyword lane failing before it found anything, so
 	// the results are semantic matches only. KeywordPartial is a later
 	// keyword rung failing after earlier ones found matches.
