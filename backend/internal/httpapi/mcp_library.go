@@ -329,6 +329,12 @@ func (l mcpLibrary) Search(ctx context.Context, q mcpserver.SearchQuery) (mcpser
 			if err := ctx.Err(); err != nil {
 				return res, fmt.Errorf("mcp search: %w", err)
 			}
+			// The keyword rungs found nothing and the vector half was cut: what
+			// it would have found is unknown, and a second try usually hits a
+			// warm cache. A timeout, never "nothing matches".
+			if diag.semRaw.timedOut && !diag.ftsFailed {
+				return res, fmt.Errorf("mcp search: semantic search out of time: %w", context.DeadlineExceeded)
+			}
 			// A floor that ran out of its own budget is partial, not failed:
 			// a vector lane that ran and found nothing makes this a real
 			// "nothing matches", with the partial note below. With no vector
