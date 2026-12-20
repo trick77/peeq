@@ -9,7 +9,7 @@ require (
 	github.com/trick77/ship/kit/auth v0.4.7
 	github.com/trick77/toolkit v0.18.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/image v0.48.0
+	golang.org/x/image v0.49.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/text v0.45.0
 )
