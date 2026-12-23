@@ -1388,6 +1388,18 @@ body:has(.nowdock) {
   color: var(--color-accent-strong);
   text-decoration: underline;
 }
+/* The byline of a video's reading page. */
+.ibsub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 8px;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.ibsub a:hover {
+  color: var(--color-ink);
+}
 .readbody {
   margin-top: 24px;
 }
@@ -1570,13 +1582,19 @@ body:has(.nowdock) {
    basis is the narrowest the three get beside each other. */
 .toolrow .tools {
   display: flex;
-  flex: 1 1 560px;
+  flex: 1 1 500px;
+  min-width: 0;
   justify-content: flex-end;
   gap: 16px;
 }
 .toolrow .tools .searchfield {
   flex-basis: 140px;
-  min-width: 140px;
+  min-width: 120px;
+}
+/* Beside the open rail a tablet has 484px for all three. */
+.toolrow .tools select {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 @media (max-width: 767px) {
   .toolrow {

@@ -41,7 +41,12 @@ export function ReadingBody({
     .filter((p) => p.trim());
   const points = video.key_points ?? [];
   const noSummary = video.summary_status === "no_transcript";
-  const [transcriptOpen, setTranscriptOpen] = useState(noSummary);
+  // null until the reader decides: captions can arrive while this is open, and
+  // they are the whole content only as long as no summary is coming.
+  const [transcriptChoice, setTranscriptChoice] = useState<boolean | null>(
+    null,
+  );
+  const transcriptOpen = transcriptChoice ?? noSummary;
   const compact = links !== undefined;
 
   const deepButton =
@@ -102,7 +107,7 @@ export function ReadingBody({
               variant="ghost"
               small
               aria-expanded={transcriptOpen}
-              onClick={() => setTranscriptOpen((o) => !o)}
+              onClick={() => setTranscriptChoice(!transcriptOpen)}
             >
               <Icon name="captions" size="15px" />
               {transcriptOpen ? "Hide transcript" : "Transcript"}

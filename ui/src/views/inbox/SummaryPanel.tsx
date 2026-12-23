@@ -53,8 +53,17 @@ function categoryLabel(item: PendingItem): string {
   return subs.length > 0 ? `${cat.label}: ${subs.join(", ")}` : cat.label;
 }
 
+// reveal brings the panel and its card on screen. The card comes second: where
+// both do not fit, it is the one to see.
+function reveal(panel: HTMLElement | null) {
+  panel?.scrollIntoView?.({ block: "nearest" });
+  panel?.previousElementSibling?.scrollIntoView?.({ block: "nearest" });
+}
+
 // SummaryPanel is what peeq read of the open card, across the full width under
 // the card's row. Title, length and the decision stay on the card.
+//
+// Callers key it on the video.
 export function SummaryPanel({
   item,
   onChanged,
@@ -68,16 +77,24 @@ export function SummaryPanel({
   const got = useReading(item, summaryEvent);
   const category = categoryLabel(item);
 
-  // Opened under the last row on screen, the text would be out of sight. The
-  // card comes second: where both do not fit, it is the one to see.
+  // Opened under the last row on screen, the text would be out of sight: once
+  // on opening, and once more when the text is in and has made the panel
+  // taller, unless the reader has scrolled by then. Never after that. A summary
+  // arriving later must not move the page under a pointer aimed at another
+  // card's button.
   const panel = useRef<HTMLLIElement>(null);
+  const openedAt = useRef(0);
+  const revealed = useRef(false);
   const settled = got !== null || !hasPage(item);
   useEffect(() => {
-    panel.current?.scrollIntoView?.({ block: "nearest" });
-    panel.current?.previousElementSibling?.scrollIntoView?.({
-      block: "nearest",
-    });
-  }, [item.video_id, settled]);
+    reveal(panel.current);
+    openedAt.current = window.scrollY;
+  }, []);
+  useEffect(() => {
+    if (!settled || revealed.current) return;
+    revealed.current = true;
+    if (window.scrollY === openedAt.current) reveal(panel.current);
+  }, [settled]);
 
   const links = (
     <>
