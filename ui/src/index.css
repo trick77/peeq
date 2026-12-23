@@ -210,12 +210,15 @@ select.ui-control {
    line under the whole row, for tabs that head a body of content. */
 .texttabs {
   display: flex;
-  gap: 22px;
+  gap: 28px;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .texttabs button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   height: 40px;
   padding: 0;
   border: 0;
@@ -237,13 +240,36 @@ select.ui-control {
 .texttabs button:focus-visible {
   outline-offset: -2px;
 }
-.texttabs .n {
+.texttabs.ruled {
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Count: the plain number beside a label, one look wherever it stands. The
+   label's own row spaces it, 7px away. */
+.labelcount {
+  font-family: var(--font-sans);
   font-size: var(--text-label);
+  font-weight: 400;
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
 }
-.texttabs.ruled {
-  border-bottom: 1px solid var(--color-border);
+.labelcount.accent {
+  color: var(--color-accent-strong);
+}
+.texttabs button[aria-pressed="true"] .labelcount,
+.chan-tab.on .labelcount {
+  color: var(--color-muted);
+}
+.chip.on .labelcount {
+  color: inherit;
+  opacity: 0.75;
+}
+.rail-nav-item .labelcount {
+  margin-left: auto;
+}
+/* The summary's 10px gap is the chevron's; the count sits 7px from the word. */
+details.tomb-sect > summary .labelcount {
+  margin-left: -3px;
 }
 
 /* A page that is still waiting for its first answer. */
@@ -543,12 +569,6 @@ button {
   margin-inline: auto;
   justify-content: center;
   border-radius: var(--radius-ui-lg);
-}
-.rail-nav-count {
-  margin-left: auto;
-  font-size: var(--text-label);
-  color: var(--color-accent-strong);
-  font-variant-numeric: tabular-nums;
 }
 
 .rail-foot {
@@ -1380,12 +1400,6 @@ body:has(.nowdock) {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent-strong);
   border-color: var(--color-accent-dim);
-}
-.chip .n {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--text-micro);
-  opacity: 0.7;
 }
 /* …but a row that IS the page's first chip row sits a full 18px clear of the
    toolbar above it. */
@@ -4054,7 +4068,7 @@ textarea.cookiebox {
 /* ── Auto-unsubscribe (Task 5): the dormant review band + the
    auto-unsubscribed <details> section. Ported from the approved mockup's
    Option A (.band/.tomb-sect rules), mapped onto peeq's existing tokens.
-   Two variants ride on the existing .life/.metapill components rather than
+   Two variants ride on the existing .life component rather than
    inventing new ones: .life.warn (dormant, amber) and .life.tomb (already
    defined above, for gone-for-real) share the plain dot+text shape; .abtn
    gains .primary for the one accent-filled action (Re-subscribe). ── */
@@ -4104,11 +4118,6 @@ textarea.cookiebox {
 .life.warn .led {
   background: var(--color-kept);
   box-shadow: 0 0 8px var(--color-kept);
-}
-.metapill.dead {
-  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-  color: var(--color-danger);
-  border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
 }
 .band {
   border: 1px solid var(--color-border);
@@ -5690,19 +5699,6 @@ details.tomb-sect[open] > summary svg {
 .chan-tab.on {
   color: var(--color-ink);
   border-bottom-color: var(--color-accent);
-}
-.chan-cnt {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--text-micro);
-  padding: 1px 6px;
-  border-radius: 20px;
-  background: var(--color-active);
-  color: var(--color-muted);
-}
-.chan-tab.on .chan-cnt {
-  background: var(--color-accent-dim);
-  color: var(--color-ink);
 }
 
 .chan-empty {

@@ -1,3 +1,5 @@
+import { Count } from "./Count";
+
 // TextTabs is the row of plain words that switches what a page shows: the
 // Library's filters, Activity's two lists, the Settings groups, the reading
 // text under a video. Pressed buttons rather than role="tab": half of these
@@ -40,8 +42,8 @@ export function TextTabs<T extends string>({
           {tab.label}
           {tab.count !== undefined ? (
             <>
-              {" "}
-              <span className="n">{tab.count}</span>
+              {/* Takes no room in a flex row; keeps the name "All 468". */}{" "}
+              <Count n={tab.count} />
             </>
           ) : null}
         </button>

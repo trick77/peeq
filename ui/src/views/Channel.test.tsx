@@ -208,6 +208,18 @@ describe("Channel", () => {
     expect(within(stats).getByText(/38(\.\d+)? GB/)).toBeInTheDocument();
   });
 
+  it("counts the Archive and New tabs, and not Settings", async () => {
+    render(
+      <Channel channelId="UCa" onOpenVideo={() => {}} onBack={() => {}} />,
+    );
+    await screen.findByText("Uncanny Expeditions");
+    const countIn = (name: RegExp) =>
+      screen.getByRole("tab", { name }).querySelector(".labelcount");
+    expect(countIn(/archive/i)?.textContent).toBe("142");
+    expect(countIn(/new/i)?.textContent).toBe("7");
+    expect(countIn(/settings/i)).toBeNull();
+  });
+
   it("a channel that has not been added hides the New and Settings tabs", async () => {
     vi.mocked(getChannel).mockResolvedValue(
       detail({ added: false, subscribed: false, pending_count: 0 }),
