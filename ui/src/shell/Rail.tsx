@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { YtdlpVersion } from "../api/ytdlp";
 import { Icon, type IconName } from "../icons";
+import { Count } from "../components/Count";
 import { CookieStatus } from "./CookieStatus";
 import { YtdlpStatus } from "./YtdlpStatus";
 import { ADD_ITEM, NAV_GROUPS, navCount, type ViewId } from "./nav";
@@ -147,7 +148,7 @@ function RailImpl({
                   </span>
                   {collapsed ? null : item.label}
                   {!collapsed && count !== undefined ? (
-                    <span className="rail-nav-count">{count}</span>
+                    <Count n={count} tone="accent" />
                   ) : null}
                 </button>
               );

@@ -165,7 +165,7 @@ describe("Channels", () => {
     const countFor = (label: string) =>
       Array.from(document.querySelectorAll(".chips .chip"))
         .find((c) => c.textContent?.startsWith(label))
-        ?.querySelector(".n")?.textContent;
+        ?.querySelector(".labelcount")?.textContent;
     vi.mocked(listChannels).mockResolvedValue(roster);
     render(<Channels />);
     await screen.findByText("Auto One");

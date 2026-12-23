@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
+import { Count } from "../components/Count";
 import { PillStrip } from "../components/PillStrip";
 import type { ActivityEvent } from "../api/types";
 import { channelMatchesFilter } from "./channelFilter";
@@ -469,7 +470,7 @@ export function Channels({
               className={`chip${filter === chip.id ? " on" : ""}`}
               onClick={() => setFilter(chip.id)}
             >
-              {chip.label} <span className="n">{chipCount(chip.id)}</span>
+              {chip.label} <Count n={chipCount(chip.id)} />
             </button>
           ))}
         </div>

@@ -1,5 +1,6 @@
 import { Icon } from "../icons";
 import { Button } from "../ui";
+import { Count } from "../components/Count";
 import type { AutoUnsubscribedChannel } from "../api/types";
 
 // reasonLabel maps the store's `reason` code to the sentence shown next to
@@ -39,8 +40,8 @@ export function AutoUnsubscribedSection({
           size="16px"
           style={{ transition: "transform .15s" }}
         />
-        Auto-unsubscribed{" "}
-        <span className="metapill dead">{channels.length}</span>
+        Auto-unsubscribed
+        <Count n={channels.length} />
       </summary>
       <div className="tomb-body">
         {channels.map((c) => (

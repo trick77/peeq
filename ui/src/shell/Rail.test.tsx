@@ -31,10 +31,10 @@ describe("Rail", () => {
       activityCount: 2,
     };
     const live = navItem({ ...base, activityLive: true }, "Activity");
-    expect(live.querySelector(".rail-nav-count")?.textContent).toBe("2");
+    expect(live.querySelector(".labelcount")?.textContent).toBe("2");
 
     const frozen = navItem({ ...base, activityLive: false }, "Activity");
-    expect(frozen.querySelector(".rail-nav-count")).toBeNull();
+    expect(frozen.querySelector(".labelcount")).toBeNull();
   });
 
   it("keeps Add reachable in both widths", () => {

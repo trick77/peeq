@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import { Icon } from "../icons";
+import { Count } from "../components/Count";
 import {
   getChannel,
   channelAvatarUrl,
@@ -525,9 +526,7 @@ export function Channel({
             onClick={() => setTab(t.id)}
           >
             {t.label}
-            {t.count !== undefined ? (
-              <span className="chan-cnt">{t.count}</span>
-            ) : null}
+            {t.count !== undefined ? <Count n={t.count} /> : null}
           </button>
         ))}
       </div>
