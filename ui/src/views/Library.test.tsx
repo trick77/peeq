@@ -38,7 +38,6 @@ function baseVideo(overrides: Partial<Video> = {}): Video {
 const noop = () => {};
 
 describe("VideoCard", () => {
-  // Channel and air date, in the same full words the Player's eyebrow uses.
   it("carries the channel and the air date in full words", () => {
     const daysAgo = (n: number) =>
       new Date(Date.now() - n * 86400000).toISOString();
@@ -54,9 +53,8 @@ describe("VideoCard", () => {
         onToggleWatched={noop}
       />,
     );
-    const text = document.querySelector(".by")?.textContent ?? "";
-    expect(text).toContain("Test Channel");
-    expect(text).toContain("aired 3 months ago");
+    const text = document.querySelector(".vc-meta")?.textContent;
+    expect(text).toBe("Test Channel, 3 months ago");
   });
 
   it("says nothing under a favorite, and never counts one down", () => {
@@ -132,17 +130,16 @@ describe("VideoCard", () => {
     expect(onRedownload).toHaveBeenCalledWith("v1");
   });
 
-  // A tombstoned video is a video that lost its file and nothing else, so the
-  // card says so on the poster and leaves every other row alone.
-  it("marks a tombstoned video Deleted on the poster and still shows it as unwatched", () => {
+  // A tombstoned video lost its file and nothing else: the poster says so, and
+  // the rest of the card reads as on any other video.
+  it("marks a tombstoned video Removed and offers it again", () => {
     render(
       <VideoCard
         video={baseVideo({
-          id: "v1",
           status: "tombstoned",
           has_media: false,
-          watched: false,
-          category: "science",
+          watched: true,
+          watched_at: "2026-01-01T00:00:00Z",
         })}
         retentionDays={14}
         onOpen={noop}
@@ -152,35 +149,28 @@ describe("VideoCard", () => {
       />,
     );
     expect(screen.getByText("Removed")).toBeInTheDocument();
-    expect(screen.getByLabelText("Unwatched")).toBeInTheDocument();
-    expect(screen.getByText("Science")).toBeInTheDocument();
+    // Nothing is left to expire.
+    expect(screen.queryByText(/Expires/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /re-download/i }),
     ).toBeInTheDocument();
   });
 
-  it("shows a category badge when categorized, hides it when uncategorized", () => {
-    const base = baseVideo({ category: "ai" });
-    const { rerender } = render(
-      <VideoCard
-        video={base}
-        retentionDays={14}
-        onOpen={noop}
-        onToggleFavorite={noop}
-        onToggleWatched={noop}
-      />,
-    );
-    expect(screen.getByText("AI")).toBeInTheDocument();
-    rerender(
-      <VideoCard
-        video={baseVideo({ category: "uncategorized" })}
-        retentionDays={14}
-        onOpen={noop}
-        onToggleFavorite={noop}
-        onToggleWatched={noop}
-      />,
-    );
-    expect(screen.queryByText("Uncategorized")).not.toBeInTheDocument();
+  it("dims a watched video only where the list mixes both", () => {
+    const card = (dimWatched: boolean, watched: boolean) =>
+      render(
+        <VideoCard
+          video={baseVideo({ watched })}
+          retentionDays={14}
+          dimWatched={dimWatched}
+          onOpen={noop}
+          onToggleFavorite={noop}
+          onToggleWatched={noop}
+        />,
+      ).container.querySelector(".seen");
+    expect(card(true, true)).not.toBeNull();
+    expect(card(true, false)).toBeNull();
+    expect(card(false, true)).toBeNull();
   });
 
   it("does not open the video when a control inside the card is clicked", () => {
@@ -275,7 +265,7 @@ function countsOf(rows: Video[]): VideoCounts {
 
 const categoryVideo = baseVideo;
 
-describe("Library category chips", () => {
+describe("Library", () => {
   beforeEach(() => {
     resetSettingsStoreForTests();
     vi.mocked(listVideos).mockReset();
@@ -355,12 +345,9 @@ describe("Library category chips", () => {
     );
 
     // The chips still report the query the user is actually looking at.
-    await waitFor(() => {
-      const all = Array.from(document.querySelectorAll(".chips .chip")).find(
-        (c) => c.textContent?.startsWith("All"),
-      );
-      expect(all?.querySelector(".n")?.textContent).toBe("2");
-    });
+    expect(
+      await screen.findByRole("button", { name: "All 2" }),
+    ).toBeInTheDocument();
   });
 
   // A chip's number answers "how many would I see if I clicked this", so with a
@@ -393,15 +380,12 @@ describe("Library category chips", () => {
         expect.objectContaining({ q: "matching" }),
       );
     });
-    await waitFor(() => {
-      const all = Array.from(document.querySelectorAll(".chips .chip")).find(
-        (c) => c.textContent?.startsWith("All"),
-      );
-      expect(all?.querySelector(".n")?.textContent).toBe("1");
-      expect(document.querySelector(".catchips .catchip .n")?.textContent).toBe(
-        "1",
-      );
-    });
+    expect(
+      await screen.findByRole("button", { name: "All 1" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Uncategorized (1)" }),
+    ).toBeInTheDocument();
   });
 
   it("defaults to the Unwatched chip and fetches with the unwatched filter", async () => {
@@ -413,7 +397,10 @@ describe("Library category chips", () => {
     );
     await screen.findByText("fresh video");
 
-    expect(screen.getByRole("button", { name: /Unwatched/ })).toHaveClass("on");
+    expect(screen.getByRole("button", { name: /Unwatched/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await waitFor(() => {
       expect(listVideos).toHaveBeenCalledWith(
         expect.objectContaining({ filter: "unwatched" }),
@@ -453,7 +440,7 @@ describe("Library category chips", () => {
     );
   });
 
-  it("renders a category chip row and filters by category", async () => {
+  it("filters by category", async () => {
     const aiVideo = categoryVideo({
       id: "v1",
       title: "ai video title",
@@ -477,10 +464,10 @@ describe("Library category chips", () => {
 
     expect(await screen.findByText("news video title")).toBeInTheDocument();
 
-    const aiChip = await screen.findByRole("button", {
-      name: /AI/,
-    });
-    fireEvent.click(aiChip);
+    await userEvent.selectOptions(
+      screen.getByLabelText("Category"),
+      await screen.findByRole("option", { name: "AI (1)" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByText(/news video title/i)).not.toBeInTheDocument();
@@ -508,10 +495,10 @@ describe("Library category chips", () => {
         queueSignal="7"
       />,
     );
-    const aiChip = await screen.findByRole("button", {
-      name: /AI/,
-    });
-    fireEvent.click(aiChip);
+    await userEvent.selectOptions(
+      screen.getByLabelText("Category"),
+      await screen.findByRole("option", { name: "AI (1)" }),
+    );
     await waitFor(() => {
       expect(listVideos).toHaveBeenCalledWith(
         expect.objectContaining({ filter: "unwatched", category: "ai" }),
@@ -648,7 +635,7 @@ describe("Library category chips", () => {
     );
     // All filter so the optimistic flip is observable in place rather than
     // dropping the card out of the Unwatched grid.
-    fireEvent.click(screen.getByRole("button", { name: /^All \d/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^All \d/ }));
     await screen.findByText("A Test Video");
 
     fireEvent.click(screen.getByRole("button", { name: "Mark watched" }));
@@ -690,7 +677,7 @@ describe("Library category chips", () => {
     render(
       <Library onOpenVideo={() => {}} search="" onSearchChange={() => {}} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^All \d/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^All \d/ }));
     await screen.findByText("A Test Video");
 
     expect(document.querySelector(".resume")).not.toBeNull();
@@ -698,7 +685,7 @@ describe("Library category chips", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark watched" }));
     await waitFor(() => expect(setWatched).toHaveBeenCalledWith("v1", true));
     await waitFor(() => expect(document.querySelector(".resume")).toBeNull());
-    expect(document.querySelector(".grid .card")).not.toBeNull();
+    expect(document.querySelector(".grid .vcard")).not.toBeNull();
 
     // And the position is gone: un-watching brings the card back with no bar.
     vi.mocked(setWatched).mockResolvedValue({
@@ -729,7 +716,7 @@ describe("Library category chips", () => {
         onQueued={onQueued}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^All \d/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^All \d/ }));
     await screen.findByText("Download failed");
     fireEvent.click(screen.getByRole("button", { name: /re-download/i }));
 
@@ -768,6 +755,63 @@ describe("Library category chips", () => {
     );
 
     await screen.findByText("second video");
+  });
+
+  describe("the videos that were started", () => {
+    const started = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        categoryVideo({
+          id: `s${i}`,
+          title: `started ${i}`,
+          duration_seconds: 1200,
+          resume_position_seconds: 600,
+          category: "music",
+        }),
+      );
+    const serve = (rows: Video[]) => {
+      vi.mocked(listVideos).mockImplementation(async (opts) =>
+        rows.filter((v) => inChip(v, opts?.filter ?? "all")),
+      );
+      vi.mocked(getVideoCounts).mockResolvedValue(countsOf(rows));
+    };
+
+    it("lead the Unwatched list and open where they stopped", async () => {
+      serve([...started(1), categoryVideo({ id: "f", title: "fresh one" })]);
+      const onOpenVideo = vi.fn();
+      render(
+        <Library
+          onOpenVideo={onOpenVideo}
+          search=""
+          onSearchChange={() => {}}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /started 0.*Continue, 10 min left/,
+        }),
+      );
+      expect(onOpenVideo).toHaveBeenCalledWith("s0");
+      // Their category is on offer though no unwatched video has it.
+      expect(
+        await screen.findByRole("option", { name: "Music (1)" }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Watched/ }));
+      expect(
+        screen.queryByRole("region", { name: "Continue watching" }),
+      ).toBeNull();
+    });
+
+    it("fold after four", async () => {
+      serve(started(6));
+      render(
+        <Library onOpenVideo={() => {}} search="" onSearchChange={() => {}} />,
+      );
+      await screen.findByText("started 3");
+      expect(screen.queryByText("started 4")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+      expect(screen.getByText("started 5")).toBeInTheDocument();
+    });
   });
 
   it("reports typing in the search box to its owner", async () => {

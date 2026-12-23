@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { VideoCard } from "../components/VideoCard";
-import { PillStrip } from "../components/PillStrip";
+import { TextTabs } from "../components/TextTabs";
 import { SearchField } from "../components/SearchField";
 import { listVideos, getVideoCounts, redownload } from "../api";
 import { useVideoToggles } from "../hooks/useVideoToggles";
@@ -21,17 +21,16 @@ import type {
 } from "../api/types";
 import { CATEGORIES } from "../categories";
 import { controlClass } from "../ui";
+import { ContinueStrip } from "./library/ContinueStrip";
 
-// "Watched" is a filter chip like any other: selecting it lists watched videos
-// in the main grid. (It used to be split into an "Already watched" drawer below
-// the grid; that turned out to be a second, more awkward route to a list a chip
-// gives directly.)
-const CHIPS: { id: VideoFilter; label: string }[] = [
+// What was started and not finished has no tab: it leads the Unwatched one, as
+// the "Continue" strip.
+type LibraryTab = Exclude<VideoFilter, "in_progress">;
+const TABS: { id: LibraryTab; label: string }[] = [
   { id: "unwatched", label: "Unwatched" },
-  { id: "all", label: "All" },
-  { id: "in_progress", label: "In progress" },
   { id: "favorites", label: "Favorites" },
   { id: "watched", label: "Watched" },
+  { id: "all", label: "All" },
 ];
 
 // SORT_OPTIONS is shared with the channel page's Archive tab so the two
@@ -115,12 +114,11 @@ function matchesFilter(v: LibraryVideo, filter: VideoFilter): boolean {
 // read as "your library is empty" when it really means "nothing unwatched" — so
 // each status filter names what it found nothing of. Only "all" being empty
 // means the library itself is empty.
-function emptyMessage(filter: VideoFilter): string {
+function emptyMessage(filter: LibraryTab, narrowed: boolean): string {
+  if (narrowed) return "No videos match.";
   switch (filter) {
     case "unwatched":
       return "Nothing unwatched.";
-    case "in_progress":
-      return "Nothing in progress.";
     case "watched":
       return "Nothing watched yet.";
     case "favorites":
@@ -130,7 +128,22 @@ function emptyMessage(filter: VideoFilter): string {
   }
 }
 
-// Library — the default view: a search + sort bar, filter chips, and a grid of
+// categoryCounts is what the category select offers under a tab. Unwatched
+// shows the started videos too, so their categories count there.
+function categoryCounts(
+  counts: VideoCounts | null,
+  filter: LibraryTab,
+): Record<string, number> {
+  const own = counts?.categories[filter] ?? {};
+  if (filter !== "unwatched") return own;
+  const sum = { ...own };
+  for (const [id, n] of Object.entries(counts?.categories.in_progress ?? {})) {
+    sum[id] = (sum[id] ?? 0) + n;
+  }
+  return sum;
+}
+
+// Library — the default view: one row of tools, what was started, and a grid of
 // VideoCards. The search query itself still lives in App and arrives as the
 // `search`/`onSearchChange` pair: the state is lifted so that a query survives
 // navigating away to a channel and back, which is exactly what it did while it
@@ -165,13 +178,14 @@ export function Library({
    */
   onQueued?: () => void;
 }) {
-  const [filter, setFilter] = useState<VideoFilter>("unwatched");
+  const [filter, setFilter] = useState<LibraryTab>("unwatched");
   const [category, setCategory] = useState<string>("all");
   const [sort, setSort] = useState<VideoSort>("added_newest");
   // Debounced so typing "abyss" fires one request, not five.
   const debouncedQuery = useDebouncedValue(search, 250, "");
   const [counts, setCounts] = useState<VideoCounts | null>(null);
   const [videos, setVideos] = useState<LibraryVideo[]>([]);
+  const [started, setStarted] = useState<LibraryVideo[]>([]);
   const { settings } = useSettings();
   const [error, setError] = useState<string | null>(null);
   // Each list has exactly one fetching effect, and the queue's refetch is a
@@ -245,6 +259,21 @@ export function Library({
     // request per list, with the same epoch guard as every other refetch.
   }, [filter, category, debouncedQuery, sort, queueSignal]);
 
+  // The started videos, narrowed by the same search and category as the grid
+  // beneath them. A failure is not reported: the grid's own fetch says it.
+  useEffect(() => {
+    if (filter !== "unwatched") return;
+    let active = true;
+    listVideos({ filter: "in_progress", category, q: debouncedQuery, sort })
+      .then((v) => {
+        if (active) setStarted(v);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [filter, category, debouncedQuery, sort, queueSignal]);
+
   // If the selected category vanishes when the top chip changes (e.g. no
   // Music among Unwatched), fall back to All categories so the grid isn't
   // stranded on an invisible filter.
@@ -259,7 +288,7 @@ export function Library({
   // category visible even at 0 (see catChips below) so it can still be undone.
   useEffect(() => {
     if (debouncedQuery !== "" || counts === null) return;
-    if (category !== "all" && !counts.categories[filter]?.[category]) {
+    if (category !== "all" && !categoryCounts(counts, filter)[category]) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- falls back once the counts show the category gone
       setCategory("all");
     }
@@ -318,7 +347,8 @@ export function Library({
 
   // Category row scoped to the active watch-status chip, so it only offers
   // categories that actually exist under the current top-level filter.
-  const catCounts = counts?.categories[filter] ?? {};
+  const catCounts = categoryCounts(counts, filter);
+  const narrowed = debouncedQuery !== "" || category !== "all";
 
   function renderCard(video: LibraryVideo) {
     return (
@@ -326,6 +356,7 @@ export function Library({
         key={video.id}
         video={video}
         retentionDays={retentionDays}
+        dimWatched={filter === "all"}
         onOpen={openVideo}
         onToggleFavorite={toggleFavorite}
         onToggleWatched={toggleWatched}
@@ -337,20 +368,42 @@ export function Library({
 
   return (
     <>
-      {/* Search and sort lead the page, above the chips: they act on the whole
-          grid, whereas a chip only narrows what the two of them already
-          selected. The sort control sits at the far right of the same row so
-          the pair reads as one toolbar rather than two stray controls. */}
-      <div className="listbar">
+      <div className="toolrow">
+        <TextTabs
+          label="Show"
+          tabs={TABS.map((t) => ({ ...t, count: counts?.filters[t.id] }))}
+          value={filter}
+          onChange={setFilter}
+        />
         <SearchField
           value={search}
           onChange={onSearchChange}
           placeholder="Search titles"
           label="Search titles"
+          maxWidth={240}
         />
         <select
-          className={`${controlClass} sortsel push-end`}
-          style={{ maxWidth: 190 }}
+          className={controlClass}
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          aria-label="Category"
+        >
+          <option value="all">All categories</option>
+          {CATEGORIES.filter(
+            (c) =>
+              (catCounts[c.id] ?? 0) > 0 ||
+              // The selected one always stays, even when the current search
+              // leaves it with nothing: a filter you cannot see is a filter
+              // you cannot undo.
+              c.id === category,
+          ).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label} ({catCounts[c.id] ?? 0})
+            </option>
+          ))}
+        </select>
+        <select
+          className={`${controlClass} sortsel`}
           value={sort}
           onChange={(e) => setSort(e.target.value as VideoSort)}
           aria-label="Sort"
@@ -362,51 +415,6 @@ export function Library({
           ))}
         </select>
       </div>
-      <PillStrip lead>
-        <div className="chips">
-          {CHIPS.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              className={`chip${filter === chip.id ? " on" : ""}`}
-              onClick={() => setFilter(chip.id)}
-            >
-              {chip.label}{" "}
-              <span className="n">{counts?.filters[chip.id] ?? 0}</span>
-            </button>
-          ))}
-        </div>
-      </PillStrip>
-      <PillStrip>
-        <div className="catchips">
-          <button
-            type="button"
-            className={`catchip${category === "all" ? " on" : ""}`}
-            onClick={() => setCategory("all")}
-          >
-            All categories{" "}
-            <span className="n">{counts?.filters[filter] ?? 0}</span>
-          </button>
-          {CATEGORIES.filter(
-            (c) =>
-              (catCounts[c.id] ?? 0) > 0 ||
-              // The selected one always stays on the row, even when the current
-              // search leaves it with nothing: it is what the grid is filtered by,
-              // and a lit filter you cannot see is a filter you cannot undo.
-              c.id === category,
-          ).map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`catchip${category === c.id ? " on" : ""}`}
-              onClick={() => setCategory(c.id)}
-            >
-              <span className="dotc" style={{ background: c.color }} />
-              {c.label} <span className="n">{catCounts[c.id] ?? 0}</span>
-            </button>
-          ))}
-        </div>
-      </PillStrip>
       {error ? <div className="errline">{error}</div> : null}
       {/* .gridwrap is the size-query container the grid steps its column count
           off (see .gridwrap/.grid in index.css). It has to be a wrapper rather
@@ -415,10 +423,16 @@ export function Library({
           ConfirmDialog's .modal-overlay renders inside the view rather than
           through a portal — it would stop covering the viewport. */}
       <div className="gridwrap">
+        {filter === "unwatched" ? (
+          <ContinueStrip
+            videos={started.filter((v) => matchesFilter(v, "in_progress"))}
+            onOpen={openVideo}
+          />
+        ) : null}
         <div className="grid">{visible.map(renderCard)}</div>
       </div>
       {visible.length === 0 && !error ? (
-        <p style={{ color: "var(--color-faint)" }}>{emptyMessage(filter)}</p>
+        <p className="none">{emptyMessage(filter, narrowed)}</p>
       ) : null}
     </>
   );

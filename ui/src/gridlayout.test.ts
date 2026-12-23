@@ -32,7 +32,7 @@ function columnRules(selector: string): string[] {
 }
 
 describe("grid tracks", () => {
-  it.each([".grid", ".setrow"])(
+  it.each([".grid", ".contgrid", ".setrow"])(
     "clamps every %s track's floor to 0",
     (selector) => {
       const rules = columnRules(selector);

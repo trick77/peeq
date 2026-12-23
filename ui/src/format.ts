@@ -25,9 +25,14 @@ export function formatDuration(totalSeconds: number | undefined): string {
   return `${minutes}:${pad(seconds)}`;
 }
 
-// The summarize worker runs five stages in order (summarize → classify → in
-// depth → key points → embed), emitting a live phase for each on the "summary"
-// SSE event.
+// timeLeft words a remaining playing time: "12 min", "1 h 5 min".
+export function timeLeft(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+}
+
 // etaLabel words yt-dlp's raw ETA ("00:41", "1:02:03") as a person would. It
 // answers "" for anything else: yt-dlp also says "Unknown" and "NA".
 export function etaLabel(eta: string): string {
@@ -41,6 +46,9 @@ export function etaLabel(eta: string): string {
   return `about ${Math.round(seconds / 3600)} h left`;
 }
 
+// The summarize worker runs five stages in order (summarize → classify → in
+// depth → key points → embed), emitting a live phase for each on the "summary"
+// SSE event.
 // SUMMARY_PHASES maps each phase string to its display label and 1-based step,
 // so the Queue can render "Key points 4/5" with a matching progress meter.
 // Anything unrecognised (or absent, before the first event) reads as the first
