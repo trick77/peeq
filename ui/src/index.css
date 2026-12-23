@@ -1646,6 +1646,9 @@ body:has(.nowdock) {
    improvement: 940px is 3 × 300 + 2 gaps, 620px is 2 × 300 + 1 gap. 1260px is
    4 × 300 + 3 gaps; the fifth waits for 1700px, where four pass 400px each.
 
+   Ranges that meet, not max-width: 939px beside min-width: 940px: browser zoom
+   makes widths like 939.5px, which would match neither.
+
    Because the queries are NAMED, every `.grid` must sit inside a `.gridwrap`:
    one that does not matches no step and stays three columns wide at
    every width, phone included. gridlayout.test.ts pins that. */
@@ -1658,22 +1661,22 @@ body:has(.nowdock) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 32px 20px;
 }
-@container gridwrap (min-width: 1260px) {
+@container gridwrap (width >= 1260px) {
   .grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
-@container gridwrap (min-width: 1700px) {
+@container gridwrap (width >= 1700px) {
   .grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
-@container gridwrap (max-width: 939px) {
+@container gridwrap (width < 940px) {
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container gridwrap (max-width: 619px) {
+@container gridwrap (width < 620px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1786,9 +1789,10 @@ body:has(.nowdock) {
 .contgrid {
   row-gap: 12px;
 }
+/* The poster gives way in a narrow column, or the title gets 105px. */
 .contcard {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
+  grid-template-columns: min(160px, 42%) minmax(0, 1fr);
   gap: 16px;
   align-items: center;
   padding: 10px;
@@ -1799,6 +1803,9 @@ body:has(.nowdock) {
 }
 .contcard:hover {
   background: var(--color-active);
+}
+.conttitle {
+  overflow-wrap: anywhere;
 }
 .contcard .thumb,
 .contleft {
@@ -1812,7 +1819,7 @@ body:has(.nowdock) {
 .cont > .ui-btn {
   margin-top: 8px;
 }
-@container gridwrap (max-width: 619px) {
+@container gridwrap (width < 620px) {
   .contcard {
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 12px;
@@ -1821,31 +1828,31 @@ body:has(.nowdock) {
 /* Folded, the strip is one row of whatever .grid is showing, or four rows where
    there is a single column. When nothing is folded away, neither is there a
    button to show it. */
-@container gridwrap (min-width: 1700px) {
+@container gridwrap (width >= 1700px) {
   .contgrid.folded > :nth-child(n + 6),
   .contgrid.folded:not(:has(> :nth-child(6))) + .ui-btn {
     display: none;
   }
 }
-@container gridwrap (min-width: 1260px) and (max-width: 1699px) {
+@container gridwrap (1260px <= width < 1700px) {
   .contgrid.folded > :nth-child(n + 5),
   .contgrid.folded:not(:has(> :nth-child(5))) + .ui-btn {
     display: none;
   }
 }
-@container gridwrap (min-width: 940px) and (max-width: 1259px) {
+@container gridwrap (940px <= width < 1260px) {
   .contgrid.folded > :nth-child(n + 4),
   .contgrid.folded:not(:has(> :nth-child(4))) + .ui-btn {
     display: none;
   }
 }
-@container gridwrap (min-width: 620px) and (max-width: 939px) {
+@container gridwrap (620px <= width < 940px) {
   .contgrid.folded > :nth-child(n + 3),
   .contgrid.folded:not(:has(> :nth-child(3))) + .ui-btn {
     display: none;
   }
 }
-@container gridwrap (max-width: 619px) {
+@container gridwrap (width < 620px) {
   .contgrid.folded > :nth-child(n + 5),
   .contgrid.folded:not(:has(> :nth-child(5))) + .ui-btn {
     display: none;

@@ -66,19 +66,19 @@ describe("the folded Continue strip", () => {
   it("ends where the grid's row does", () => {
     expect(columns).toEqual(
       new Map([
-        ["(min-width: 1260px)", 4],
-        ["(min-width: 1700px)", 5],
-        ["(max-width: 939px)", 2],
+        ["(width >= 1260px)", 4],
+        ["(width >= 1700px)", 5],
+        ["(width < 940px)", 2],
       ]),
     );
     expect(firstHidden).toEqual(
       new Map([
-        ["(min-width: 1700px)", 6],
-        ["(min-width: 1260px) and (max-width: 1699px)", 5],
-        ["(min-width: 940px) and (max-width: 1259px)", 4],
-        ["(min-width: 620px) and (max-width: 939px)", 3],
+        ["(width >= 1700px)", 6],
+        ["(1260px <= width < 1700px)", 5],
+        ["(940px <= width < 1260px)", 4],
+        ["(620px <= width < 940px)", 3],
         // One column: four rows, not one.
-        ["(max-width: 619px)", 5],
+        ["(width < 620px)", 5],
       ]),
     );
   });
