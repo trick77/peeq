@@ -1,78 +1,105 @@
-import { memo, useEffect, useRef, type MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
+import { ChannelLink } from "../../components/ChannelLink";
 import { ThumbFill } from "../../components/ThumbFill";
 import { Icon } from "../../icons";
 import { Button } from "../../ui";
 import { pendingThumbnailUrl } from "../../api/videos";
-import { formatDuration } from "../../format";
+import { formatAgo, formatDuration } from "../../format";
 import type { PendingItem } from "../../api/types";
 import { hasPage, rowNote } from "./state";
 import { videoURL } from "./order";
 
-// InboxRow is one new upload in the list. Beside the reading pane it only
-// selects; without one (a phone, a narrow window) it carries the decision
-// itself and opens the reading page.
+// InboxRow is one new upload with its decision: a card in the grid, whose
+// poster and title open the summary under its row, or on a phone a row, which
+// opens the reading page instead.
 export const InboxRow = memo(function InboxRow({
   item,
-  split,
-  current,
+  cards,
+  open,
   busy,
   onSelect,
   onDecide,
+  onOpenChannel,
 }: {
   item: PendingItem;
-  split: boolean;
-  current: boolean;
+  cards: boolean;
+  /** Its summary is showing, and D and I decide it. */
+  open: boolean;
   busy: boolean;
   onSelect: (item: PendingItem) => void;
   onDecide: (item: PendingItem, kind: "download" | "ignore") => void;
+  onOpenChannel?: (id: string) => void;
 }) {
-  // Moving through the list by key has to keep the selected row on screen.
-  const row = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (split && current) row.current?.scrollIntoView?.({ block: "nearest" });
-  }, [split, current]);
-
   const note = rowNote(item);
-  const body = (
+  const length =
+    item.duration_seconds > 0 ? formatDuration(item.duration_seconds) : "";
+  const thumb = (
+    <span className="thumb">
+      <ThumbFill
+        id={item.video_id}
+        // Always ask the proxy: the backend falls back to a poster YouTube
+        // generates for every video, and a true 404 degrades to the gradient.
+        hasThumbnail={true}
+        src={pendingThumbnailUrl(item.video_id, item.thumbnail_version)}
+      />
+      {cards && length ? (
+        <span className="thumb-br">
+          <span className="dur">{length}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+  const title = <span className="ibtitle">{item.title}</span>;
+  const noteLine = note ? <span className="ibnote">{note}</span> : null;
+  const row = (
     <>
-      <span className="thumb">
-        <ThumbFill
-          id={item.video_id}
-          // Always ask the proxy: the backend falls back to a poster YouTube
-          // generates for every video, and a true 404 degrades to the gradient.
-          hasThumbnail={true}
-          src={pendingThumbnailUrl(item.video_id, item.thumbnail_version)}
-        />
-      </span>
+      {thumb}
       <span className="ibtext">
-        <span className="ibtitle">{item.title}</span>
+        {title}
         <span className="ibmeta">
           {item.channel_name || item.channel_id}
-          {item.duration_seconds > 0
-            ? `, ${formatDuration(item.duration_seconds)}`
-            : ""}
+          {length ? `, ${length}` : ""}
         </span>
-        {note ? <span className="ibnote">{note}</span> : null}
+        {noteLine}
       </span>
     </>
   );
 
-  // A double-click would decide twice: the first press takes this row away and
-  // the second lands on the one that slides into its place.
+  // A double-click would decide twice: the first press takes this video away
+  // and the second lands on the one that slides into its place.
   const decide = (kind: "download" | "ignore") => (e: MouseEvent) => {
     if (e.detail < 2) onDecide(item, kind);
   };
 
   return (
-    <li ref={row} className={`ibrow${current && split ? " on" : ""}`}>
-      {split || hasPage(item) ? (
-        <button
-          type="button"
-          className="ibpick"
-          aria-current={split && current ? "true" : undefined}
-          onClick={() => onSelect(item)}
-        >
-          {body}
+    <li className={`ibrow${open ? " on" : ""}`}>
+      {cards ? (
+        <>
+          <button
+            type="button"
+            className="ibpick"
+            aria-expanded={open}
+            onClick={() => onSelect(item)}
+          >
+            {thumb}
+            {title}
+          </button>
+          <div className="ibmeta">
+            <ChannelLink
+              channelId={item.channel_id}
+              name={item.channel_name}
+              onOpenChannel={onOpenChannel}
+            />
+            {/* Only a real publish date belongs here, never discovered_at. */}
+            {item.published_at ? (
+              <span className="when">, {formatAgo(item.published_at)}</span>
+            ) : null}
+          </div>
+          {noteLine}
+        </>
+      ) : hasPage(item) ? (
+        <button type="button" className="ibpick" onClick={() => onSelect(item)}>
+          {row}
         </button>
       ) : (
         // Nothing has been read yet, so there is no page to open: the row
@@ -84,30 +111,30 @@ export const InboxRow = memo(function InboxRow({
           rel="noopener noreferrer"
           title="Open on YouTube"
         >
-          {body}
+          {row}
         </a>
       )}
-      {split ? null : (
-        <div className="ibacts">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={busy}
-            onClick={decide("download")}
-          >
-            <Icon name="download" size="16px" />
-            Download
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy}
-            onClick={decide("ignore")}
-          >
-            Ignore
-          </Button>
-        </div>
-      )}
+      <div className="ibacts">
+        <Button
+          type="button"
+          variant={open ? "primary" : "secondary"}
+          disabled={busy}
+          onClick={decide("download")}
+        >
+          <Icon name="download" size="16px" />
+          Download
+          {open ? <kbd aria-hidden="true">D</kbd> : null}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy}
+          onClick={decide("ignore")}
+        >
+          Ignore
+          {open ? <kbd aria-hidden="true">I</kbd> : null}
+        </Button>
+      </div>
     </li>
   );
 });

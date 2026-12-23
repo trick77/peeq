@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "../../icons";
 import { Button, Spinner } from "../../ui";
 import { TranscriptCard } from "../../components/TranscriptCard";
@@ -11,7 +11,7 @@ import type { Video } from "../../api/types";
 
 // ReadingBody is what peeq read of a video it has not downloaded: the summary,
 // the highlights, the longer text and the transcript, or why there is none.
-// Shared by the Inbox's reading pane and the page of its own such a video has.
+// Shared by the Inbox's summary panel and the page of its own such a video has.
 //
 // Nothing here seeks: there is no media yet, so stamps are text.
 //
@@ -21,12 +21,18 @@ export function ReadingBody({
   video,
   gaveUp = false,
   onChanged,
+  links,
 }: {
   video: Video;
   /** Every summary attempt is spent. The status alone cannot say it. */
   gaveUp?: boolean;
   /** Try again put the video back in line, so lists showing it are stale. */
   onChanged?: () => void;
+  /**
+   * Set by the Inbox: these share one quiet line with the in-depth text and the
+   * transcript, which then opens beneath it instead of in a card.
+   */
+  links?: ReactNode;
 }) {
   const [deepOpen, setDeepOpen] = useState(false);
   // The summarizer separates paragraphs with a blank line.
@@ -34,6 +40,24 @@ export function ReadingBody({
     .split(/\n\n+/)
     .filter((p) => p.trim());
   const points = video.key_points ?? [];
+  const noSummary = video.summary_status === "no_transcript";
+  const [transcriptOpen, setTranscriptOpen] = useState(noSummary);
+  const compact = links !== undefined;
+
+  const deepButton =
+    paragraphs.length > 0 && video.in_depth ? (
+      <Button
+        type="button"
+        variant="ghost"
+        small
+        className="deep-open"
+        aria-expanded={deepOpen}
+        onClick={() => setDeepOpen((o) => !o)}
+      >
+        <Icon name="bookOpenText" size="15px" />
+        {deepOpen ? "Hide in depth" : "Read in depth"}
+      </Button>
+    ) : null;
 
   return (
     <div className="readbody">
@@ -56,17 +80,7 @@ export function ReadingBody({
           ) : null}
           {video.in_depth ? (
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                small
-                className="deep-open"
-                aria-expanded={deepOpen}
-                onClick={() => setDeepOpen((o) => !o)}
-              >
-                <Icon name="bookOpenText" size="15px" />
-                {deepOpen ? "Hide in depth" : "Read in depth"}
-              </Button>
+              {compact ? null : deepButton}
               {deepOpen ? (
                 <div className="prose">
                   <InDepthBody text={video.in_depth} />
@@ -79,15 +93,35 @@ export function ReadingBody({
         <NoSummary video={video} gaveUp={gaveUp} onChanged={onChanged} />
       )}
 
+      {compact ? (
+        <div className="readlinks">
+          {deepButton}
+          {video.has_subtitles ? (
+            <Button
+              type="button"
+              variant="ghost"
+              small
+              aria-expanded={transcriptOpen}
+              onClick={() => setTranscriptOpen((o) => !o)}
+            >
+              <Icon name="captions" size="15px" />
+              {transcriptOpen ? "Hide transcript" : "Transcript"}
+            </Button>
+          ) : null}
+          {links}
+        </div>
+      ) : null}
+
       {/* The captions are already on disk, so this costs no model call.
           Skimming for one term often settles what the summary left open. Open
           at once where no summary is coming: it is then the whole content. */}
-      {video.has_subtitles ? (
+      {video.has_subtitles && (!compact || transcriptOpen) ? (
         <div className="readtranscript">
           <TranscriptCard
             vttUrl={subtitlesUrl(video.id)}
             filenameBase={transcriptFilenameBase(video.title)}
-            defaultOpen={video.summary_status === "no_transcript"}
+            defaultOpen={noSummary}
+            bare={compact}
           />
         </div>
       ) : null}

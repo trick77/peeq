@@ -379,45 +379,47 @@ export function Library({
           value={filter}
           onChange={setFilter}
         />
-        <SearchField
-          value={search}
-          onChange={onSearchChange}
-          placeholder="Search titles"
-          label="Search titles"
-          maxWidth={240}
-        />
-        <select
-          className={controlClass}
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          aria-label="Category"
-        >
-          <option value="all">All categories</option>
-          {CATEGORIES.filter(
-            (c) =>
-              (catCounts[c.id] ?? 0) > 0 ||
-              // The selected one always stays, even when the current search
-              // leaves it with nothing: a filter you cannot see is a filter
-              // you cannot undo.
-              c.id === category,
-          ).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label} ({catCounts[c.id] ?? 0})
-            </option>
-          ))}
-        </select>
-        <select
-          className={`${controlClass} sortsel`}
-          value={sort}
-          onChange={(e) => setSort(e.target.value as VideoSort)}
-          aria-label="Sort"
-        >
-          {SORT_OPTIONS.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <div className="tools">
+          <SearchField
+            value={search}
+            onChange={onSearchChange}
+            placeholder="Search titles"
+            label="Search titles"
+            maxWidth={240}
+          />
+          <select
+            className={controlClass}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            aria-label="Category"
+          >
+            <option value="all">All categories</option>
+            {CATEGORIES.filter(
+              (c) =>
+                (catCounts[c.id] ?? 0) > 0 ||
+                // The selected one always stays, even when the current search
+                // leaves it with nothing: a filter you cannot see is a filter
+                // you cannot undo.
+                c.id === category,
+            ).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label} ({catCounts[c.id] ?? 0})
+              </option>
+            ))}
+          </select>
+          <select
+            className={`${controlClass} sortsel`}
+            value={sort}
+            onChange={(e) => setSort(e.target.value as VideoSort)}
+            aria-label="Sort"
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       {error ? <div className="errline">{error}</div> : null}
       {/* .gridwrap is the size-query container the grid steps its column count
