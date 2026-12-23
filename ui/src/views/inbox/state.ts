@@ -42,10 +42,12 @@ export function readState(item: PendingItem): ReadState {
   }
 }
 
-// hasPage is whether peeq holds a videos row for the item. Until the caption
-// fetcher reaches it there is none, and asking for its page is a 404.
+// hasPage is whether there is anything to open for the item. Until the caption
+// fetcher reaches it peeq holds no videos row, and asking for its page is a
+// 404. An opted-out one can have a row with nothing on it but a Try again the
+// server refuses.
 export function hasPage(item: PendingItem): boolean {
-  return item.summary_status !== "";
+  return item.summary_status !== "" && readState(item) !== "off";
 }
 
 // rowNote is the state as a row mentions it. A finished summary is the normal

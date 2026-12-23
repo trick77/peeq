@@ -9,7 +9,7 @@ import { overlayOwnsKeys } from "../shortcuts";
 import { INBOX_SORT_OPTIONS } from "./Library";
 import { channelsOf, compareBy, matchesSearch } from "./inbox/order";
 import { InboxRow } from "./inbox/InboxRow";
-import { ReadingPane } from "./inbox/ReadingPane";
+import { ReadingPane, type SummaryEvent } from "./inbox/ReadingPane";
 import { hasPage } from "./inbox/state";
 import { useInboxItems } from "./inbox/useInboxItems";
 
@@ -35,6 +35,7 @@ export function Inbox({
   onSearchChange,
   onQueued,
   liveTick,
+  summaryEvent,
 }: {
   /**
    * Reports the inbox's size for the rail. `undefined` means it is not known,
@@ -62,12 +63,20 @@ export function Inbox({
    * means nothing; a change triggers a quiet refetch.
    */
   liveTick?: number;
+  /** The newest summary event off the live stream, for the pane. */
+  summaryEvent?: SummaryEvent | null;
 } = {}) {
   const split = useMediaQuery(SPLIT_QUERY);
   const [picked, setPicked] = useState<string | null>(null);
   const [channel, setChannel] = useState("all");
   const [sort, setSort] = useState<VideoSort>("newest");
-  const [toolsOpen, setToolsOpen] = useState(false);
+  // A search kept from an earlier visit must be visible, or the list is
+  // narrowed by something nobody can see. It does not take the focus, as one
+  // just asked for does.
+  const [tools, setTools] = useState<"closed" | "kept" | "asked">(
+    search === "" ? "closed" : "kept",
+  );
+  const showTools = tools !== "closed";
   const [confirmBulk, setConfirmBulk] = useState(false);
   // Acting on a row removes it, and the browser then paints :hover on whatever
   // slides under a pointer that never moved: the next video's Download would
@@ -96,6 +105,9 @@ export function Inbox({
     [searched, inChannel, sort],
   );
   const current = visible.find((i) => i.video_id === picked) ?? visible[0];
+  // Pinned as soon as it is shown: a new upload sorting in above must not swap
+  // the video being read, and with it what D and I decide.
+  if (current && current.video_id !== picked) setPicked(current.video_id);
 
   // Keyed on the ids: the array's identity changes on every recompute, and
   // re-reporting an identical list would loop through App's state and back.
@@ -104,10 +116,6 @@ export function Inbox({
     onOrderChange?.(orderKey ? orderKey.split(",") : []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey]);
-
-  // A search kept from an earlier visit must be visible, or the list is
-  // narrowed by something nobody can see.
-  const showTools = toolsOpen || search !== "";
 
   const select = useStableCallback((item: PendingItem) => {
     if (split) setPicked(item.video_id);
@@ -122,12 +130,9 @@ export function Inbox({
       // one while the request was out.
       const at = visible.indexOf(item);
       const next = visible[at + 1] ?? visible[at - 1];
-      const selected = current?.video_id;
       void inbox.decide(item, kind, () => {
         setHoverLocked(true);
-        setPicked((p) =>
-          (p ?? selected) === item.video_id ? (next?.video_id ?? null) : p,
-        );
+        setPicked((p) => (p === item.video_id ? (next?.video_id ?? null) : p));
       });
     },
   );
@@ -142,7 +147,7 @@ export function Inbox({
       // The search field answers this itself once it is on screen.
       if (!showTools) {
         e.preventDefault();
-        setToolsOpen(true);
+        setTools("asked");
       }
       return;
     }
@@ -216,7 +221,7 @@ export function Inbox({
               aria-expanded={showTools}
               onClick={() => {
                 if (showTools) onSearchChange?.("");
-                setToolsOpen(!showTools);
+                setTools(showTools ? "closed" : "asked");
               }}
             >
               <Icon name={showTools ? "x" : "search"} size="18px" />
@@ -243,7 +248,7 @@ export function Inbox({
                 onChange={(v) => onSearchChange?.(v)}
                 placeholder="Search the inbox"
                 label="Search the inbox"
-                focusOnMount={toolsOpen}
+                focusOnMount={tools === "asked"}
               />
               <select
                 className={controlClass}
@@ -278,7 +283,7 @@ export function Inbox({
                 item={item}
                 split={split}
                 current={item === current}
-                busy={bulkBusy || busyId === item.video_id}
+                busy={bulkBusy || busyId !== null}
                 onSelect={select}
                 onDecide={decide}
               />
@@ -293,6 +298,7 @@ export function Inbox({
           onDecide={decide}
           onOpenChannel={onOpenChannel}
           onChanged={inbox.refresh}
+          summaryEvent={summaryEvent}
         />
       ) : null}
     </div>

@@ -207,6 +207,20 @@ describe("Inbox reading pane", () => {
     expect(await heading()).toBe("Second pending video");
   });
 
+  // D and I act on what is on screen, so nothing but the reader may change it.
+  it("keeps the video being read when a newer one sorts in above", async () => {
+    const { rerender } = render(<Inbox liveTick={0} />);
+    expect(await heading()).toBe("First pending video");
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ video_id: "v9", title: "Newer", published_at: "2026-07-25" }),
+      itemA,
+    ]);
+    rerender(<Inbox liveTick={1} />);
+    await screen.findByText("Newer");
+    expect(titles()[0]).toBe("Newer");
+    expect(await heading()).toBe("First pending video");
+  });
+
   it("moves on to the next video after a decision", async () => {
     const user = userEvent.setup();
     const onQueued = vi.fn();
@@ -288,6 +302,34 @@ describe("Inbox reading pane", () => {
     vi.mocked(getVideo).mockResolvedValue(detail({ summary: "Now written." }));
     rerender(<Inbox liveTick={1} />);
     expect(await screen.findByText("Now written.")).toBeInTheDocument();
+  });
+
+  // The in-depth text is stored after the summary, with no change of status.
+  it("picks up the in-depth text on the second done event", async () => {
+    const { rerender } = render(<Inbox />);
+    await screen.findByText("Read summary of v1.");
+    expect(screen.queryByRole("button", { name: "Read in depth" })).toBeNull();
+    vi.mocked(getVideo).mockResolvedValue(detail({ in_depth: "Long." }));
+    rerender(<Inbox summaryEvent={{ videoId: "v1", status: "done" }} />);
+    expect(
+      await screen.findByRole("button", { name: "Read in depth" }),
+    ).toBeInTheDocument();
+  });
+
+  // The server refuses the retry for a channel that is not summarized.
+  it("offers no caption retry on an opted-out channel", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({
+        summary_status: "no_transcript",
+        has_subtitles: false,
+        auto_summary: false,
+      }),
+    ]);
+    render(<Inbox />);
+    expect(
+      within(await pane()).getByText(/does not summarize this channel/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   // Until the caption fetcher reaches a video it has no row, and asking for it
@@ -394,10 +436,13 @@ describe("Inbox list tools", () => {
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
 
-  it("shows the search that is narrowing the list from an earlier visit", async () => {
-    render(<Inbox search="second" />);
+  it("shows the search kept from an earlier visit, and keeps it when emptied", async () => {
+    const { rerender } = render(<Inbox search="second" />);
     await list();
-    expect(screen.getByRole("searchbox")).toHaveValue("second");
+    const field = screen.getByRole("searchbox");
+    expect(field).toHaveValue("second");
+    rerender(<Inbox search="" />);
+    expect(screen.getByRole("searchbox")).toBe(field);
   });
 
   it("opens on the newest air date and sorts otherwise on request", async () => {
@@ -513,6 +558,16 @@ describe("Inbox without room for the pane", () => {
     expect(link).toHaveAttribute("href", "https://youtube.com/watch?v=v1");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(link).toHaveTextContent("Waiting for captions");
+  });
+
+  it("takes no second decision while one is out", async () => {
+    vi.mocked(ignorePending).mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    render(<Inbox />);
+    const ignore = async (title: string) =>
+      within(await row(title)).getByRole("button", { name: "Ignore" });
+    await user.click(await ignore("First pending video"));
+    expect(await ignore("Second pending video")).toBeDisabled();
   });
 
   // The next row slides under a pointer that has not moved, and would be

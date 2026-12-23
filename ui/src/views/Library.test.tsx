@@ -802,6 +802,19 @@ describe("Library", () => {
       ).toBeNull();
     });
 
+    it("count as a match for a search", async () => {
+      serve(started(1));
+      render(
+        <Library
+          onOpenVideo={() => {}}
+          search="started"
+          onSearchChange={() => {}}
+        />,
+      );
+      expect(await screen.findByText("started 0")).toBeInTheDocument();
+      expect(screen.queryByText("No videos match.")).toBeNull();
+    });
+
     it("fold after four", async () => {
       serve(started(6));
       render(

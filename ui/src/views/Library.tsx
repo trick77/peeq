@@ -349,6 +349,10 @@ export function Library({
   // categories that actually exist under the current top-level filter.
   const catCounts = categoryCounts(counts, filter);
   const narrowed = debouncedQuery !== "" || category !== "all";
+  const strip =
+    filter === "unwatched"
+      ? started.filter((v) => matchesFilter(v, "in_progress"))
+      : [];
 
   function renderCard(video: LibraryVideo) {
     return (
@@ -423,15 +427,13 @@ export function Library({
           ConfirmDialog's .modal-overlay renders inside the view rather than
           through a portal — it would stop covering the viewport. */}
       <div className="gridwrap">
-        {filter === "unwatched" ? (
-          <ContinueStrip
-            videos={started.filter((v) => matchesFilter(v, "in_progress"))}
-            onOpen={openVideo}
-          />
+        {strip.length > 0 ? (
+          <ContinueStrip videos={strip} onOpen={openVideo} />
         ) : null}
         <div className="grid">{visible.map(renderCard)}</div>
       </div>
-      {visible.length === 0 && !error ? (
+      {/* A search that finds only started videos did find something. */}
+      {visible.length === 0 && !error && !(narrowed && strip.length > 0) ? (
         <p className="none">{emptyMessage(filter, narrowed)}</p>
       ) : null}
     </>
