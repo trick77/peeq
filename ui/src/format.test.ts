@@ -3,6 +3,7 @@ import {
   bitrateLabel,
   codecLabel,
   daysSince,
+  etaLabel,
   formatAge,
   formatAgo,
   formatMs,
@@ -28,6 +29,19 @@ describe("formatYtdlpVersion", () => {
     ["2026.13.40", "2026.13.40"],
   ])("%s → %s", (input, want) => {
     expect(formatYtdlpVersion(input)).toBe(want);
+  });
+});
+
+describe("etaLabel", () => {
+  it.each([
+    ["00:12", "almost done"],
+    ["00:41", "about 1 min left"],
+    ["12:40", "about 13 min left"],
+    ["1:02:03", "about 1 h left"],
+    ["Unknown", ""],
+    ["", ""],
+  ])("%s → %s", (input, want) => {
+    expect(etaLabel(input)).toBe(want);
   });
 });
 

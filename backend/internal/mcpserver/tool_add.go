@@ -21,8 +21,8 @@ const (
 	maxAddURLBytes = 2048
 	// addReasonRunes caps a rejection reason to one short line.
 	addReasonRunes = 200
-	// upNextPath is the SPA page a queued download shows up on.
-	upNextPath = "/up-next"
+	// activityPath is the SPA page a queued download shows up on.
+	activityPath = "/activity"
 	// alreadyMessage is a skipped video's status line.
 	alreadyMessage = "already queued or downloaded"
 )
@@ -99,7 +99,7 @@ func runAddVideos(ctx context.Context, h *handler, raw json.RawMessage) mcp.Resu
 		// queued downloads show.
 		Structured: map[string]any{
 			"items": items,
-			"link":  map[string]any{"url": h.publicURL + upNextPath, "label": "peeq"},
+			"link":  map[string]any{"url": h.publicURL + activityPath, "label": "peeq"},
 		},
 	}
 }

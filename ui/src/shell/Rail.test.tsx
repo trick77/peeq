@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Rail } from "./Rail";
 import { CookieStatus } from "./CookieStatus";
@@ -20,21 +21,31 @@ function navItem(props: Parameters<typeof Rail>[0], label: string) {
 }
 
 describe("Rail", () => {
-  // The pill is a "something is moving" light. Work that is queued but frozen
-  // — everything paused, YouTube blocked — shows no number, because a count
-  // that never falls reads as progress.
-  it("lights Up next's pill only while work is running", () => {
+  // Work that is queued but frozen — everything paused, YouTube blocked —
+  // shows no number, because a count that never falls reads as progress.
+  it("counts Activity only while work is running", () => {
     const base = {
       active: "library" as const,
       onNavigate: () => {},
       pendingCount: 4,
-      upNextCount: 2,
+      activityCount: 2,
     };
-    const live = navItem({ ...base, upNextLive: true }, "Up next");
+    const live = navItem({ ...base, activityLive: true }, "Activity");
     expect(live.querySelector(".rail-nav-count")?.textContent).toBe("2");
 
-    const frozen = navItem({ ...base, upNextLive: false }, "Up next");
+    const frozen = navItem({ ...base, activityLive: false }, "Activity");
     expect(frozen.querySelector(".rail-nav-count")).toBeNull();
+  });
+
+  it("keeps Add reachable in both widths", () => {
+    for (const collapsed of [false, true]) {
+      const add = host({
+        active: "add",
+        onNavigate: () => {},
+        collapsed,
+      }).querySelector('[aria-label="Add a video or channel"]');
+      expect(add?.getAttribute("aria-current")).toBe("page");
+    }
   });
 
   // An empty Now playing is not a page worth visiting: it can only say
@@ -67,15 +78,24 @@ describe("Rail", () => {
 });
 
 describe("CookieStatus", () => {
-  it('shows "active" for status valid', () => {
-    const html = renderToStaticMarkup(<CookieStatus status="valid" />);
-    expect(html).toContain("active");
-    expect(html).not.toContain("warn");
+  it("says nothing about a cookie that works", () => {
+    expect(renderToStaticMarkup(<CookieStatus status="valid" />)).toBe("");
   });
 
-  it("shows a warning for status absent", () => {
-    const html = renderToStaticMarkup(<CookieStatus status="absent" />);
-    expect(html).toContain("cookie-status warn");
+  it("names the problem and leads to the fix", () => {
+    const onOpen = vi.fn();
+    render(<CookieStatus status="stale" onOpen={onOpen} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "YouTube cookie expired" }),
+    );
+    expect(onOpen).toHaveBeenCalled();
+  });
+
+  it("keeps its name in the collapsed rail", () => {
+    render(<CookieStatus status="absent" compact />);
+    expect(
+      screen.getByRole("button", { name: "YouTube cookie missing" }),
+    ).toBeInTheDocument();
   });
 });
 

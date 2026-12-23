@@ -61,10 +61,8 @@ describe("Rail focus across a collapse", () => {
   });
 
   // Why the rail needs no focus rescue: nothing that can hold focus unmounts
-  // when it collapses. A focusable added to the brand row or the foot (both
-  // unmount) would strand keyboard focus on <body> — this fails first.
-  // Every status the foot can show, so a control that renders only in one
-  // of them (a "fix cookie" link on stale, say) is checked too.
+  // when it collapses. Every status the foot can show, so the cookie button,
+  // which only a broken cookie has, is checked too.
   const states = COOKIE_STATUSES.flatMap((cookieStatus) =>
     [true, false].map((update_available) => ({
       cookieStatus,

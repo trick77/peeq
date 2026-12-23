@@ -23,16 +23,12 @@ export function apiMock() {
     streamDownloads: vi.fn().mockReturnValue(new Promise<void>(() => {})),
     listVideos: vi.fn().mockResolvedValue([]),
     getVideoCounts: vi.fn().mockResolvedValue({ filters: {}, categories: {} }),
-    // Up next fetches the timed schedule; History fetches the log. Both are one
-    // rail click away, so the barrel needs them even in tests that never open
-    // those pages.
+    // What Activity fetches for itself, and the skip calls it resolves at module
+    // scope. It is one rail click away, so the barrel needs them even in tests
+    // that never open it.
     listUpcoming: vi.fn().mockResolvedValue({ items: [], truncated: 0 }),
-    // Up next fetches the gave-up list itself, for the same reason: it is not
-    // in-flight work, so App does not poll it.
     listFailedSummaries: vi.fn().mockResolvedValue([]),
     retryFailedSummaries: vi.fn().mockResolvedValue({ requeued: 0 }),
-    // Up next's skip action on a scheduled row. App never calls these itself, but
-    // UpNext resolves them at module scope, so the mock has to carry them.
     skipScheduledScan: vi.fn(),
     skipScheduledMeta: vi.fn(),
     listActivity: vi

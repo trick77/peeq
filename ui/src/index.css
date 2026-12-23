@@ -35,8 +35,7 @@
      Same value in ../rongo and ../loom. */
   --color-faint: #918f87;
   /* The rail's own colors, ../loom's sidebar values (same names as gallery,
-     scener and rongo): section titles, entry text, entry hover, selected entry. */
-  --color-rail-label: #97958c;
+     scener and rongo): entry text, entry hover, selected entry. */
   --color-rail: #c7c5bd;
   --color-rail-hover: #2a2a28;
   --color-rail-sel: #10100f;
@@ -49,6 +48,10 @@
   --color-accent-dim: #5a3527;
   --color-online: #5aa06a;
   --color-danger: #c14638;
+  /* The two status colours as small text: online and danger themselves stay
+     under 4.5:1 on bg at label size. */
+  --color-online-text: #7dbb8b;
+  --color-danger-text: #e08a7d;
   /* kept = the favorite/"kept forever" accent — peeq-specific, not in music. */
   --color-kept: #d6a15a;
   /* elevated surface for menus/popovers/panel-3 tint. */
@@ -203,6 +206,54 @@ select.ui-control {
   background-position: right 11px center;
 }
 
+/* TextTabs: plain words that switch what the page shows. `ruled` draws the
+   line under the whole row, for tabs that head a body of content. */
+.texttabs {
+  display: flex;
+  gap: 22px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.texttabs button {
+  flex: none;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-muted);
+  font-size: var(--text-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.texttabs button:hover {
+  color: var(--color-ink);
+}
+.texttabs button[aria-pressed="true"] {
+  color: var(--color-ink);
+  border-color: var(--color-accent-strong);
+}
+/* The row scrolls, so an outline outside the button would be cut off. */
+.texttabs button:focus-visible {
+  outline-offset: -2px;
+}
+.texttabs .n {
+  font-size: var(--text-label);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+.texttabs.ruled {
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* A page that is still waiting for its first answer. */
+.loadline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-faint);
+}
+
 /* Every async wait spins — the label never carries an ellipsis. */
 .ui-spin {
   display: inline-flex;
@@ -280,8 +331,8 @@ button {
 }
 @media (min-width: 768px) {
   .app-shell {
-    grid-template-columns: 248px 1fr;
-    --rail-w: 248px;
+    grid-template-columns: 216px 1fr;
+    --rail-w: 216px;
   }
   .app-shell.collapsed {
     grid-template-columns: 64px 1fr;
@@ -326,16 +377,29 @@ button {
   height: env(safe-area-inset-bottom, 0px);
 }
 
-/* The brand row is loom's sidebar header geometry: a 44px band with 12px side
-   padding around the wordmark. The collapse toggle no longer shares it — it
-   sits under .rail-nav, so the collapsed rail (which has no room for a word and
-   drops the band) leads with Now playing instead of a control. */
+/* The wordmark, and the one action that belongs to no page: adding something.
+   Collapsed there is no room for the word and the button stays alone. */
 .rail-brand {
-  height: 44px;
-  padding: 0 12px;
+  padding: 10px 8px 6px 14px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+}
+.rail-add {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-ui-sm);
+  color: var(--color-rail);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.rail-add:hover {
+  background: var(--color-rail-hover);
+}
+.rail-add.active {
+  background: var(--color-rail-sel);
 }
 /* The toggle shares .rail-nav-item's look (selectors below). Its row takes
    the nav's 8px inline padding, so the glyph sits in every destination's
@@ -363,57 +427,34 @@ button {
   font-weight: 500;
   line-height: 1.75rem;
 }
-.rail-brand small {
-  display: block;
-  font-size: 10px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-faint);
-  margin-top: 3px;
-}
-
 /* 8px here plus 6px on the item puts a nav glyph 14px from the rail's edge,
-   which is where loom's sits — and 2px inside the wordmark's 12px, so the word
-   still reads as the thing the list hangs under. It used to be 12 + 11 = 23px,
-   which left the entries floating well right of the brand. */
-/* The 8px bottom padding (here and collapsed) is what .rail-toggle's -6px
-   margin pulls into; change one, change the other. */
-/* Destinations stack flush, as ../loom's sidebar entries do. */
+   under the wordmark's first letter. The 8px bottom padding (here and
+   collapsed) is what .rail-toggle's negative margin pulls into; change one,
+   change the other. */
 .rail-nav {
   padding: 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 14px;
 }
-/* ../loom's sidebar section title: 12/16, weight 400, sentence case, no
-   tracking. Never an uppercase tracked eyebrow. Loom's spacing too: 20px
-   above a title that follows entries, 8px below. The first one sits under the
-   brand band, not under entries, and keeps its 10px. */
-.rail-nav-label {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 400;
-  color: var(--color-rail-label);
-  padding: 20px 6px 8px;
+.rail-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.rail-nav > div:first-child .rail-nav-label {
-  padding-top: 10px;
-}
-/* ../loom's sidebar nav entry (SidebarPrimaryItem): 26px, 14/20/400 in the
-   rail color. Hover only lights the background; selected darkens it and keeps
-   the text color. No border, no accent bar: loom marks the page with the
-   background alone. */
+/* Hover only lights the background; selected darkens it and keeps the text
+   color. No border, no accent bar. */
 .rail-nav-item,
 .rail-collapse {
   display: flex;
   align-items: center;
   gap: 11px;
-  height: 26px;
+  height: 32px;
   padding: 0 6px;
   border-radius: var(--radius-ui-sm);
   color: var(--color-rail);
   text-decoration: none;
-  font-size: 14px;
+  font-size: var(--text-ui);
   line-height: 20px;
   font-weight: 400;
   border: 0;
@@ -442,13 +483,10 @@ button {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--color-muted);
+  background: var(--color-accent);
   /* The rail's gradient shows between the dot and the glyph beneath it, so the
      ring is what keeps the dot from reading as part of the icon. */
   box-shadow: 0 0 0 2px var(--color-panel);
-}
-.rail-nav-dot.hot {
-  background: var(--color-accent);
 }
 /* A waiting yt-dlp update on Settings: amber, the warn hue of .life.warn. */
 .rail-nav-dot.update {
@@ -484,18 +522,18 @@ button {
    box border-box, so the nav's content box is 63px: 44 + 10 + 10 overflows it
    by 1px and the rounded background bleeds over the border. 8px leaves 47px
    for a 44px item, which auto-centres with room to spare. */
-/* The brand band is gone when collapsed, so the first icon's box starts on the
-   same line as the page beside it: .page's top inset, where the video, a page
-   title or a list's first row begins. One variable, so they cannot drift. */
-/* The 44px tiles keep a 2px step between them: loom's flush rows are 26px
-   text rows, and tiles this size touching read as one slab. */
+/* The first icon's box starts on the same line as the page beside it: .page's
+   top inset. One variable, so they cannot drift. */
+.rail.collapsed .rail-brand {
+  padding: var(--page-pad-top) 8px 6px;
+}
 .rail.collapsed .rail-nav {
-  padding: var(--page-pad-top) 8px 8px;
-  gap: 2px;
+  padding: 8px;
 }
 .rail.collapsed .rail-toggle {
   margin-top: -6px;
 }
+.rail.collapsed .rail-add,
 .rail.collapsed .rail-nav-item,
 .rail.collapsed .rail-collapse {
   width: 44px;
@@ -506,38 +544,11 @@ button {
   justify-content: center;
   border-radius: var(--radius-ui-lg);
 }
-/* Inbox and Up next used to fade to 42% when empty, so the rail read as a
-   to-do list. They no longer do: an empty page is not a lesser page, and a
-   destination whose strength changes under you is harder to aim at than one
-   that always looks the same. Every item now reads at the same weight as
-   Channels, and the count pill is the only thing that says how much is in
-   there. */
-/* The More sheet joins the selector rather than getting a copy: it renders the
-   same .rail-nav-count, and scoped to .rail-nav-item alone that pill came out
-   as unstyled text there. */
-.rail-nav-item .rail-nav-count,
-.tabbar-sheet-item .rail-nav-count {
+.rail-nav-count {
   margin-left: auto;
-  font-family:
-    ui-monospace, "SF Mono", "SFMono-Regular", "JetBrains Mono", Menlo,
-    monospace;
-  font-size: 11px;
-  background: var(--color-elevated);
-  color: var(--color-ink-dim);
-  padding: 1px 7px;
-  border-radius: 20px;
-  border: 1px solid var(--color-border);
-}
-/* The row's 20px line-height would inherit into the pill and blow it up to
-   24px in a 26px row; 14px keeps the pill the size it had at the old leading. */
-.rail-nav-item .rail-nav-count {
-  line-height: 14px;
-}
-.rail-nav-item .rail-nav-count.hot,
-.tabbar-sheet-item .rail-nav-count.hot {
-  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-  color: var(--color-accent);
-  border-color: var(--color-accent-dim);
+  font-size: var(--text-label);
+  color: var(--color-accent-strong);
+  font-variant-numeric: tabular-nums;
 }
 
 .rail-foot {
@@ -555,89 +566,6 @@ button.srow:not(:disabled) {
 }
 button.srow:not(:disabled):hover {
   color: var(--color-ink);
-}
-
-/* Up next's own leftovers. Its rows ARE History's rows now — same grid, same
-   node, same connector; see the .ag-* block below — so the lane, row, lead and
-   title rules that used to live here are gone, along with the one-off glyph
-   column a scheduled row needed (the .ag-node carries the kind for free). What
-   remains is the two progress bars, which History has no use for, and the
-   page's own empty line. */
-/* TWO BAR SHAPES, one slot and one height. A download's progress is continuous,
-   so it fills; a summary knows discrete steps, so it segments. Same
-   geometry either way, so the lanes read as siblings rather than as two
-   unrelated widgets. */
-.un-bar,
-.un-steps {
-  margin-top: 9px;
-  height: 4px;
-  max-width: 320px;
-}
-.un-bar {
-  border-radius: 4px;
-  background: var(--color-elevated);
-  overflow: hidden;
-}
-.un-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  background: linear-gradient(
-    90deg,
-    var(--color-accent-dim),
-    var(--color-accent)
-  );
-  box-shadow: 0 0 8px var(--glow-accent);
-  transition: width 0.4s ease;
-}
-/* Before the first progress event there is nothing honest to fill, so the bar
-   is a grey stub rather than a spinner — the lead column says "starting". */
-.un-bar.stub {
-  background: var(--color-border);
-}
-/* One column per segment, however many phases a summary has: a fixed column
-   count wrapped the extra segment into a second row, and in a 4px-high box the
-   row gap left both rows 0px tall — every segment vanished but the active
-   one's glow. column-gap only, for the same reason. */
-.un-steps {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  column-gap: 4px;
-}
-.un-step {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--color-elevated);
-}
-.un-step.done {
-  background: var(--color-kept);
-}
-.un-step.active {
-  background: var(--color-accent);
-  animation: un-step-pulse 1.6s ease-out infinite;
-}
-@keyframes un-step-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--glow-accent);
-  }
-  70% {
-    box-shadow: 0 0 0 5px rgba(217, 119, 87, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .un-step.active {
-    animation: none;
-  }
-}
-.un-empty {
-  color: var(--color-faint);
-  font-size: 13px;
-  max-width: 60ch;
 }
 
 /* Inbox hover lock. Downloading or ignoring a card removes it, the grid
@@ -659,266 +587,171 @@ button.srow:not(:disabled):hover {
   border-color: var(--color-border);
 }
 
-/* History — a grouped timeline on a left optical rail (loom's trace-rail
-   pattern). Four columns: a clock gutter, the node, the body, and how long ago.
-   The kind icon IS the node — its shape says what the work was — while the ring
-   around it carries the outcome, so a failure is findable by scanning the rail
-   instead of by reading every line. Day separators place each row in its day,
-   which is what a log is read for; the relative time stays on the right for the
-   newest rows. Type holds to two steps only — 15px subject, 13px everything
-   else — in the one inherited family, plus mono for the clock, whose numerals
-   are a column that has to align. */
-.agenda {
-  position: relative;
-  max-width: 760px;
+/* Activity: what runs now as cards, everything else as one kind of line. */
+.activity {
+  max-width: 860px;
 }
-.agenda-empty {
-  color: var(--color-faint);
-  font-size: 13px;
-  max-width: 60ch;
+.activity section + section {
+  margin-top: 32px;
 }
-/* A labelled rule between days. First one sits flush — the chip row above is
-   already the page's top edge. */
-.ag-daysep {
+.activity h2 {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin: 24px 0 6px;
-}
-.ag-day:first-child .ag-daysep {
-  margin-top: 0;
-}
-.ag-daysep span {
-  font-size: 10.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--color-faint);
-}
-.ag-daysep i {
-  flex: 1;
-  height: 1px;
-  background: var(--color-border-soft);
-}
-.ag-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: 46px 22px 1fr auto;
-  align-items: start;
-  column-gap: 14px;
-  padding: 11px 2px;
-}
-/* Per-row connector: from just below THIS node to the next one, anchored to the
-   row's own top/bottom edges so it spans the gap whatever the body height. It
-   stops at each day's last row — the separator below is the break, and a line
-   crossing it would deny the grouping the separator just made. */
-.ag-day > .ag-row:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  /* Centre of the node column. An absolutely positioned child is placed
-     against the row's PADDING BOX, so the row's own 2px padding-left is not
-     absorbed and has to be counted here: 2px padding + 46px gutter + 14px gap
-     + half of 22px, less half the rule's own width. Leaving the padding out is
-     what used to pull the whole rail 2px left of the nodes it threads. */
-  left: calc(2px + 46px + 14px + 11px - 0.75px);
-  /* A 4px breather at each end rather than running edge to edge. The node is
-     opaque, so a line that started at its rim was merely hidden BEHIND it and
-     the two touched; the gap makes the nodes read as beads on the thread
-     instead of one unbroken stroke. The node's bottom edge sits 34px down
-     (11px row padding + 1px nudge + 22px), and the next row's node starts 12px
-     past this row's edge — hence 38px and -8px. */
-  top: 38px;
-  bottom: -8px;
-  width: 1.5px;
-  background: var(--color-border);
-}
-
-/* The clock gutter. Mono and tabular so the colon lands in the same place on
-   every row; right-aligned so the hours column reads down the page. It carries
-   no date — the separator above the group already did. */
-.ag-clock {
-  grid-column: 1;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  color: var(--color-faint);
-  padding-top: 4px;
-  /* The column is sized for History's HH:MM, but Up next puts yt-dlp's raw ETA
-     token in it, which is whatever yt-dlp felt like saying — "1:02:03",
-     "Unknown". Right-aligned text with no clip bleeds LEFT, out of the gutter
-     and under the node. Clipped here rather than by widening the column, which
-     would move every History row to accommodate a case History never has. */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ag-node {
-  grid-column: 2;
-  justify-self: center;
-  width: 22px;
-  height: 22px;
-  margin-top: 1px;
-  display: grid;
-  place-items: center;
-  position: relative;
-  z-index: 1;
-  border-radius: 50%;
-  /* The ring, not the glyph, is the outcome. The icon still names the kind by
-     SHAPE alone, so colour is never the only thing distinguishing two kinds —
-     it only ever separates fine from went-wrong, which is a distinction the
-     text repeats anyway.
-
-     And "fine" is this plain grey, on BOTH timelines: an .ok History row now
-     looks exactly like a queued or scheduled Up next row, because both are the
-     same statement — nothing to see here. It used to paint every ok node green,
-     which is most of the log most days: colour spent on the unremarkable case
-     leaves none for the remarkable one, and a rail of green ticks is harder to
-     find a red node in than a rail of grey ones. Green stays where it means
-     something live (the cookie LED, a healthy status pill). */
-  background: var(--color-elevated);
-  border: 1px solid var(--color-border);
+  margin: 0 0 6px;
+  font-size: var(--text-ui);
+  font-weight: 500;
   color: var(--color-muted);
 }
-.ag-row.warn .ag-node {
-  color: var(--color-kept);
-  border-color: #4c3b22;
+.activity section + .loadline,
+.activity section + .errline {
+  margin-top: 32px;
 }
-.ag-row.fail .ag-node {
-  color: #d98b80;
-  border-color: #5a2f2a;
-  background: color-mix(
-    in srgb,
-    var(--color-danger) 18%,
-    var(--color-elevated)
-  );
+.act-note {
+  max-width: 60ch;
+  margin: 12px 0 24px;
+  color: var(--color-muted);
 }
-
-/* Up next wears this same row one tense forward. Its rows carry no outcome —
-   nothing that hasn't happened can have failed — so instead of the ok/warn/fail
-   rings it lights the node accent while something is actually running, which is
-   the one distinction the page exists to make. */
-.ag-row.live .ag-node {
-  color: var(--color-accent);
-  border-color: var(--color-accent-dim);
-  background: color-mix(
-    in srgb,
-    var(--color-accent) 18%,
-    var(--color-elevated)
-  );
+.livecard {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-ui-lg);
+  background: var(--color-panel);
 }
-.ag-row.live .ag-clock {
-  color: var(--color-accent);
-}
-/* Two actionable controls now: cancelling a download, and skipping a scheduled
-   item. Both take the same fourth column the relative label does, so a row with
-   a button and a row with a label line up. */
-.ag-row > .ui-btn {
-  grid-column: 4;
-  align-self: start;
-}
-
-/* SKIP — always visible, in a fifth column of its own. These rows used to stack
-   the button on the label and cross-fade them on hover, keeping the schedule
-   calm to read; touch, having no hover to reveal with, got this fifth column
-   instead. But an affordance you cannot see is one you cannot use, and the two
-   treatments could not be told apart by the media query that chose between
-   them: an iPad with a trackpad reports `hover: hover`, so it took the hover
-   branch and left Skip permanently invisible to a finger. The column every
-   pointer can see is the one that was right all along, so every row now pays
-   for it. The label keeps the fourth column, the button takes the fifth.
-
-   Nothing fades, so nothing needs a reduced-motion escape hatch. */
-.ag-row.planned {
-  grid-template-columns: 46px 22px 1fr auto auto;
-}
-.ag-row.planned > .ui-btn {
-  grid-area: 1 / 5;
-  justify-self: end;
-  align-self: start;
-}
-.ag-row.planned .ag-when {
-  grid-area: 1 / 4;
-  justify-self: end;
-}
-/* A skipped row stays in place, struck through, holding its Undo — it does not
-   vanish. A row that disappeared would take the way back with it, which is the
-   trap the undo exists to avoid. */
-.ag-row.planned.skipped .ag-clock,
-.ag-row.planned.skipped .ag-subject {
-  color: var(--color-faint);
-}
-.ag-row.planned.skipped .ag-subject {
-  text-decoration: line-through;
-  text-decoration-color: var(--color-border-soft);
-}
-.ag-body {
-  grid-column: 3;
+.livecard-body {
   min-width: 0;
 }
-.ag-subject {
-  font-size: 15px;
-  color: var(--color-ink);
-  white-space: nowrap;
+.livetrack {
+  height: 4px;
+  margin: 10px 0 6px;
+  border-radius: 4px;
+  background: var(--color-active);
+  overflow: hidden;
+}
+.livetrack i {
+  display: block;
+  height: 100%;
+  background: var(--color-accent-strong);
+  transition: width 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .livetrack i {
+    transition: none;
+  }
+}
+.act-row {
+  display: grid;
+  grid-template-columns: 52px 20px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border-soft);
+}
+.act-time,
+.act-end {
+  font-size: var(--text-label);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.act-ic {
+  color: var(--color-muted);
+}
+.act-body {
+  min-width: 0;
+}
+.act-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.act-row.warn .act-ic,
+.act-row.warn .act-end {
+  color: var(--color-kept);
+}
+.act-row.fail .act-ic,
+.act-row.fail .act-end,
+.livecard.fail .act-detail {
+  color: var(--color-danger-text);
+}
+/* A skipped row stays, struck through, holding its Undo: a row that vanished
+   would take the way back with it. */
+.act-row.skipped .act-subject {
+  color: var(--color-faint);
+  text-decoration: line-through;
+}
+.act-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 0 4px;
+}
+.act-subject {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-/* A channel name in the agenda links to its page. Deliberately its OWN class
-   rather than reusing .chan-link: that one is shared by Library, Inbox, Player,
-   the unfetched summary page (the first four via the ChannelLink component) and
-   Channels, so restyling it bleeds across five views. Same visual contract,
-   scoped to the agenda — and it must inherit .ag-subject's ellipsis, since a
-   long channel name is exactly as likely to overflow here as a plain one. */
-.ag-link {
+.act-link {
   display: inline;
-  max-width: 100%;
-  background: none;
-  border: none;
-  padding: 0;
-  font: inherit;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: color 0.12s ease;
 }
-.ag-link:hover {
-  color: var(--color-accent);
+.act-link:hover {
+  color: var(--color-accent-strong);
 }
-.ag-link:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 2px;
+/* .act-subject clips, so an outline outside the button would be cut off. */
+.act-link:focus-visible {
+  outline-offset: -2px;
 }
-
-.ag-detail {
-  font-size: 13px;
+.act-detail {
+  font-size: var(--text-label);
   color: var(--color-muted);
-  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
-/* THE UNTITLED ROW. A video added by URL has no title until the download
-   worker reads its metadata, so the subject line carries a sentence about what
-   peeq is doing instead of the raw id it used to print.
-
-   TWO CLASSES, TWO CLAIMS. `.placeholder` sits on every stand-in line and only
-   quiets it — a sentence about the system should not read as loudly as the real
-   titles around it. `.pending` is added only while the fetch is actually
-   outstanding, and it alone gets the breathing dot: a row whose queue is
-   stopped, or whose title is never coming, must not animate as though work were
-   happening. The dot is deliberately tiny, so a queue of waiting rows does not
-   become a wall of animation.
-
-   The Library card's h3 takes the dimming but NOT the dot: its .title-btn is a
-   -webkit-box carrying the three-line clamp, and a pseudo-element inside one
-   is laid out as a box child rather than as trailing text — the dot would take
-   a line of its own. The card already reads as provisional from the wording
-   and the gradient placeholder poster. */
-.ag-subject.placeholder,
+@media (max-width: 767px) {
+  .livecard {
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .livecard > .ui-btn {
+    grid-column: 1 / -1;
+    min-height: 44px;
+  }
+  .act-row {
+    grid-template-columns: 48px 20px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 2px;
+  }
+  /* An outcome is prose and goes under the title; a button keeps the edge. */
+  .act-end {
+    grid-column: 3;
+  }
+  .act-end:has(.ui-btn) {
+    grid-column: 4;
+  }
+  .act-end .ui-btn {
+    min-height: 44px;
+  }
+  .act-subject {
+    white-space: normal;
+  }
+}
+/* A video added by URL has no title until its metadata is read. `.placeholder`
+   quiets the stand-in line; `.pending` adds the breathing dot, only while the
+   fetch is actually outstanding. The Library card takes no dot: its title is a
+   -webkit-box, which would give the pseudo-element a line of its own. */
+.act-subject.placeholder,
 .card h3.placeholder .title-btn {
   color: var(--color-faint);
 }
-.ag-subject.pending::after {
+.act-subject.pending::after {
   content: "";
   display: inline-block;
   width: 3px;
@@ -927,9 +760,9 @@ button.srow:not(:disabled):hover {
   border-radius: 50%;
   background: var(--color-accent);
   vertical-align: middle;
-  animation: ag-pending 1.6s ease-in-out infinite;
+  animation: act-pending 1.6s ease-in-out infinite;
 }
-@keyframes ag-pending {
+@keyframes act-pending {
   0%,
   100% {
     opacity: 0.25;
@@ -939,17 +772,15 @@ button.srow:not(:disabled):hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ag-subject.pending::after {
+  .act-subject.pending::after {
     animation: none;
     opacity: 0.6;
   }
 }
 
-/* The video id, standing in for the channel name on a row that has neither a
-   title nor a channel yet. Mono and one size down: it is a fact to check
-   against the link that was pasted, not a name to read. Also used on the
-   Library card's byline, which is the same fact in the same wait. */
-.ag-id {
+/* The video id, standing in for the channel name while a video has neither a
+   title nor a channel: a fact to check against the link that was pasted. */
+.act-id {
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--color-faint);
@@ -957,81 +788,14 @@ button.srow:not(:disabled):hover {
   border-bottom: 1px solid transparent;
   transition: color 0.12s ease;
 }
-.ag-id:hover {
+.act-id:hover {
   color: var(--color-accent-strong);
   border-bottom-color: var(--color-accent-dim);
 }
-.ag-id:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
 
-.ag-row.fail .ag-detail {
-  color: #d98b80;
-}
-.ag-row.warn .ag-detail {
-  color: #cda765;
-}
-/* The kind, leading the detail line as a past-tense word. Weight rather than
-   colour separates it from the rest of the line, so it stays legible in the
-   tinted fail/warn rows where a second colour would fight the outcome. */
-.ag-kind {
-  font-weight: 600;
-  color: var(--color-ink-dim);
-}
-.ag-row.fail .ag-kind,
-.ag-row.warn .ag-kind {
-  color: inherit;
-}
-/* Up next's SCHEDULED rows only, where the kind word is the whole detail line
-   with no rest to be told apart from — so the weight is doing its job alone and
-   ink-dim only made a plan shout. It drops to the grey of the relative label
-   opposite it: across that row the two say one thing between them — what is
-   about to happen, and how soon — and neither outranks the other. History and
-   the lanes keep ink-dim: there the word leads a line that continues. */
-.ag-plan .ag-kind {
-  color: var(--color-faint);
-}
-/* Numerals only — never whole phrases, as the old .un-lead/.un-detail rule
-   these replace had it. The detail line is in here because a running download
-   counts 1% → 10% → 100% in place, and proportional digits shove the separator
-   and the speed sideways on every tick. */
-.ag-when .num,
-.ag-detail .num {
-  font-variant-numeric: tabular-nums;
-}
-.ag-when {
-  grid-column: 4;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-faint);
-  white-space: nowrap;
-  padding-top: 4px;
-}
-/* The edge that closes a timeline: History's "load older" control, and Up
-   next's "+N more scheduled" line. It sits OUTSIDE .agenda so it gets no
-   rail. */
-.ag-edge {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 0 4px;
-  font-size: 13px;
-  color: var(--color-faint);
-}
-/* A failed page-back is reported beside its own control, not in place of the
-   page: the rows already loaded are still good. */
-.ag-edge-err {
-  color: #d98b80;
-}
-
-/* The rail-foot status rows: the YouTube cookie's health, and the yt-dlp
-   update when one is waiting. .ytdlp-status joins each selector instead of
-   getting a parallel block, so the two rows cannot drift apart — and because
-   .led is only ever styled as a DESCENDANT of these, a new parent class on
-   its own would have rendered an unstyled dot. */
+/* The rail-foot status rows: a broken YouTube cookie, and the yt-dlp update
+   when one is waiting. .ytdlp-status joins each selector instead of getting a
+   parallel block, so the two rows cannot drift apart. */
 .cookie-status,
 .ytdlp-status {
   display: flex;
@@ -1041,8 +805,20 @@ button.srow:not(:disabled):hover {
   border-radius: var(--radius-ui-sm);
   background: var(--color-panel);
   border: 1px solid var(--color-border);
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--color-muted);
+}
+.cookie-status {
+  text-align: left;
+  cursor: pointer;
+}
+.cookie-status:hover {
+  background: var(--color-rail-hover);
+}
+.cookie-status.compact {
+  justify-content: center;
+  height: 40px;
+  padding: 0;
 }
 .cookie-status .led,
 .ytdlp-status .led {
@@ -1063,7 +839,6 @@ button.srow:not(:disabled):hover {
   color: var(--color-ink-dim);
   font-weight: 600;
 }
-.cookie-status .cookie-detail,
 .ytdlp-status .ytdlp-detail {
   font-size: 11px;
   color: var(--color-faint);
@@ -1474,6 +1249,29 @@ body:has(.nowdock) {
   right: 0;
 }
 
+/* toolrow: the one row of tools above a list. Text tabs lead, search and the
+   selects follow; a phone gives the tabs a line of their own. */
+.toolrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 28px;
+}
+.toolrow .texttabs {
+  margin-right: auto;
+}
+@media (max-width: 767px) {
+  .toolrow {
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .toolrow .texttabs {
+    flex: 0 0 100%;
+    gap: 18px;
+  }
+}
+
 /* listbar — the search + sort row shared by the Library, the Channels list and
    the channel page's Archive tab. On the two list pages it leads the page,
    above the filter chips: search and sort act on the whole list, a chip only
@@ -1543,6 +1341,12 @@ body:has(.nowdock) {
   background: var(--color-bg);
   color: var(--color-faint);
   pointer-events: none;
+}
+/* No key to press on a touch screen. */
+@media (pointer: coarse) {
+  .searchfield kbd {
+    display: none;
+  }
 }
 /* The hint has done its job once you are in the field, and it must not sit
    under the browser's own clear button once there is text to clear. */
@@ -3907,75 +3711,136 @@ button.sleeppick.armed {
 /* ── Settings (Task 14). ───────────────────────────────────────────────── */
 
 .settings {
-  max-width: 780px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+  max-width: 860px;
 }
-.sect {
-  background: var(--color-panel);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-ui);
-  padding: 22px 24px;
+.settings > .texttabs {
+  margin-bottom: 12px;
 }
-.sect h2 {
-  margin: 0 0 6px;
-  font-family: var(--font-serif);
-  font-size: var(--text-title);
+/* One setting per row: what it is on the left, the control on the right. The
+   first track clears its min-content floor for the same reason `.grid` does. */
+.setrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 12px 40px;
+  align-items: start;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--color-border-soft);
+}
+.setrow h2 {
+  margin: 0;
+  font-size: var(--text-ui);
   font-weight: 500;
-  letter-spacing: -0.01em;
+}
+.sethelp {
+  margin: 4px 0 0;
+  max-width: 58ch;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.sethelp p {
+  margin: 4px 0 0;
+}
+.setok,
+.setbad {
+  font-size: var(--text-label);
+  color: var(--color-online-text);
+}
+.setbad {
+  color: var(--color-danger-text);
+}
+.setctl {
+  display: flex;
+  justify-content: flex-end;
+}
+.setwide {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.setwide .field-row {
+  margin-top: 12px;
+}
+.setunit {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
-}
-.sect .desc {
-  margin: 0 0 18px;
-  font-size: var(--text-body);
+  width: 100%;
   color: var(--color-muted);
 }
-/* Pills are ALWAYS sans. This one renders inside the serif `.sect h2`, so
-   without an explicit family it inherits Anthropic Serif — serif is for content
-   headings only, never for a pill sitting in one. */
-.status-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-sans);
+.setunit .ui-control {
+  flex: 1;
+  min-width: 0;
+}
+.setunit.wrap {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   font-size: var(--text-label);
-  font-weight: 600;
-  color: var(--color-online);
-  background: color-mix(in srgb, var(--color-online) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-online) 30%, transparent);
-  padding: 4px 11px;
-  border-radius: 20px;
 }
-.status-line.warn {
-  color: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
+.setunit input[type="range"] {
+  width: 100%;
+  accent-color: var(--color-accent-strong);
 }
-.status-line .led {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 0 7px currentColor;
+.setmono {
+  font-family: var(--font-mono);
+}
+@media (max-width: 767px) {
+  .setrow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setrow.flip {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .setctl {
+    justify-content: flex-start;
+  }
+  .setrow .setctl .ui-btn {
+    min-height: 44px;
+  }
 }
 
-/* API token section. The reveal panel is the only place the plaintext token
-   is ever rendered; it uses --color-kept (not danger red) because this is a
-   "keep this" moment, not an error. */
-.status-line.idle {
-  color: var(--color-faint);
-  background: transparent;
-  border-color: var(--color-border);
+/* An on/off setting. A real checkbox, drawn as a switch. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 13px;
+  background: var(--color-elevated-border);
+  cursor: pointer;
+  transition: background 0.15s;
 }
-.status-line.idle .led {
-  box-shadow: none;
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  transition: transform 0.15s;
 }
+.switch:checked {
+  background: var(--color-accent-fill);
+}
+.switch:checked::after {
+  transform: translateX(18px);
+}
+.switch:focus-visible {
+  border-radius: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::after {
+    transition: none;
+  }
+}
+
+/* The reveal panel is the only place the plaintext extension token is ever
+   rendered; it uses --color-kept (not danger red) because this is a "keep
+   this" moment, not an error. */
 .reveal {
-  margin-top: 4px;
   border: 1px solid color-mix(in srgb, var(--color-kept) 40%, transparent);
   background: color-mix(in srgb, var(--color-kept) 7%, transparent);
   border-radius: var(--radius-ui);
@@ -3985,17 +3850,10 @@ button.sleeppick.armed {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: var(--text-label);
+  font-weight: 600;
   color: var(--color-kept);
-  letter-spacing: 0.02em;
-  margin-bottom: 11px;
-}
-.reveal .rfoot {
-  margin: 11px 0 0;
-  font-size: 12.5px;
-  color: var(--color-muted);
-  line-height: 1.5;
+  margin-bottom: 12px;
 }
 .tokenfield {
   display: flex;
@@ -4024,193 +3882,23 @@ button.sleeppick.armed {
   border-left: 1px solid var(--color-border);
   background: var(--color-panel);
 }
-.empty {
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-ui);
-  padding: 20px;
-  text-align: center;
-  color: var(--color-faint);
-  font-size: 13px;
-}
-.sect .meta {
-  font-size: 12.5px;
-  color: var(--color-faint);
-  margin-top: 12px;
-}
-
+/* Font size stays .ui-control's --text-input: a literal here re-opens the iOS
+   zoom trap. */
 textarea.cookiebox {
-  width: 100%;
-  min-height: 92px;
-  resize: vertical;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  padding: 12px 14px;
-  color: var(--color-ink-dim);
+  min-height: 110px;
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  outline: none;
-}
-textarea.cookiebox:focus {
-  border-color: var(--color-accent);
 }
 .warnline {
   display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 12.5px;
-  color: var(--color-muted);
-  margin-top: 12px;
-  padding: 10px 13px;
-  background: color-mix(in srgb, var(--color-danger) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 20%, transparent);
-  border-radius: 9px;
-}
-.warnline b {
-  color: var(--color-danger);
-}
-
-/* Every track is minmax(0, …) and every card clears its own min-width, for the
-   same reason spelled out above `.grid`: a bare `1fr` is minmax(auto, 1fr), and
-   that `auto` floor is the item's min-content width. `.preset code` is a
-   `white-space: nowrap` format selector ~60 characters long, so each column grew
-   to fit its OWN untruncated string — the ellipsis below never engaged and the
-   grid pushed out through `.sect`'s border. Both halves are load-bearing: the
-   minmax frees the track, the min-width frees the card inside it. Pinned by
-   gridlayout.test.ts. */
-.presets {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-}
-@media (max-width: 620px) {
-  .presets {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.preset {
-  text-align: left;
-  background: var(--color-active);
-  border: 1px solid var(--color-border);
-  border-radius: 11px;
-  padding: 14px 16px;
-  min-width: 0;
-}
-.preset:hover {
-  border-color: var(--color-faint);
-}
-.preset.on {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
-}
-.preset .pn {
-  font-size: 14.5px;
-  font-weight: 650;
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.preset.on .pn::after {
-  content: "\2713";
-  color: var(--color-accent);
-  margin-left: auto;
-}
-.preset code {
-  display: block;
-  margin-top: 7px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Same track/item pairing as `.presets` above — here the min-content floor is a
-   text input's intrinsic width (~170px from its default `size`), which no amount
-   of `width: 100%` can shrink past. */
-.row2 {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 22px;
-}
-@media (max-width: 620px) {
-  .row2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-/* Scoped to `.row2`'s own children on purpose: `.ctrl` is used all over Settings
-   and this must not become a global rule. */
-.row2 > .ctrl {
-  min-width: 0;
-}
-/* These out-specify .ui-control (0,2,1 vs 0,1,0), so they must carry the same
-   values themselves — otherwise a field inside .ctrl silently keeps the old
-   13.5px mono face and re-opens the iOS zoom trap. Font size comes from
-   --text-input, never a literal. */
-.ctrl input[type="text"],
-.ctrl input[type="number"] {
-  width: 100%;
-  min-height: 40px;
-  background: var(--color-panel);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-ui);
-  padding: 0 12px;
-  color: var(--color-ink);
-  font-family: var(--font-sans);
-  font-size: var(--text-input);
-  outline: none;
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
-}
-.ctrl input:focus {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 45%, transparent);
-}
-.retain-note {
-  font-size: 12.5px;
-  color: var(--color-muted);
-  /* Closed shorthand on purpose. A bare margin-top left the UA's
-     margin-block-end live (1em = 12.5px here), which put every note the SAME
-     distance from the control it explains and from whatever came next — so a
-     note between two controls read as belonging to neither. 7px matches
-     .channel-toggle's own gap, so the note reads as attached to its control. */
-  margin: 7px 0 0;
-  line-height: 1.55;
-}
-.retain-note b {
+  font-size: var(--text-label);
   color: var(--color-ink-dim);
-}
-/* A checkbox plus the note explaining it, as one unit. .ctrl is deliberately
-   not reused: that is the input-field wrapper and is already targeted by
-   .row2 > .ctrl, so toggle rules added there would bleed into the grid. */
-.sect .toggle-field + .toggle-field {
-  margin-top: 20px;
-}
-/* Line the note up with the LABEL text, not the checkbox: 15px box + 7px gap.
-   This indent is the ownership signal — it is what says which checkbox the
-   paragraph below belongs to. */
-.toggle-field .retain-note {
-  padding-left: 22px;
-}
-.slider-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.slider-row input[type="range"] {
-  flex: 1;
-  accent-color: var(--color-accent);
-}
-.slider-row .val {
-  font-family: var(--font-mono);
-  font-size: 14px;
-  color: var(--color-accent);
-  width: 62px;
-  text-align: right;
-  flex: none;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--color-danger) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 20%, transparent);
+  border-radius: var(--radius-ui-sm);
 }
 
 /* Two columns wide when there is room, collapsing to one at the app's narrow
@@ -4242,19 +3930,6 @@ textarea.cookiebox:focus {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-}
-.channel-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  color: var(--color-ink-dim);
-  white-space: nowrap;
-}
-.channel-toggle input[type="checkbox"] {
-  accent-color: var(--color-accent);
-  width: 15px;
-  height: 15px;
 }
 
 /* ---- Channels list: banner-scrim rows (Option B) ----

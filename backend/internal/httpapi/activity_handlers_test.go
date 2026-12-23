@@ -149,7 +149,7 @@ func TestActivity_upcomingProjectsScheduledOnly(t *testing.T) {
 	cookie := loginAndGetCookie(t, h)
 
 	// A subscribed channel (scheduled scan) and a pending download, which the
-	// projection must now ignore — Up next renders queued jobs from the client's
+	// projection must now ignore — Activity renders queued jobs from the client's
 	// own live state, so projecting them here would print each one twice.
 	if err := ch.Upsert(channels.Channel{ID: "UCx", Name: "Veritasium"}); err != nil {
 		t.Fatal(err)

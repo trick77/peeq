@@ -226,7 +226,7 @@ export const VideoCard = memo(function VideoCard({
             which is the one thing that can still be checked about this card. */}
         {label.placeholder && !video.channel_id && !video.channel_name ? (
           <a
-            className="ag-id"
+            className="act-id"
             href={watchURL(video.id)}
             target="_blank"
             rel="noreferrer"

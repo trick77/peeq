@@ -11,12 +11,11 @@ import type { ActivityEvent, Job, SummaryJob } from "./api/types";
 import { Library } from "./views/Library";
 import { Add } from "./views/Add";
 import { Player } from "./views/Player";
-import { Settings } from "./views/Settings";
+import { Settings, type SettingsTab } from "./views/Settings";
 import { Channels } from "./views/Channels";
 import { Channel } from "./views/Channel";
 import { Inbox } from "./views/Inbox";
-import { UpNext } from "./views/UpNext";
-import { History } from "./views/History";
+import { Activity } from "./views/Activity";
 import { Search } from "./views/Search";
 import { useSearchState, type SearchState } from "./searchState";
 import { Share } from "./views/Share";
@@ -339,9 +338,15 @@ export function App() {
   // page keeps its own separate in-page search.
   const [librarySearch, setLibrarySearch] = useState("");
   const [channelSearch, setChannelSearch] = useState("");
-  const [historySearch, setHistorySearch] = useState("");
-  const [upNextSearch, setUpNextSearch] = useState("");
+  const [activitySearch, setActivitySearch] = useState("");
   const [inboxSearch, setInboxSearch] = useState("");
+  // Which Settings group is open. Held here because two shell warnings lead
+  // straight to the cookie, whatever group was open last.
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("youtube");
+  const fixCookie = useCallback(() => {
+    setSettingsTab("youtube");
+    navigate({ view: "settings" });
+  }, [navigate]);
   // The global Search view is lifted for the same reason, and then some: it is
   // not one string but a query, its results, and (on Ask) a streamed answer that
   // cost an embedding, a keyword ladder and a model call. Opening two of the
@@ -585,14 +590,14 @@ export function App() {
   // Lighting "Now playing" for it says both where you aren't and something
   // untrue — nothing is playing, there is no file yet.
   const navActive = readingSummaryFrom ?? view;
-  const navUpNextCount =
+  const navActivityCount =
     jobsLoaded && summariesLoaded
       ? activeDownloads + summaries.length
       : undefined;
   // The pill is a "something is happening" light, not a backlog size, so it
   // needs a job actually running in either lane. Both lanes count: a running
   // summary lights it exactly as a running download does.
-  const navUpNextLive =
+  const navActivityLive =
     jobs.some((j) => j.state === "running") ||
     summaries.some((s) => s.state === "running");
   // Only a definite "nothing": unknown leaves the item as it always was.
@@ -610,8 +615,8 @@ export function App() {
           active={navActive}
           onNavigate={setView}
           pendingCount={pendingCount}
-          upNextCount={navUpNextCount}
-          upNextLive={navUpNextLive}
+          activityCount={navActivityCount}
+          activityLive={navActivityLive}
           nowPlayingDisabled={nowPlayingDisabled}
         />
       ) : (
@@ -621,10 +626,11 @@ export function App() {
           collapsed={railCollapsed}
           onToggleCollapsed={toggleCollapsed}
           pendingCount={pendingCount}
-          upNextCount={navUpNextCount}
-          upNextLive={navUpNextLive}
+          activityCount={navActivityCount}
+          activityLive={navActivityLive}
           nowPlayingDisabled={nowPlayingDisabled}
           cookieStatus={cookieStatus}
+          onFixCookie={fixCookie}
           ytdlp={ytdlp}
         />
       )}
@@ -632,7 +638,7 @@ export function App() {
         <section className="page">
           <DownloadStatusBanner
             status={downloadStatus}
-            onFixCookie={() => setView("settings")}
+            onFixCookie={fixCookie}
             onResume={resumeAndRefresh}
           />
           {/* The player is mounted OUTSIDE the view switch and stays mounted
@@ -702,13 +708,13 @@ export function App() {
               onPendingChanged={refreshPending}
               librarySearch={librarySearch}
               channelSearch={channelSearch}
-              historySearch={historySearch}
-              upNextSearch={upNextSearch}
+              activitySearch={activitySearch}
               inboxSearch={inboxSearch}
+              settingsTab={settingsTab}
+              onSettingsTabChange={setSettingsTab}
               onLibrarySearchChange={setLibrarySearch}
               onChannelSearchChange={setChannelSearch}
-              onHistorySearchChange={setHistorySearch}
-              onUpNextSearchChange={setUpNextSearch}
+              onActivitySearchChange={setActivitySearch}
               onInboxSearchChange={setInboxSearch}
               queueSignal={queueSignal}
               jobs={jobs}
@@ -718,7 +724,7 @@ export function App() {
               liveActivity={liveActivity}
               inboxTick={inboxTick}
               // Same precedence the banner uses: the kill-switch outranks a full
-              // disk, which outranks the cookie pause. Up next names the cause
+              // disk, which outranks the cookie pause. Activity names the cause
               // because each one has a different way out — only the kill-switch
               // has a Resume button.
               stalled={stalled}
@@ -761,14 +767,14 @@ function ViewSwitch({
   onPendingChanged,
   librarySearch,
   channelSearch,
-  historySearch,
-  upNextSearch,
+  activitySearch,
   inboxSearch,
+  settingsTab,
   onLibrarySearchChange,
   onChannelSearchChange,
-  onHistorySearchChange,
-  onUpNextSearchChange,
+  onActivitySearchChange,
   onInboxSearchChange,
+  onSettingsTabChange,
   queueSignal,
   jobs,
   summaries,
@@ -810,14 +816,14 @@ function ViewSwitch({
   onPendingChanged: () => void;
   librarySearch: string;
   channelSearch: string;
-  historySearch: string;
-  upNextSearch: string;
+  activitySearch: string;
   inboxSearch: string;
+  settingsTab: SettingsTab;
   onLibrarySearchChange: (value: string) => void;
   onChannelSearchChange: (value: string) => void;
-  onHistorySearchChange: (value: string) => void;
-  onUpNextSearchChange: (value: string) => void;
+  onActivitySearchChange: (value: string) => void;
   onInboxSearchChange: (value: string) => void;
+  onSettingsTabChange: (tab: SettingsTab) => void;
   queueSignal: string;
   jobs: Job[];
   summaries: SummaryJob[];
@@ -825,7 +831,7 @@ function ViewSwitch({
   onCancelDownload: (jobId: number) => Promise<void>;
   liveActivity: ActivityEvent[];
   inboxTick: number;
-  /** Why YouTube work is stopped, if it is — only Up next's empty state uses it. */
+  /** Why YouTube work is stopped, if it is — only Activity's empty state uses it. */
   stalled?: "youtube" | "disk" | "cookie";
   /**
    * The ids the Inbox is currently showing, in on-screen order, and the setter
@@ -918,28 +924,19 @@ function ViewSwitch({
           liveTick={inboxTick}
         />
       );
-    case "upnext":
+    case "activity":
       return (
-        <UpNext
+        <Activity
           jobs={jobs}
           summaries={summaries}
           summaryPhaseByVideoId={summaryPhaseByVideoId}
-          search={upNextSearch}
-          onSearchChange={onUpNextSearchChange}
+          live={liveActivity}
+          search={activitySearch}
+          onSearchChange={onActivitySearchChange}
           onCancel={onCancelDownload}
           onOpenChannel={onOpenChannel}
           onOpenVideo={onOpenVideo}
           stalled={stalled}
-        />
-      );
-    case "history":
-      return (
-        <History
-          live={liveActivity}
-          search={historySearch}
-          onSearchChange={onHistorySearchChange}
-          onOpenChannel={onOpenChannel}
-          onOpenVideo={onOpenVideo}
         />
       );
     case "channels":
@@ -964,6 +961,12 @@ function ViewSwitch({
         />
       );
     case "settings":
-      return <Settings onStatusChanged={onStatusChanged} />;
+      return (
+        <Settings
+          onStatusChanged={onStatusChanged}
+          tab={settingsTab}
+          onTabChange={onSettingsTabChange}
+        />
+      );
   }
 }

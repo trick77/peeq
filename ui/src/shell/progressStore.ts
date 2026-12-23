@@ -5,8 +5,8 @@ import type { DownloadProgress, DownloadProgressEvent } from "../api/types";
 //
 // The SSE "progress" event fires several times a second while a download
 // runs. Held as App state, every tick re-rendered the whole shell: the rail,
-// the current view, and the hidden Player with its transcript. Only Up next's
-// download rows actually draw the numbers, so each row subscribes to its own
+// the current view, and the hidden Player with its transcript. Only Activity's
+// download cards actually draw the numbers, so each card subscribes to its own
 // job here and nothing else re-renders on a tick.
 //
 // The snapshot is replaced whole on every write, which is what

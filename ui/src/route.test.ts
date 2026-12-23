@@ -19,8 +19,9 @@ describe("parsePath", () => {
   // Bookmarks and open tabs from before a page was renamed must not 404;
   // useRoute's mount normalize then rewrites the address bar.
   it("keeps old paths working as soft redirects", () => {
-    expect(toPath(parsePath("/queue"))).toBe("/up-next");
-    expect(toPath(parsePath("/activity"))).toBe("/history");
+    for (const old of ["/queue", "/up-next", "/history"]) {
+      expect(toPath(parsePath(old))).toBe("/activity");
+    }
     expect(parsePath("/pending").view).toBe("inbox");
     expect(parsePath("/decide").view).toBe("inbox");
   });
@@ -56,8 +57,7 @@ describe("toPath", () => {
     "/search",
     "/add",
     "/inbox",
-    "/up-next",
-    "/history",
+    "/activity",
     "/settings",
     "/s/abc123",
   ])("%s -> parse -> toPath is stable", (path) => {

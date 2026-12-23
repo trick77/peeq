@@ -85,7 +85,7 @@ func (s *Scheduler) nextScanAt(channelID string) string {
 // a scan lands anywhere in 12–36h while a channel is moving onto its slot. Once
 // there, it is exactly 24h, every day, forever.
 //
-// Exported so the "skip this one" action on Up next reschedules onto the same
+// Exported so the "skip this one" action on Activity reschedules onto the same
 // grid the scheduler uses. A skip anchored on the occurrence being skipped
 // therefore lands exactly one cycle later, keeping the channel on its slot no
 // matter how often it is skipped.

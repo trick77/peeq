@@ -28,6 +28,19 @@ export function formatDuration(totalSeconds: number | undefined): string {
 // The summarize worker runs five stages in order (summarize → classify → in
 // depth → key points → embed), emitting a live phase for each on the "summary"
 // SSE event.
+// etaLabel words yt-dlp's raw ETA ("00:41", "1:02:03") as a person would. It
+// answers "" for anything else: yt-dlp also says "Unknown" and "NA".
+export function etaLabel(eta: string): string {
+  const m = /^(?:(\d+):)?(\d+):(\d+)$/.exec(eta.trim());
+  if (!m) return "";
+  const seconds = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  if (seconds < 30) return "almost done";
+  if (seconds < 3600) {
+    return `about ${Math.max(1, Math.round(seconds / 60))} min left`;
+  }
+  return `about ${Math.round(seconds / 3600)} h left`;
+}
+
 // SUMMARY_PHASES maps each phase string to its display label and 1-based step,
 // so the Queue can render "Key points 4/5" with a matching progress meter.
 // Anything unrecognised (or absent, before the first event) reads as the first
@@ -280,7 +293,7 @@ export function gradientClassFor(id: string): string {
 // worker's metadata preflight, which only runs once the worker CLAIMS the job.
 // Until then every row for that video has an empty title.
 //
-// Up next and the Library card both used to print the raw id in the title
+// The queue and the Library card both used to print the raw id in the title
 // slot, which asks the reader to recognise "dQw4w9WgXcQ" as a video. The slot
 // now says what the system is doing instead; the id keeps its place one line
 // down as a link out to YouTube (see watchURL/shortWatchLink), because Add has

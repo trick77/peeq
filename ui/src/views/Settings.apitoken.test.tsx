@@ -37,7 +37,7 @@ const baseSettings = {
 
 function tokenSection(): HTMLElement {
   return screen
-    .getByRole("heading", { name: /API token/i })
+    .getByRole("heading", { name: "Browser extension" })
     .closest("section") as HTMLElement;
 }
 
@@ -58,8 +58,10 @@ describe("Settings — API token", () => {
 
     // Then
     const section = await waitFor(() => tokenSection());
+    // Not before the server has said there is none to revoke.
+    expect(within(section).queryByRole("button")).toBeNull();
     expect(
-      within(section).getByRole("button", { name: /Generate token/i }),
+      await within(section).findByRole("button", { name: /Generate token/i }),
     ).toBeInTheDocument();
   });
 
@@ -76,7 +78,7 @@ describe("Settings — API token", () => {
 
     // When
     await user.click(
-      within(section).getByRole("button", { name: /Generate token/i }),
+      await within(section).findByRole("button", { name: /Generate token/i }),
     );
 
     // Then: the plaintext is rendered, with the copy-it-now warning.
@@ -105,7 +107,9 @@ describe("Settings — API token", () => {
     // Then: only a regenerate affordance, no secret.
     const section = await waitFor(() => tokenSection());
     expect(
-      within(section).getByRole("button", { name: /Generate a new token/i }),
+      await within(section).findByRole("button", {
+        name: /Generate a new token/i,
+      }),
     ).toBeInTheDocument();
     expect(section.textContent).not.toMatch(/peeq_/);
   });
@@ -126,7 +130,9 @@ describe("Settings — API token", () => {
 
     // When: the first click only opens the confirm row.
     await user.click(
-      within(section).getByRole("button", { name: /Generate a new token/i }),
+      await within(section).findByRole("button", {
+        name: /Generate a new token/i,
+      }),
     );
 
     // Then: nothing has been created yet.
