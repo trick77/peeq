@@ -1167,7 +1167,9 @@ body:has(.nowdock) {
   position: absolute;
   inset: 0 auto 0 0;
   display: block;
-  background: var(--color-accent-fill);
+  /* Not the fill: that is dark enough to carry text, too dark for a thin line
+     on the track. */
+  background: var(--color-accent);
 }
 /* The SponsorBlock segments that will be skipped automatically. They are drawn
    here and nowhere else off the player page: the stage toast that announces a
