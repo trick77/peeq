@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Icon } from "../../icons";
 import { Button, Spinner } from "../../ui";
 import { TranscriptCard } from "../../components/TranscriptCard";
-import { InDepthBody } from "../player/InDepthCard";
+import { InDepthBody } from "../player/InDepthBody";
 import { retryCaptions } from "../../api/pending";
 import { subtitlesUrl } from "../../api/search";
 import { formatDuration } from "../../format";

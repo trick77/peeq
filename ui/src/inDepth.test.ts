@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
-import { parseInDepth, readMinutes } from "./inDepth";
+import { parseInDepth } from "./inDepth";
 
 // The same sample and expected parse the Go parser reads
 // (summarize/indepth_parse_test.go), so the sections a reader sees are the
@@ -56,13 +56,5 @@ describe("parseInDepth", () => {
     expect(got.sections).toEqual([
       { heading, stamp: "3:05", seconds: 185, body: ["Body."] },
     ]);
-  });
-});
-
-describe("readMinutes", () => {
-  it("rounds up at 230 words a minute, never below one", () => {
-    expect(readMinutes("word")).toBe(1);
-    expect(readMinutes(Array(231).fill("w").join(" "))).toBe(2);
-    expect(readMinutes(Array(650).fill("w").join(" "))).toBe(3);
   });
 });

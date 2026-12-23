@@ -1,5 +1,4 @@
 import { memo } from "react";
-import { Icon } from "../../icons";
 import type { Video, VideoEmbeddings } from "../../api/types";
 import {
   bitrateLabel,
@@ -25,6 +24,21 @@ const KIND_LABELS: Record<string, string> = {
 
 function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind;
+}
+
+// chapterSource names what generated the chapters: yt-dlp reads them off the
+// video, the model derives them from the transcript when YouTube has none.
+// "mimo" is the legacy stored value. The kind of generator, not the model: which
+// one peeq runs can change.
+const CHAPTER_SOURCES: Record<string, string> = {
+  "yt-dlp": "From YouTube",
+  llm: "Written by the model",
+  mimo: "Written by the model",
+};
+
+function chapterSource(chapters: Video["chapters"]): string {
+  const names = chapters.map((c) => CHAPTER_SOURCES[c.source]).filter(Boolean);
+  return [...new Set(names)].join(", ");
 }
 
 // Thousands separators, pinned to en-US rather than left to toLocaleString's
@@ -102,6 +116,8 @@ function buildGroups(video: Video, stats: VideoEmbeddings | null): Group[] {
   ];
 
   const source: Row[] = [
+    // Whether to trust a chapter's timestamp depends on who wrote it.
+    { k: "Chapters", v: chapterSource(video.chapters) },
     // When it entered the archive. Deliberately not "aired", which is on the
     // byline above the title: this panel is about the copy peeq holds.
     {
@@ -205,131 +221,53 @@ function buildGroups(video: Video, stats: VideoEmbeddings | null): Group[] {
     .filter((g) => g.rows.length > 0 || (g.tags?.length ?? 0) > 0);
 }
 
-// glanceOf is the collapsed line's right-hand summary — the two or three
-// figures worth reading without opening anything, and as many as fit beside
-// the label at the narrowest width the line is drawn at. Built from the same
-// values as the File group and dropped the same way, so an unprobed video
-// shows "34:12 · 412 MB" rather than a row of blanks and separators.
-function glanceOf(video: Video): string {
-  return [
-    video.duration_seconds ? formatDuration(video.duration_seconds) : "",
-    formatSize(video.filesize_bytes),
-    resolutionLabel(video.video_height),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-// DetailsCard is the video's technical record: what the file is, where it came
-// from, and what search holds for it. Everything in it is reference material —
-// true, occasionally load-bearing, and not what anyone opened the page to read
-// — so it rests collapsed and opens in place.
+// Details is the video's technical record: what the file is, where it came from,
+// and what search holds for it. Reference material, so it is a tab of its own.
 //
-// It is the last card in the stack below the video, after Contents, Highlights
-// and the transcript. Same card language as those three deliberately: Details
-// is one more thing about this video, not a special line, and a header that
-// toggles is the shape the page already uses. Last because it is the only one
-// of the four nobody scrolls down for.
-//
-// It replaced two surfaces. A five-column stat strip
-// (Length/Size/Format/Video/Audio) stood here and spent that space on every
-// page load; its figures are the File group. A "Search index" card held a slot
-// in the rail beside the video; its figures are the Search index group, and
-// the rail is now the Summary alone.
-//
-// Presentational. The Player owns `open` — it persists the choice across
-// videos and fetches the index stats the first time the panel is opened, so a
-// failed request renders the panel one group short rather than an apology
-// under the video.
-function DetailsCardImpl({
+// Memoised: the Player re-renders on every timeupdate, and none of these props
+// change with the playhead.
+export const Details = memo(function Details({
   video,
   stats,
-  open,
-  onToggle,
 }: {
   video: Video;
   stats: VideoEmbeddings | null;
-  open: boolean;
-  onToggle: () => void;
 }) {
-  // Only while open. Shut, the panel is one line and three figures, and
-  // building the rows behind it is work thrown away once a second — the
-  // Player re-renders on every whole second of playback.
-  const groups = open ? buildGroups(video, stats) : [];
-  const glance = glanceOf(video);
   return (
-    /* detailspanel is a placement hook like summarypanel: in one column the
-       panels are ordered individually (see .playgrid's media query), and this
-       one is ordered last. */
-    <div className="card detailspanel">
-      <button
-        type="button"
-        className="hd hd-btn"
-        aria-expanded={open}
-        onClick={onToggle}
-      >
-        <Icon name="fileText" size="16px" />
-        <span className="lbl">Details</span>
-        {/* Only while shut. Open, the File group repeats these three figures
-            immediately below, and a summary of what is already on screen is
-            noise — on a video whose size and height are unknown it is the same
-            string twice, one above the other. */}
-        {!open && glance && <span className="meta glance">{glance}</span>}
-        <span className="chev">
-          <Icon name={open ? "chevronUp" : "chevronDown"} size="15px" />
-        </span>
-      </button>
-      {open && (
-        <div className="detailsbody">
-          {groups.length === 0 ? (
-            /* Unreachable in practice — the Video ID row alone keeps Source
-               populated — but an opened panel must never be an empty box. */
-            <p className="placeholder">Nothing to report yet.</p>
-          ) : (
-            <div className="specgrid">
-              {groups.map((g) => (
-                <div className="grp" key={g.title}>
-                  <h4>{g.title}</h4>
-                  <dl>
-                    {g.rows.map((r) => (
-                      <div className="row" key={r.k}>
-                        <dt>{r.k}</dt>
-                        <dd>
-                          {r.v}
-                          {r.sub && <span className="sub">{r.sub}</span>}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {!!g.tags?.length && (
-                    <div className="tags">
-                      {/* Keyed on the position as well as the word: yt_tags is
+    <div className="specgrid">
+      {buildGroups(video, stats).map((g) => (
+        <div className="grp" key={g.title}>
+          <h4>{g.title}</h4>
+          <dl>
+            {g.rows.map((r) => (
+              <div className="row" key={r.k}>
+                <dt>{r.k}</dt>
+                <dd>
+                  {r.v}
+                  {r.sub && <span className="sub">{r.sub}</span>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {!!g.tags?.length && (
+            <div className="tags">
+              {/* Keyed on the position as well as the word: yt_tags is
                           YouTube's keyword list passed straight through, and
                           nothing upstream de-duplicates it — a video tagged
                           "ai" twice would otherwise give React two pills with
                           the same key. */}
-                      {g.tags.slice(0, TAGS_SHOWN).map((t, i) => (
-                        <span className="pill" key={`${i}-${t}`}>
-                          {t}
-                        </span>
-                      ))}
-                      {g.tags.length > TAGS_SHOWN && (
-                        <span className="pill">
-                          +{g.tags.length - TAGS_SHOWN}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
+              {g.tags.slice(0, TAGS_SHOWN).map((t, i) => (
+                <span className="pill" key={`${i}-${t}`}>
+                  {t}
+                </span>
               ))}
+              {g.tags.length > TAGS_SHOWN && (
+                <span className="pill">+{g.tags.length - TAGS_SHOWN}</span>
+              )}
             </div>
           )}
         </div>
-      )}
+      ))}
     </div>
   );
-}
-
-// Memoised: the Player re-renders on every timeupdate while a video plays,
-// and this card's props (the video record, the index stats object (replaced only when refetched), the open flag and a stable onToggle) do not change with the playhead.
-export const DetailsCard = memo(DetailsCardImpl);
+});

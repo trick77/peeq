@@ -1255,6 +1255,42 @@ body:has(.nowdock) {
 .prose p + p {
   margin-top: 14px;
 }
+.prose section {
+  margin-top: 28px;
+}
+.prose .deep {
+  margin-top: 14px;
+}
+.prose h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 8px;
+  max-width: 66ch;
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.prose h2 .ts {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  font-weight: 400;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.prose h2 button.ts {
+  cursor: pointer;
+}
+.prose h2 button.ts:hover {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}
 .readbody {
   margin-top: 24px;
 }
@@ -1340,8 +1376,7 @@ body:has(.nowdock) {
    pill. A solid inverted fill read
    as too loud for the always-present "All" — this keeps the selected pill legible
    without shouting. Add any new pill type's `.on` state to this selector. */
-.chip.on,
-.card .hd .src-pill {
+.chip.on {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent-strong);
   border-color: var(--color-accent-dim);
@@ -1781,22 +1816,6 @@ body:has(.nowdock) {
   color: var(--color-muted);
 }
 
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: none;
-  border: none;
-  padding: 0;
-  text-align: left;
-  color: inherit;
-  cursor: pointer;
-  /* The grid track is clamped with minmax(0, 1fr), so the card has to be
-     willing to shrink below its own min-content width or it just overflows the
-     track it was supposed to fit — the nowrap byline would push straight back
-     out through the column it no longer sizes. */
-  min-width: 0;
-}
 .thumb {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -2405,122 +2424,207 @@ button.sleeppick.armed {
   min-width: 240px;
 }
 
-/* ── Player (Task 14): stage + scrubber + side panels. ───────────────────── */
-
-.playgrid {
+/* ── Now playing: the video, the outline beside it, one text below it. ── */
+.playgrid.split {
   display: grid;
-  grid-template-columns: 1fr 316px;
-  gap: 26px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 32px;
   align-items: start;
 }
+.playmain {
+  min-width: 0;
+}
+.playmeta {
+  margin: 20px 0 16px;
+}
+/* The title and the "Shared" chip, which wraps below on a narrow stage rather
+   than crush the title. */
+.playtitle {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.playtitle h1 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.playline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+.playmeta .by {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-width: 0;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+/* Positioning context for the share popover on narrow screens, see the media
+   query beside .sharepop. */
+.playacts {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: -12px;
+}
+/* Flat: every state here is ink and nothing else. */
+.playacts .ui-btn,
+.playacts .sleeppick,
+.playacts .ui-iconact,
+.playacts .kebab {
+  min-height: 36px;
+  border-color: transparent;
+  border-radius: var(--radius-ui-sm);
+  background: none;
+}
+.playacts .ui-btn {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.playacts .ui-btn--secondary {
+  color: var(--color-muted);
+}
+.playacts .ui-btn:hover:not(:disabled) {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.playacts .ui-btn--gold {
+  color: var(--color-kept);
+}
+.playacts .ui-btn--tinted {
+  color: var(--color-accent-strong);
+}
+.playacts .ui-iconact,
+.playacts .kebab {
+  width: 36px;
+  height: 36px;
+}
+.playacts .sleeppick {
+  font-size: var(--text-ui);
+  font-weight: inherit;
+}
+.playacts .sleeppick:not(.armed) {
+  color: var(--color-muted);
+}
+/* The ⋮ rests hidden in lists that reveal it on hover. Not here. */
+.playacts .kebab {
+  opacity: 1;
+}
+.playacts .sleeppick:hover,
+.playacts .kebab:hover {
+  background: var(--color-active);
+}
+@media (pointer: coarse) {
+  .playacts .ui-btn,
+  .playacts .sleeppick,
+  .playacts .ui-iconact,
+  .playacts .kebab {
+    min-height: 44px;
+  }
+}
+.reading > .texttabs {
+  margin-bottom: 22px;
+}
+.reading .readnote + .readnote,
+.reading .prose + .readnote {
+  margin-top: 24px;
+}
+/* Its own scroll box, so a long outline never moves the video off the page. */
+.playoutline {
+  position: sticky;
+  top: var(--page-pad-top);
+  max-height: calc(100dvh - 2 * var(--page-pad-top));
+  overflow-y: auto;
+}
+.playoutline h2 {
+  margin: 0 0 8px;
+  padding: 0 10px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--color-muted);
+}
+.outrow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-ui);
+  background: none;
+  color: var(--color-ink-dim);
+  font: inherit;
+  font-size: var(--text-ui);
+  line-height: 1.45;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+button.outrow {
+  cursor: pointer;
+}
+button.outrow:hover {
+  background: var(--color-border-soft);
+  color: var(--color-ink);
+}
+/* The box scrolls, so an outline outside the row would be cut off. */
+button.outrow:focus-visible {
+  outline-offset: -2px;
+}
+.outrow .ts {
+  width: 56px;
+  font-size: var(--text-label);
+  line-height: inherit;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.outrow.point {
+  padding: 4px 10px 6px;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.outrow[aria-current] {
+  background: var(--color-rail-sel);
+  color: var(--color-ink);
+}
+.outrow[aria-current] .ts {
+  color: var(--color-accent-strong);
+}
+.scrub .cut {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--color-bg);
+  pointer-events: none;
+}
+.transcriptbare .tsearch {
+  padding: 0 0 12px;
+  border: 0;
+  background: none;
+}
+.transcriptbare .transcript-body {
+  max-height: 70dvh;
+  padding: 0;
+}
+
+/* ── The stage and its scrubber, shared with the share page. ───────────────────── */
 /* The Summary's × closed the column: the video takes the full width. Two-column
    layout only — in one column (below) the Summary sits under the video, there
    is no column to close, and the × is hidden. */
-@media (min-width: 1041px) {
-  .playgrid.noside {
-    grid-template-columns: 1fr;
-  }
-  .playgrid.noside > .side {
-    display: none;
-  }
-}
-/* Shaped like the rail's toggle: a 28px hit area whose negative margins keep
-   the header at its usual height. Grey, not the accent the header's own glyph
-   wears — it is furniture, not the card's identity. */
-.card .hd .summary-close {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin: -6px -6px -6px auto;
-  flex: none;
-  border: none;
-  border-radius: var(--radius-ui-sm);
-  background: none;
-  cursor: pointer;
-}
-.card .hd .summary-close svg {
-  color: var(--color-muted);
-}
-.card .hd .summary-close:hover {
-  background: var(--color-active);
-}
-.card .hd .summary-close:hover svg {
-  color: var(--color-ink-dim);
-}
-/* Single column: the sidebar stops being a sidebar, so its panels have to earn
-   their place in the reading order instead of inheriting one from the markup.
-   In source order the whole left column comes first, which put Summary below
-   Contents and the transcript — a long way down the page on a phone.
-   Dissolving the three wrapper boxes (.leftcol, .side, .belowvideo — their
-   children become items of this container) lets the four panels be ordered one
-   by one: Summary under the video it describes, then Contents, then the
-   Highlights that point into those chapters, then the transcript. DOM order is
-   untouched, so nothing about the desktop layout, focus order or the panels
-   themselves changes. The share page runs the same sequence at its own
-   collapse (see .sharepage-main). */
-@media (max-width: 1040px) {
-  .playgrid {
-    display: flex;
-    flex-direction: column;
-    /* .leftcol's own gap, not .playgrid's 26 — this now governs every seam in
-       the column, including the ones .side and .belowvideo used to space (16
-       each; the column reads as one rhythm now rather than three). */
-    gap: 20px;
-    /* The grid rule above sets align-items: start, which in a column flexbox
-       means the cross axis — it would shrink every panel to fit its text. */
-    align-items: stretch;
-  }
-  /* Qualified: each of these carries its own `display` further down this file,
-     and at equal specificity the later rule would win. */
-  .playgrid > .leftcol,
-  .playgrid > .side,
-  .playgrid .belowvideo {
-    display: contents;
-  }
-  .playgrid .stage-wrap {
-    order: 1;
-  }
-  .playgrid .playmeta {
-    order: 2;
-  }
-  .playgrid .summarypanel {
-    order: 3;
-  }
-  .playgrid .contentspanel {
-    order: 4;
-  }
-  .playgrid .hlpanel {
-    order: 5;
-  }
-  /* Under Highlights, as on the desktop: both are about the key points. */
-  .playgrid .deeppanel {
-    order: 6;
-  }
-  /* Above the transcript, as on the desktop: the transcript is a long scroll,
-     and in one column anything under it is buried. Never rendered on a phone
-     at all (Player.tsx). */
-  .playgrid .detailspanel {
-    order: 7;
-  }
-  .playgrid .transcriptpanel {
-    order: 8;
-  }
-  /* No column to close here: the Summary already sits under the video.
-     Qualified past `.card .hd .summary-close`, which sets display: grid. */
-  .playgrid .card .hd .summary-close {
-    display: none;
-  }
-  /* .leftcol carried min-width: 0 to stop a long unbroken transcript line
-     widening the column; with its box gone, the panels it held carry it. */
-  .playgrid .stage-wrap,
-  .playgrid .playmeta,
-  .playgrid .contentspanel,
-  .playgrid .deeppanel,
-  .playgrid .transcriptpanel {
-    min-width: 0;
-  }
-}
 .stage {
   border-radius: var(--radius-ui);
   overflow: hidden;
@@ -2673,11 +2777,19 @@ button.sleeppick.armed {
 }
 .scrub-times {
   display: flex;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--color-muted);
+  gap: 12px;
   padding: 9px 2px 0;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.scrub-times .chapname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-dim);
 }
 /* Two entries can appear side by side (skipped + marked), so each is its own
    inline-flex group and the outer gap separates the pair rather than the
@@ -2703,104 +2815,7 @@ button.sleeppick.armed {
   );
 }
 
-/* No margin-top: .leftcol is a flex column with gap: 20px, which already spaces
-   this block off the stage above it. The 20px margin that used to sit here
-   predates that gap and stacked on top of it, so the seam under the video was
-   40px on the desktop layout and, since a margin here would survive .leftcol
-   dissolving to display: contents, on the phone one too.
-
-   What is here instead: the byline and the title are the only things in this
-   column that are not inside a bordered box, so at x=0 they hung left of every
-   panel's text (.card .hd is a 1px border plus 16px of padding, .panel 1px plus
-   17px) and left of the scrubber inside the stage, which is inset the same
-   17px. The two header rows take that inset; .playacts below them does not,
-   because .playbar is itself a bordered box and belongs on the panels' edge
-   rather than on their text. Scoped with > so .unfetched-ident, which shares
-   the .by rule below, keeps its own alignment — that page sets the eyebrow
-   beside a 260px poster, with no panel edge under it to line up with. */
-.playmeta > .by,
-.playmeta > .playtitle {
-  padding-left: 17px;
-}
-/* Title line: the title plus the "Shared" chip, which rides the first line and
-   wraps below on a narrow stage rather than crushing the title. */
-.playtitle {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.playtitle h1 {
-  margin-bottom: 0;
-}
-/* The card's title recipe at headline size: leading 1.40, weight 450 and
-   ink-dim, so a video title is set the same way here as it is in the grid — the
-   size is the only thing that changes, because this one is the page's headline
-   and has a wide column to fill. Weight 500 in full ink halates on the dark
-   ground at any size (see .card.video-card h3), and 1.2 was too tight for a
-   title that wraps to two or three lines on a narrow stage. */
-.playmeta h1 {
-  margin: 0 0 8px;
-  font-family: var(--font-sans);
-  /* 22px, down from 26px: the player already tells you what you are watching —
-     the video is playing directly above this line — so the title labels the page
-     rather than headlining it. The share page keeps its larger step, because
-     there the title IS the first thing a stranger reads. */
-  font-size: 22px;
-  font-weight: 450;
-  color: var(--color-ink-dim);
-  letter-spacing: -0.01em;
-  line-height: 1.4;
-}
-/* The eyebrow above the title: channel, aired, added. Deliberately the same
-   shape as the library card's kicker (.card.video-card .by) so a video reads
-   identically in the grid and on the page it opens.
-
-   Shared with .unfetched-ident, the same eyebrow on the summary page a
-   not-yet-downloaded video opens to. That page carries only the channel and
-   "aired" — there is no downloaded_at to report — but the line has to be set
-   the same way, and it was previously left with no rule of its own at all.
-
-   Scoped to those two rather than restyling bare .by, which Library, Inbox
-   and Channels all share — see the card's own block for the other end of
-   that contract. Unlike the card's, this one may wrap: the player's column is
-   wide, but "aired 11 months ago · added 11 months ago" plus a long channel
-   name still overflows a narrow stage, and wrapping beats truncating here
-   because nothing else on the line is competing for the space. */
-.playmeta .by {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  color: var(--color-muted);
-  margin-bottom: 6px;
-  min-width: 0;
-}
-.playmeta .by .chan-link,
-.playmeta .by .chan-name {
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-.playmeta .by .dot {
-  color: var(--color-faint);
-  flex: none;
-}
-
-/* The Details card (views/player/DetailsCard.tsx) — the video's technical
-   record, last in the stack below the video.
-
-   It began as a five-column stat strip standing open under the action row, and
-   then as a hairline-ruled disclosure line in the same place. Both made it a
-   special case in a page whose every other section is a card with a header;
-   this is just the fourth card, after Contents, Highlights and the transcript.
-   Shape only — .card and .card .hd already carry the frame, fill and header. */
+/* The chevron of a card header that folds its card (the transcript). */
 .card .hd.hd-btn .chev {
   display: inline-flex;
   flex: none;
@@ -2816,18 +2831,6 @@ button.sleeppick.armed {
    chevron takes the right edge itself. */
 .card .hd.hd-btn .lbl + .chev {
   margin-left: auto;
-}
-/* The two or three figures the collapsed header carries. Mono and tabular for
-   the same reason the strip's values were: they are digits people compare
-   between videos, so they line up rather than read as a sentence. */
-.card .hd .meta.glance {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--color-faint);
-  font-variant-numeric: tabular-nums;
-}
-.detailsbody {
-  padding: 14px 16px 16px;
 }
 /* Three groups side by side where there is room, stacking to one column when
    there is not — auto-fit rather than a fixed three, so File keeps its column
@@ -2911,106 +2914,6 @@ button.sleeppick.armed {
   color: var(--color-ink-dim);
   background: var(--color-panel);
 }
-/* (.playcat, the category pill's own line between the title and the actions,
-   lived here. The pill moved up onto the byline — see `.playmeta .by .catpick`
-   — and a row holding nothing else went with it.) */
-.playacts {
-  display: flex;
-  /* Positioning context for the share popover on narrow screens — see the
-     media query beside .sharepop. .playbar deliberately takes no `position`,
-     so it does not steal the popover's offsetParent. */
-  position: relative;
-  /* Centred, not stretched: .playbar is one inline-flex shell with no definite
-     height of its own, so `stretch` would pull it to the full line box. */
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-  flex-wrap: wrap;
-}
-/* The action row is one bordered shell with internal dividers, not five loose
-   controls that each need their own edge. The chrome lives on the container, so
-   every control inside goes flat and carries its state in colour alone; the
-   segments carry the grouping the two floating hairlines used to strain at.
-   Everything in here is a verb — the category pill, which is not, moved out to
-   .playcat above. */
-.playbar {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 3px;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-panel);
-}
-.playseg {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 3px;
-}
-.playseg + .playseg {
-  margin-left: 4px;
-  padding-left: 7px;
-  border-left: 1px solid var(--color-border);
-}
-/* Flat inside the shell. The gold/tinted variants keep only their ink: the
-   wash and the border they normally carry would put chrome back on a control
-   that is meant to have handed it to the container. */
-.playbar .ui-btn {
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 9px;
-  border-color: transparent;
-  background: none;
-  color: var(--color-ink-dim);
-  font-size: var(--text-label);
-  /* .ui-btn sets no white-space, so a squeezed button breaks its label mid
-     phrase — "Keep / forever" over two lines. On a phone the first segment is
-     genuinely too wide for the row, so it will be squeezed; let the segment
-     wrap between controls (below) rather than each control wrap inside itself. */
-  white-space: nowrap;
-}
-.playbar .ui-btn:hover:not(:disabled) {
-  background: var(--color-active);
-  color: var(--color-ink);
-}
-.playbar .ui-btn--gold {
-  background: none;
-  border-color: transparent;
-  color: var(--color-kept);
-}
-.playbar .ui-btn--tinted {
-  background: none;
-  border-color: transparent;
-  color: var(--color-accent-strong);
-}
-/* Radius as well as height: one silhouette is the whole point of the shell, and
-   button.sleeppick carries its own 15px that would otherwise sit flush against
-   a 9px button. .sleeppick is named alongside .metapill rather than left to
-   specificity — .playbar .metapill does win at 0,2,0 over button.sleeppick's
-   0,1,1, but a reader shouldn't have to work that out. (.catpick was named here
-   too, until the category pill moved out of the shell to .playcat.) */
-.playbar .metapill,
-.playbar .sleeppick {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 9px;
-  background: none;
-}
-/* An armed timer keeps its terracotta ink but loses its terracotta border:
-   button.sleeppick.armed sets only border-color, and `border: 0` above zeroes
-   the width that colour would have painted on. Deliberate — inside the shell
-   every state is ink and nothing else, the captions toggle included, and one
-   bordered control among five flat ones would read as the odd one out. */
-.playbar .ui-iconact,
-.playbar .kebab {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  border: 0;
-  background: none;
-}
 /* Phones: an inline-flex shell has no wrap point, so at 390px it runs 199px off
    the right edge instead of folding. Below 620px — the breakpoint .sharepop
    already uses, so the player has one narrow threshold and not two — it becomes
@@ -3020,39 +2923,6 @@ button.sleeppick.armed {
    No margin-left:auto on the last segment: pushing the ⋮ to the right edge of a
    line it nearly occupies alone reads as a layout mistake, and on a tombstoned
    video (no segment 2) it would sit stranded out there by itself. */
-@media (max-width: 620px) {
-  .playbar {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-  }
-  /* Kept + watched is about 270px of controls, which fits a 310px shell but
-     leaves no room for the sleep timer beside it, so the first segment still
-     takes a line of its own. It keeps its own wrap point for the wider of the
-     two label pairs ("Kept forever" + "Mark unwatched") on the narrowest
-     phones. */
-  .playseg {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .playseg:first-child {
-    flex-basis: 100%;
-    padding-bottom: 3px;
-    margin-bottom: 3px;
-    border-bottom: 1px solid var(--color-border);
-  }
-  .playseg:first-child + .playseg {
-    margin-left: 0;
-    padding-left: 3px;
-    border-left: 0;
-  }
-}
-
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 .panel {
   background: var(--color-panel);
   border: 1px solid var(--color-border);
@@ -3080,28 +2950,10 @@ button.sleeppick.armed {
   font-style: italic;
 }
 
-/* ── Player intelligence panels (Task 17): mixed layout — the Summary alone
-   sits beside the video in the sidebar (.side, above), being prose about the
-   video as a whole and happy at a narrow measure; Contents, Highlights and the
-   collapsible Transcript run full-width below it (.leftcol/.belowvideo).
-   Highlights are timestamps into the chapter list directly above them, so they
-   read as part of that column rather than as a note in the rail. Ported from
-   the approved mockup's `.card`/`.toc-grid`/`.hl`/`.transcript` rules, reusing
-   peeq's existing tokens. ── */
-
-.leftcol {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-width: 0;
-}
-.belowvideo {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-}
+/* ── Panels of the share page, and the transcript: a framed card with a header. ── */
 
 .card {
+  text-align: left;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-ui);
   background: var(--color-panel);
@@ -3141,28 +2993,6 @@ button.sleeppick.armed {
   margin-left: auto;
   font-size: 13.5px;
   color: var(--color-muted);
-}
-/* hd-wrap lets a header carry a variable number of pills beside its title
-   without pushing the right-aligned .meta out of the card — Contents wears two
-   source pills on the rare video whose chapters come from both generators.
-   Opt-in so every other card header keeps its guaranteed single line. */
-.card .hd.hd-wrap {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-/* The per-generator pill in the Contents header. Colors come from the canonical
-   active-pill selector above; this is shape only. Always "on" — it states a
-   fact rather than a toggle — so it has no off state to style. */
-.card .hd .src-pill {
-  font-size: var(--text-micro);
-  /* longhands, not the `border` shorthand: this rule comes after the canonical
-     pill colors and a shorthand would reset the border-color they set. */
-  border-width: 1px;
-  border-style: solid;
-  border-radius: 999px;
-  padding: 2px 9px;
-  line-height: 1.4;
-  flex: none;
 }
 .card .tabbody {
   padding: 16px;
@@ -3204,9 +3034,6 @@ button.sleeppick.armed {
   grid-auto-flow: column;
   grid-template-rows: repeat(var(--toc-rows, 1), auto);
   grid-template-columns: 1fr 1fr;
-  /* The shorthand re-declares the row gap, so it has to track .toc above.
-     Both the Player's Contents card and the share page's Chapters card use
-     toc-grid — they are the same card in the same place on both pages. */
   gap: 1px 14px;
 }
 /* Contents and Highlights stack one above the other, so their timestamp
@@ -3220,7 +3047,6 @@ button.sleeppick.armed {
    its hover fill still stands off the text. Both cards that use toc-grid get
    it: the Player's Contents and the share page's Chapters are the same
    card. */
-.card.contentspanel .tabbody,
 .card.sharepage-chapters .tabbody {
   padding: 16px 5px;
 }
@@ -3421,60 +3247,6 @@ button.sleeppick.armed {
    distinction. */
 .card.hlpanel .hd svg {
   color: var(--color-kept);
-}
-
-/* The in-depth summary (InDepthCard.tsx): a lead, then one headed section per
-   key point. Card prose size and the Highlights' stamp size, so the page keeps
-   its type scale. A 72-character measure: the card spans the main column, and
-   prose at its full width is a line too long to track back from. */
-.deep .lead,
-.deep p {
-  margin: 0;
-  max-width: 72ch;
-  font-size: 13.5px;
-  line-height: 1.62;
-  color: var(--color-ink-dim);
-}
-.deep .lead {
-  color: var(--color-ink);
-}
-.deep .lead + .lead {
-  margin-top: 12px;
-}
-.deep section {
-  margin-top: 18px;
-}
-.deep section p + p {
-  margin-top: 10px;
-}
-.deep h4 {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0 0 5px;
-  max-width: 72ch;
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--color-ink);
-  text-wrap: balance;
-}
-/* The section's stamp, in the Highlights' gold. A button when it seeks, plain
-   text on the Inbox page where there is no video. */
-.deep h4 .ts {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: none;
-  font-size: 12.5px;
-  font-weight: 400;
-  color: var(--color-kept);
-}
-.deep h4 button.ts {
-  cursor: pointer;
-}
-.deep h4 button.ts:hover {
-  text-decoration: underline;
 }
 
 /* Transcript search + cues */
@@ -4132,16 +3904,6 @@ textarea.cookiebox {
   background: var(--color-danger);
   box-shadow: 0 0 0 2px var(--color-bg);
 }
-/* In the Player action row the ⋮ sits among always-visible controls, so it
-   must be shown at rest (the row has no hover-reveal like the channel list).
-   Only the opacity is set here: the border and background it used to carry are
-   now the toolbar shell's job — see .playbar .kebab, which flattens it. */
-.playbar .kebab {
-  opacity: 1;
-}
-.playbar .kebab:hover {
-  background: var(--color-active);
-}
 
 /* ---- Confirm dialog (ConfirmDialog) ----
    A modal on a dimmed, blurred scrim — the peeq-token port of loom's
@@ -4205,11 +3967,7 @@ textarea.cookiebox {
    everywhere: quiet inherited colour at rest, accent on hover/focus. No
    underlines, no border-bottoms. Active-state markers (e.g. the current tab)
    are a separate concern and keep their own affordance. */
-/* .chan-link — a channel name that navigates — is a link variant, so it folds
-   into every rule here. That keeps its many call sites (video cards, the
-   player, the channels list, inbox) styled without each having to spell out
-   the `link` class. The card kicker adds single-line truncation on top (see
-   .card.video-card .by .chan-link). */
+/* .chan-link, a channel name that navigates, folds into every rule here. */
 .link,
 .chan-link {
   background: none;

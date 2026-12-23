@@ -47,14 +47,11 @@ describe("chapter grid", () => {
     expect(tocGridStyle(0)).toEqual({ "--toc-rows": 1 });
   });
 
-  it("is sized by every card that renders it", () => {
+  it("is sized by the card that renders it", () => {
     // The property has a fallback, so a call site that forgot the style would
-    // render a one-row grid rather than break — silent, and only visible on a
-    // real page. Both chapter cards are checked by name.
-    for (const f of ["./views/player/ContentsCard.tsx", "./views/Share.tsx"]) {
-      const src = read(f);
-      expect(`${f}: ${/toc toc-grid/.test(src)}`).toBe(`${f}: true`);
-      expect(`${f}: ${/style=\{tocGridStyle\(/.test(src)}`).toBe(`${f}: true`);
-    }
+    // render a one-row grid rather than break.
+    const src = read("./views/Share.tsx");
+    expect(src).toMatch(/toc toc-grid/);
+    expect(src).toMatch(/style=\{tocGridStyle\(/);
   });
 });

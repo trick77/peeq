@@ -1,7 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { DetailsCard } from "./DetailsCard";
+import { Details } from "./Details";
 import type { Video, VideoEmbeddings } from "../../api/types";
 
 function stats(overrides: Partial<VideoEmbeddings> = {}): VideoEmbeddings {
@@ -58,54 +57,11 @@ function baseVideo(overrides: Partial<Video> = {}): Video {
 }
 
 function open(video: Video, s: VideoEmbeddings | null = null) {
-  return render(
-    <DetailsCard video={video} stats={s} open onToggle={() => {}} />,
-  );
+  return render(<Details video={video} stats={s} />);
 }
 
-describe("DetailsCard", () => {
-  describe("collapsed", () => {
-    it("shows the label and a glance line, and none of the rows", () => {
-      render(
-        <DetailsCard
-          video={baseVideo()}
-          stats={stats()}
-          open={false}
-          onToggle={() => {}}
-        />,
-      );
-
-      expect(screen.getByText("Details")).toBeInTheDocument();
-      expect(screen.getByText("34:12 · 412 MB · 1080p")).toBeInTheDocument();
-      // The whole point of the redesign: nothing but the line at rest.
-      expect(screen.queryByText("Container")).not.toBeInTheDocument();
-      expect(screen.queryByText("Video ID")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Details/ })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-    });
-
-    // The control is visible and operable at rest — it never hides behind a
-    // hover, and it is a real button, so it is reachable by keyboard.
-    it("toggles when clicked", async () => {
-      const onToggle = vi.fn();
-      render(
-        <DetailsCard
-          video={baseVideo()}
-          stats={null}
-          open={false}
-          onToggle={onToggle}
-        />,
-      );
-
-      await userEvent.click(screen.getByRole("button", { name: /Details/ }));
-
-      expect(onToggle).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("expanded", () => {
+describe("Details", () => {
+  describe("groups", () => {
     it("reports the file as ffprobe measured it", () => {
       open(baseVideo());
 
@@ -116,6 +72,11 @@ describe("DetailsCard", () => {
       expect(screen.getByText("1080p H.264")).toBeInTheDocument();
       expect(screen.getByText("AAC")).toBeInTheDocument();
       expect(screen.getByText("English")).toBeInTheDocument();
+    });
+
+    it("says who wrote the chapters", () => {
+      open(baseVideo({ chapters: [{ ts: 0, title: "One", source: "mimo" }] }));
+      expect(screen.getByText("Written by the model")).toBeInTheDocument();
     });
 
     it("names every chunk kind and the model that wrote them", () => {

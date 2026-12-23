@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { Player } from "./Player";
 import type { Video } from "../api/types";
+import { stubWidth } from "../test/matchMedia";
 import { ApiError } from "../api/http";
 
 const mockVideo: Video = {
@@ -138,24 +139,6 @@ async function openMenu() {
   );
 }
 
-// This environment's global localStorage is node's experimental one, which is
-// not the browser object the Player talks to (it has no removeItem). A tiny map
-// stands in for it, reinstalled per test so one test's remembered Details
-// panel is not the next test's starting state. Same stand-in App.test.tsx uses.
-function stubStorage(seed?: string) {
-  const map = new Map<string, string>();
-  if (seed !== undefined) map.set("peeq.player.details", seed);
-  Object.defineProperty(window, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (k: string) => map.get(k) ?? null,
-      setItem: (k: string, v: string) => void map.set(k, v),
-      removeItem: (k: string) => void map.delete(k),
-    },
-  });
-  return map;
-}
-
 // The settings store is module state: reset it for every describe in this
 // file, not just the first.
 beforeEach(() => {
@@ -206,7 +189,8 @@ describe("Player", () => {
     vi.mocked(updateSettings).mockResolvedValue(makeSettings(false));
     vi.unstubAllGlobals();
     sessionStorage.clear();
-    stubStorage();
+    // Room for the outline beside the video.
+    stubWidth(1440);
   });
 
   describe("stage poster", () => {
@@ -1001,6 +985,68 @@ describe("Player", () => {
     expect(seekSpy).toHaveBeenCalledWith(108);
   });
 
+  describe("outline", () => {
+    const structured = (over: Partial<Video> = {}) =>
+      makeVideo({
+        summary_status: "done",
+        summary: "Prose.",
+        chapters: [
+          { ts: 0, title: "Crossing", source: "llm" },
+          { ts: 100, title: "Low water", source: "llm" },
+        ],
+        key_points: [{ ts: 120, text: "It stops the ferry." }],
+        ...over,
+      });
+
+    it("lights the chapter that is playing", async () => {
+      vi.mocked(getVideo).mockResolvedValue(
+        structured({ resume_position_seconds: 0 }),
+      );
+      render(<Player videoId="v1" onDeleted={() => {}} />);
+      const low = await screen.findByRole("button", { name: /Low water/ });
+      expect(low).not.toHaveAttribute("aria-current");
+      const vid = document.querySelector("video") as HTMLVideoElement;
+      vid.currentTime = 130;
+      fireEvent.timeUpdate(vid);
+      expect(low).toHaveAttribute("aria-current", "true");
+      expect(
+        screen.getByRole("button", { name: /Crossing/ }),
+      ).not.toHaveAttribute("aria-current");
+    });
+
+    it("is a tab where there is no room beside the video", async () => {
+      stubWidth(1000);
+      vi.mocked(getVideo).mockResolvedValue(structured());
+      render(<Player videoId="v1" onDeleted={() => {}} />);
+      const tab = await screen.findByRole("button", { name: "Outline" });
+      expect(screen.queryByText("It stops the ferry.")).toBeNull();
+      fireEvent.click(tab);
+      expect(
+        screen.getByRole("button", { name: /It stops the ferry/ }),
+      ).toBeInTheDocument();
+    });
+
+    // A button with no video to move could only do nothing.
+    it("is plain text once the file is gone", async () => {
+      vi.mocked(getVideo).mockResolvedValue(
+        structured({ status: "tombstoned", has_media: false }),
+      );
+      render(<Player videoId="v1" onDeleted={() => {}} />);
+      expect(await screen.findByText("Low water")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Low water/ })).toBeNull();
+    });
+  });
+
+  it("starts the next video on its summary", async () => {
+    vi.mocked(getVideo).mockImplementation(async (id) => makeVideo({ id }));
+    const { rerender } = render(<Player videoId="v1" onDeleted={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    expect(screen.getByText("Video ID")).toBeInTheDocument();
+    rerender(<Player videoId="v2" onDeleted={() => {}} />);
+    expect(await screen.findByText("Summarizing")).toBeInTheDocument();
+    expect(screen.queryByText("Video ID")).toBeNull();
+  });
+
   it("toggles the CC track mode between hidden and showing", async () => {
     // jsdom never populates HTMLMediaElement.textTracks from a <track> child,
     // so the mode flip is exercised against a stubbed TextTrackList.
@@ -1476,21 +1522,7 @@ describe("Player video host", () => {
   });
 });
 
-// setViewport pins the media query the Player asks in JS rather than hiding in
-// CSS, so a phone also skips the requests a desktop makes.
-function setViewport(mobile: boolean) {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn().mockImplementation((query: string) => ({
-      matches: mobile,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })),
-  );
-}
-
-// The Search index group is the Details panel's last, and the only part of it
+// The Search index group is the Details tab's last, and the only part of it
 // that costs a request.
 describe("Player search index group", () => {
   beforeEach(() => {
@@ -1499,17 +1531,14 @@ describe("Player search index group", () => {
     vi.mocked(getSettings).mockReset();
     vi.mocked(getSettings).mockResolvedValue(makeSettings(false));
     vi.mocked(getVideoEmbeddings).mockClear();
-    // Seeded open rather than clicked: the panel's remembered state is what
-    // this test runs against.
-    stubStorage("1");
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("shows what the index holds, once the panel is open", async () => {
-    setViewport(false);
+  it("shows what the index holds, once the tab is open", async () => {
     render(<Player videoId="v1" onDeleted={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
 
     expect(await screen.findByText("Search index")).toBeInTheDocument();
     expect(screen.getByText("Tokens embedded")).toBeInTheDocument();
