@@ -33,7 +33,7 @@ export const CATEGORIES: CategoryMeta[] = [
   { id: "music", label: "Music", color: "#dc6adc" },
   { id: "gaming", label: "Gaming", color: "#b06adc" },
   { id: "entertainment", label: "Entertainment", color: "#dc6a9c" },
-  { id: "uncategorized", label: "Uncategorized", color: "#6f6d66" },
+  { id: "uncategorized", label: "Uncategorized", color: "#918f87" },
 ];
 
 export const CATEGORY_BY_ID: Record<string, CategoryMeta> = Object.fromEntries(
