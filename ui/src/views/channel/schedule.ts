@@ -14,7 +14,7 @@ import { DOT } from "../../sep";
 //
 // Every string here says SCAN, never "check". One unit of work gets one name
 // across the whole app: the backend calls it a "channel scan"
-// (handleActivityUpcoming), Up next shows "Channel scan", and the channel
+// (handleActivityUpcoming), Activity shows "Channel scan", and the channel
 // header shows "Last channel scan". This module used to be the odd one out
 // with "Checked" / "Never checked" / "next check", which is the same species
 // of confusion as the single "Refreshed" stamp that hid the scan date — one

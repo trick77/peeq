@@ -104,7 +104,7 @@ export function useLiveQueue(enabled: boolean): LiveQueue {
   // "activity" SSE event. The Activity page loads its own history and merges
   // these in by id, so the single session SSE subscription stays here.
   const [liveActivity, setLiveActivity] = useState<ActivityEvent[]>([]);
-  // Bumped by every frame that can change what an Inbox card says or whether
+  // Bumped by every frame that can change what an Inbox row says or whether
   // it is there at all: a scan or retention (activity), a summary phase, the
   // caption fetcher or another tab's decision (inbox), and a reconnect. The
   // Inbox refetches on a change; the value itself means nothing.
@@ -371,7 +371,7 @@ export function useLiveQueue(enabled: boolean): LiveQueue {
       }
       if (evt.event === "summary") {
         const s = evt.data as SummaryEventData;
-        // Only a status change moves an Inbox card; the phase frames between
+        // Only a status change moves an Inbox row; the phase frames between
         // (map, reduce, embed) arrive seconds apart, past any debounce, and
         // each would refetch the whole Inbox for nothing.
         if (s.video_id && lastSummaryStatus.current[s.video_id] !== s.status) {

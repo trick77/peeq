@@ -191,7 +191,7 @@ export function ResultCards({
                 r.video.channel_name
               )}
               {/* When the video aired, in the same words and the same helper
-                  the Library card, the Inbox card and the Player's eyebrow use,
+                  the Library card, the Inbox and the Player's eyebrow use,
                   so a video reads identically wherever it appears. The date it
                   entered the archive is deliberately not here — see VideoCard,
                   which dropped it for the same reason. */}

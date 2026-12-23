@@ -1,9 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StrictMode } from "react";
+import { StrictMode, useState, type ComponentProps } from "react";
 import { Inbox } from "./Inbox";
-import type { PendingItem } from "../api/types";
+import { stubWidth } from "../test/matchMedia";
+import type { PendingItem, Video } from "../api/types";
 
 function baseItem(overrides: Partial<PendingItem> = {}): PendingItem {
   return {
@@ -30,111 +37,98 @@ const itemB = baseItem({
   channel_name: "Channel Two",
   title: "Second pending video",
 });
+const itemC = baseItem({ video_id: "v3", title: "Third pending video" });
+
+function detail(overrides: Partial<Video> = {}): Video {
+  return {
+    id: "v1",
+    title: "First pending video",
+    summary: "Read summary of v1.",
+    summary_status: "done",
+    has_subtitles: true,
+    key_points: [],
+    ...overrides,
+  } as Video;
+}
 
 vi.mock("../api/pending", () => ({
   listPending: vi.fn(),
   downloadPending: vi.fn(),
   ignorePending: vi.fn(),
+  retryCaptions: vi.fn(),
+}));
+vi.mock("../api/videos", async (actual) => ({
+  ...(await actual<typeof import("../api/videos")>()),
+  getVideo: vi.fn(),
 }));
 
-import { listPending, downloadPending, ignorePending } from "../api/pending";
+import {
+  downloadPending,
+  ignorePending,
+  listPending,
+  retryCaptions,
+} from "../api/pending";
+import { getVideo } from "../api/videos";
+
+beforeEach(() => {
+  stubWidth(1440);
+  vi.mocked(listPending).mockReset().mockResolvedValue([itemA, itemB, itemC]);
+  vi.mocked(downloadPending).mockReset().mockResolvedValue(undefined);
+  vi.mocked(ignorePending).mockReset().mockResolvedValue(undefined);
+  vi.mocked(retryCaptions).mockReset().mockResolvedValue(undefined);
+  vi.mocked(getVideo)
+    .mockReset()
+    .mockImplementation(async (id) =>
+      detail({ id, summary: `Read summary of ${id}.` }),
+    );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const list = () => screen.findByRole("region", { name: "New uploads" });
+const pane = () => screen.findByRole("region", { name: "Selected video" });
+const titles = () =>
+  Array.from(document.querySelectorAll(".ibtitle"), (e) => e.textContent);
+async function heading() {
+  return within(await pane()).getByRole("heading", { level: 1 }).textContent;
+}
 
 describe("Inbox", () => {
-  beforeEach(() => {
-    vi.mocked(listPending).mockReset();
-    vi.mocked(downloadPending).mockReset();
-    vi.mocked(ignorePending).mockReset();
-    vi.mocked(listPending).mockResolvedValue([itemA, itemB]);
-    vi.mocked(downloadPending).mockResolvedValue(undefined);
-    vi.mocked(ignorePending).mockResolvedValue(undefined);
-  });
-
-  it("lists pending items with the thumbnail proxied through the backend", async () => {
+  it("lists the uploads with posters proxied through the backend", async () => {
     render(<Inbox />);
-    expect(await screen.findByText("First pending video")).toBeInTheDocument();
-    expect(screen.getByText("Second pending video")).toBeInTheDocument();
-    const imgs = document.querySelectorAll(
-      "img",
-    ) as NodeListOf<HTMLImageElement>;
-    expect(imgs).toHaveLength(2);
-    // The card loads /api/pending/{id}/thumbnail, not the raw i.ytimg.com URL:
-    // peeq fetches and caches the poster server-side so the browser never talks
-    // to YouTube's CDN.
-    expect(Array.from(imgs).map((i) => i.getAttribute("src"))).toEqual(
-      expect.arrayContaining([
-        "/api/pending/v1/thumbnail",
-        "/api/pending/v2/thumbnail",
-      ]),
-    );
+    await list();
+    expect(titles()).toEqual([
+      "First pending video",
+      "Second pending video",
+      "Third pending video",
+    ]);
+    // Never the raw i.ytimg.com URL: the browser does not talk to YouTube.
+    expect(
+      Array.from(document.querySelectorAll("img"), (i) =>
+        i.getAttribute("src"),
+      ),
+    ).toEqual([
+      "/api/pending/v1/thumbnail",
+      "/api/pending/v2/thumbnail",
+      "/api/pending/v3/thumbnail",
+    ]);
   });
 
-  it("links the title to the video on YouTube, in a new tab", async () => {
+  it("says so when the inbox is empty", async () => {
+    vi.mocked(listPending).mockResolvedValue([]);
     render(<Inbox />);
-    const link = await screen.findByRole("link", {
-      name: "First pending video",
-    });
-    expect(link).toHaveAttribute("href", "https://youtube.com/watch?v=v1");
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(await screen.findByText("Inbox is empty")).toBeInTheDocument();
   });
 
-  it("clicking Download calls downloadPending and removes the row", async () => {
-    const user = userEvent.setup();
-    render(<Inbox />);
-    await screen.findByText("First pending video");
-    const row = screen
-      .getByText("First pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: /^download$/i }));
-    await waitFor(() => {
-      expect(downloadPending).toHaveBeenCalledWith("v1");
-    });
-    await waitFor(() => {
-      expect(screen.queryByText("First pending video")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Second pending video")).toBeInTheDocument();
+  it("reports a failed load instead of an empty inbox", async () => {
+    vi.mocked(listPending).mockRejectedValue(new Error("pending is down"));
+    const onCountChange = vi.fn();
+    render(<Inbox onCountChange={onCountChange} />);
+    expect(await screen.findByText("pending is down")).toBeInTheDocument();
+    expect(screen.queryByText("Inbox is empty")).toBeNull();
+    expect(onCountChange).toHaveBeenCalledWith(undefined);
   });
 
-  it("clicking Ignore calls ignorePending and removes the row", async () => {
-    const user = userEvent.setup();
-    render(<Inbox />);
-    await screen.findByText("Second pending video");
-    const row = screen
-      .getByText("Second pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: /ignore/i }));
-    await waitFor(() => {
-      expect(ignorePending).toHaveBeenCalledWith("v2");
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByText("Second pending video"),
-      ).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("First pending video")).toBeInTheDocument();
-  });
-
-  it("clicking a channel name opens its page", async () => {
-    const user = userEvent.setup();
-    const onOpenChannel = vi.fn();
-    render(<Inbox onOpenChannel={onOpenChannel} />);
-    await screen.findByText("First pending video");
-
-    const cardA = screen
-      .getByText("First pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(
-      within(cardA).getByRole("button", { name: "Channel One" }),
-    );
-
-    expect(onOpenChannel).toHaveBeenCalledWith("c1");
-  });
-
-  // The count used to be pushed from inside a setItems updater — a parent
-  // setState during this component's render, which React warns about and
-  // StrictMode runs twice. It is an effect on the length now, so every
-  // change is reported once, whatever React does with the updater.
-  it("reports each count change exactly once, even under StrictMode", async () => {
+  it("reports each count change once, even under StrictMode", async () => {
     const user = userEvent.setup();
     const onCountChange = vi.fn();
     render(
@@ -142,462 +136,398 @@ describe("Inbox", () => {
         <Inbox onCountChange={onCountChange} />
       </StrictMode>,
     );
-    await screen.findByText("Second pending video");
-    // StrictMode ran the mount effect twice, so the list was fetched twice…
+    await list();
     await waitFor(() => expect(listPending).toHaveBeenCalledTimes(2));
-    // …and the count was still reported once.
-    await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(3));
     expect(onCountChange).toHaveBeenCalledTimes(1);
     onCountChange.mockClear();
-    const row = screen
-      .getByText("Second pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: /ignore/i }));
-    await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(1));
+    await user.click(screen.getByRole("button", { name: /^Ignore/ }));
+    await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(2));
     expect(onCountChange).toHaveBeenCalledTimes(1);
   });
+});
 
-  // Removing a card reflows the grid under a cursor that never moved, and the
-  // browser then paints :hover on whatever control lands beneath it — the next
-  // card's Download comes up lit as if it were the one just pressed. The lock
-  // suppresses that paint; only a real pointer move lifts it, because a click
-  // without one is the accidental second download this guards against.
-  it("locks the grid's hover paint after Download, until the pointer moves", async () => {
-    const user = userEvent.setup();
-    render(<Inbox />);
-    await screen.findByText("First pending video");
-    const card = screen
-      .getByText("First pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(card).getByRole("button", { name: /download/i }));
-    const grid = document.querySelector(".inbox-grid") as HTMLElement;
-    await waitFor(() => {
-      expect(grid.classList.contains("is-hover-locked")).toBe(true);
-    });
-
-    await user.pointer({ target: grid, coords: { x: 10, y: 10 } });
-
-    await waitFor(() => {
-      expect(grid.classList.contains("is-hover-locked")).toBe(false);
-    });
-  });
-
-  it("shows the category and the primary subcategory, every label in the tooltip", async () => {
-    const sub = (id: string, label: string) => ({
-      id: `sports/${id}`,
-      label,
-      category: "sports",
-      category_label: "Sports & Fitness",
-    });
+describe("Inbox reading pane", () => {
+  it("shows what peeq read of the first video", async () => {
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({
+        summary: "One paragraph.\n\nAnother one.",
+        key_points: [{ ts: 75, text: "The hull is angled." }],
+        in_depth: "The long text.",
+      }),
+    );
     vi.mocked(listPending).mockResolvedValue([
       baseItem({
         category: "sports",
-        subcategories: [sub("cycling", "Cycling"), sub("racing", "Racing")],
+        subcategories: [
+          {
+            id: "sports/cycling",
+            label: "Cycling",
+            category: "sports",
+            category_label: "Sports & Fitness",
+          },
+        ],
       }),
     ]);
-    const { container } = render(<Inbox />);
-    expect(await screen.findByText("Sports · Cycling")).toBeInTheDocument();
-    const pill = container.querySelector(".inbox-cat");
-    expect(pill?.getAttribute("title")).toBe("Sports · Cycling, Racing");
-  });
-
-  it("shows an empty-state line when the inbox is empty", async () => {
-    vi.mocked(listPending).mockResolvedValue([]);
-    render(<Inbox />);
-    expect(await screen.findByText("Your inbox is empty.")).toBeInTheDocument();
-  });
-
-  it("reports a failed load instead of an empty inbox", async () => {
-    vi.mocked(listPending).mockRejectedValue(new Error("pending is down"));
-    render(<Inbox />);
-    expect(await screen.findByText("pending is down")).toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).toBeNull();
-    expect(screen.queryByText("Your inbox is empty.")).toBeNull();
-  });
-
-  it("filters the grid to a single channel via its chip", async () => {
+    const onOpenChannel = vi.fn();
     const user = userEvent.setup();
-    render(<Inbox />);
-    await screen.findByText("First pending video");
-
-    // Two channels → chips appear. Click Channel Two's chip.
-    await user.click(screen.getByRole("button", { name: /Channel Two/ }));
-
-    expect(screen.getByText("Second pending video")).toBeInTheDocument();
-    expect(screen.queryByText("First pending video")).not.toBeInTheDocument();
-  });
-
-  it("Download all queues every visible item one at a time", async () => {
-    const user = userEvent.setup();
-    render(<Inbox />);
-    await screen.findByText("First pending video");
-
-    await user.click(screen.getByRole("button", { name: /^download all$/i }));
-
-    await waitFor(() => {
-      expect(downloadPending).toHaveBeenCalledWith("v1");
-      expect(downloadPending).toHaveBeenCalledWith("v2");
-    });
-    await waitFor(() => {
-      expect(screen.queryByText("First pending video")).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Second pending video"),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  it("Download all confirms before a large batch", async () => {
-    const user = userEvent.setup();
-    const many = Array.from({ length: 12 }, (_, i) =>
-      baseItem({
-        video_id: `m${i}`,
-        title: `Bulk video ${i}`,
-        channel_id: "c1",
-        channel_name: "Channel One",
-      }),
+    render(<Inbox onOpenChannel={onOpenChannel} />);
+    const p = within(await pane());
+    expect(await p.findByText("Another one.")).toBeInTheDocument();
+    expect(p.getByText("The hull is angled.")).toBeInTheDocument();
+    expect(p.getByText("1:15")).toBeInTheDocument();
+    expect(p.getByText("Sports: Cycling")).toBeInTheDocument();
+    expect(p.getByRole("link", { name: "Watch on YouTube" })).toHaveAttribute(
+      "href",
+      "https://youtube.com/watch?v=v1",
     );
-    vi.mocked(listPending).mockResolvedValue(many);
-    render(<Inbox />);
-    await screen.findByText("Bulk video 0");
 
-    // First click only arms the confirm — nothing is downloaded yet.
-    await user.click(screen.getByRole("button", { name: /^download all$/i }));
-    expect(downloadPending).not.toHaveBeenCalled();
-    const confirm = await screen.findByRole("button", { name: /confirm/i });
+    expect(p.queryByText("The long text.")).toBeNull();
+    await user.click(p.getByRole("button", { name: "Read in depth" }));
+    expect(p.getByText("The long text.")).toBeInTheDocument();
 
-    // Second click runs it.
-    await user.click(confirm);
-    await waitFor(() => {
-      expect(downloadPending).toHaveBeenCalledTimes(12);
-    });
+    await user.click(p.getByRole("button", { name: "Channel One" }));
+    expect(onOpenChannel).toHaveBeenCalledWith("c1");
   });
 
-  it("fires onQueued after a Download so the queue can seed", async () => {
+  it("follows the selection, by click and by J and K", async () => {
+    const user = userEvent.setup();
+    render(<Inbox />);
+    await user.click(
+      within(await list()).getByRole("button", { name: /Second pending/ }),
+    );
+    expect(await heading()).toBe("Second pending video");
+    expect(await screen.findByText("Read summary of v2.")).toBeInTheDocument();
+    expect(screen.queryByText("Read summary of v1.")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(await heading()).toBe("Third pending video");
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(await heading()).toBe("Third pending video");
+    fireEvent.keyDown(document.body, { key: "k" });
+    expect(await heading()).toBe("Second pending video");
+  });
+
+  it("moves on to the next video after a decision", async () => {
     const user = userEvent.setup();
     const onQueued = vi.fn();
     render(<Inbox onQueued={onQueued} />);
-    await screen.findByText("First pending video");
-    const row = screen
-      .getByText("First pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: /^download$/i }));
-    await waitFor(() => expect(onQueued).toHaveBeenCalled());
+    await user.click(
+      within(await pane()).getByRole("button", { name: /^Download/ }),
+    );
+    expect(downloadPending).toHaveBeenCalledWith("v1");
+    await waitFor(async () =>
+      expect(await heading()).toBe("Second pending video"),
+    );
+    expect(titles()).not.toContain("First pending video");
+    expect(onQueued).toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: "j" });
+    fireEvent.keyDown(document.body, { key: "i" });
+    expect(ignorePending).toHaveBeenCalledWith("v3");
+    // The last one has nothing after it, so the one before it is next.
+    await waitFor(async () =>
+      expect(await heading()).toBe("Second pending video"),
+    );
   });
 
-  it("surfaces a failure from Download and keeps the row", async () => {
+  // A second press must not take the next video along unseen.
+  it("takes one decision at a time", async () => {
+    let done!: () => void;
+    vi.mocked(downloadPending).mockImplementation(
+      () => new Promise((r) => (done = () => r(undefined))),
+    );
+    render(<Inbox />);
+    const download = within(await pane()).getByRole("button", {
+      name: /^Download/,
+    });
+    fireEvent.keyDown(document.body, { key: "d" });
+    fireEvent.keyDown(document.body, { key: "d" });
+    fireEvent.keyDown(document.body, { key: "d", repeat: true });
+    expect(downloadPending).toHaveBeenCalledTimes(1);
+    done();
+    await waitFor(() => expect(download).toBeEnabled());
+    // The second click of a double-click.
+    fireEvent.click(download, { detail: 2 });
+    expect(downloadPending).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the keys to a field someone types in", async () => {
+    const user = userEvent.setup();
+    render(<Inbox onSearchChange={() => {}} />);
+    await list();
+    fireEvent.keyDown(document.body, { key: "/" });
+    const field = screen.getByRole("searchbox");
+    expect(field).toHaveFocus();
+    await user.type(field, "did");
+    expect(downloadPending).not.toHaveBeenCalled();
+    expect(ignorePending).not.toHaveBeenCalled();
+  });
+
+  it("keeps a video whose download failed, and says why", async () => {
     const user = userEvent.setup();
     vi.mocked(downloadPending).mockRejectedValue(new Error("disk is full"));
     render(<Inbox />);
-    await screen.findByText("First pending video");
-    const row = screen
-      .getByText("First pending video")
-      .closest(".card") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: /^download$/i }));
-
+    await user.click(
+      within(await pane()).getByRole("button", { name: /^Download/ }),
+    );
     expect(await screen.findByText("disk is full")).toBeInTheDocument();
-    // The row stays put — a failed download is still a decision to make.
-    expect(screen.getByText("First pending video")).toBeInTheDocument();
+    expect(await heading()).toBe("First pending video");
   });
 
-  it("omits the date rather than showing discovered_at when unpublished", async () => {
-    const daysAgoISO = (n: number) =>
-      new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
-    vi.mocked(listPending).mockResolvedValue([
-      baseItem({ published_at: undefined, discovered_at: daysAgoISO(23) }),
-    ]);
-    render(<Inbox />);
-    await screen.findByText("First pending video");
-    const by = document.querySelector(".card .by") as HTMLElement;
-    expect(by.textContent).toContain("Channel One");
-    // The item was discovered 23 days ago, but a discovery date must NOT be
-    // rendered as a publish date — the whole reason the fields stay apart.
-    expect(by.textContent).not.toContain("ago");
-    expect(by.querySelector(".dot")).not.toBeInTheDocument();
+  it("shows a summary that finishes while its video is selected", async () => {
+    const reading = baseItem({ summary_status: "running" });
+    vi.mocked(listPending).mockResolvedValue([reading]);
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({ summary: "", summary_status: "running" }),
+    );
+    const { rerender } = render(<Inbox liveTick={0} />);
+    expect(
+      await screen.findByText("Summarizing this video."),
+    ).toBeInTheDocument();
+    vi.mocked(listPending).mockResolvedValue([baseItem()]);
+    vi.mocked(getVideo).mockResolvedValue(detail({ summary: "Now written." }));
+    rerender(<Inbox liveTick={1} />);
+    expect(await screen.findByText("Now written.")).toBeInTheDocument();
   });
 
-  describe("sort", () => {
-    const older = baseItem({
-      video_id: "v3",
-      title: "Older video",
-      duration_seconds: 10,
-      published_at: "2026-07-01",
-    });
-    const newer = baseItem({
-      video_id: "v4",
-      title: "Anewer video",
-      duration_seconds: 9000,
-      published_at: "2026-07-23",
-    });
-
-    function titles(): string[] {
-      return Array.from(document.querySelectorAll(".card h3")).map(
-        (h) => h.textContent ?? "",
-      );
-    }
-
-    // Nothing in the inbox has been downloaded, so the ONLY date these items
-    // have is when they aired. The default must be air date, newest first.
-    it("defaults to newest air date first", async () => {
-      vi.mocked(listPending).mockResolvedValue([older, newer]);
+  // Until the caption fetcher reaches a video it has no row, and asking for it
+  // is a 404.
+  it.each([
+    [true, /Waiting for YouTube/],
+    [false, /does not summarize this channel/],
+  ])(
+    "asks for no page of an unread video (auto_summary %s)",
+    async (auto_summary, want) => {
+      vi.mocked(listPending).mockResolvedValue([
+        baseItem({ summary_status: "", auto_summary }),
+      ]);
       render(<Inbox />);
-      await screen.findByText("Older video");
-      expect(titles()).toEqual(["Anewer video", "Older video"]);
-      expect((screen.getByLabelText("Sort") as HTMLSelectElement).value).toBe(
-        "newest",
-      );
-    });
+      expect(within(await pane()).getByText(want)).toBeInTheDocument();
+      expect(getVideo).not.toHaveBeenCalled();
+    },
+  );
 
-    it("reorders the grid when a different order is picked", async () => {
-      const user = userEvent.setup();
-      vi.mocked(listPending).mockResolvedValue([older, newer]);
-      render(<Inbox />);
-      await screen.findByText("Older video");
-
-      await user.selectOptions(screen.getByLabelText("Sort"), "oldest");
-      expect(titles()).toEqual(["Older video", "Anewer video"]);
-
-      await user.selectOptions(screen.getByLabelText("Sort"), "longest");
-      expect(titles()).toEqual(["Anewer video", "Older video"]);
-    });
-  });
-
-  it("narrows the grid by the search", async () => {
-    render(<Inbox search="second" />);
-    expect(await screen.findByText("Second pending video")).toBeInTheDocument();
-    expect(screen.queryByText("First pending video")).toBeNull();
-  });
-
-  describe("live refresh", () => {
-    it("refetches when liveTick moves and shows the new item", async () => {
-      const { rerender } = render(<Inbox liveTick={0} />);
-      await screen.findByText("Second pending video");
-      const itemC = baseItem({ video_id: "v3", title: "Freshly scanned" });
-      vi.mocked(listPending).mockResolvedValue([itemA, itemB, itemC]);
-
-      rerender(<Inbox liveTick={1} />);
-
-      expect(await screen.findByText("Freshly scanned")).toBeInTheDocument();
-      expect(listPending).toHaveBeenCalledTimes(2);
-    });
-
-    // A list fetched before a click must not resurrect the card the click
-    // just removed: the stale answer is thrown away and asked again.
-    it("a refetch that started before an Ignore does not bring the card back", async () => {
-      const user = userEvent.setup();
-      const { rerender } = render(<Inbox liveTick={0} />);
-      await screen.findByText("Second pending video");
-
-      let answer!: (list: PendingItem[]) => void;
-      vi.mocked(listPending).mockImplementationOnce(
-        () => new Promise((r) => (answer = r)),
-      );
-      rerender(<Inbox liveTick={1} />);
-      await waitFor(() => expect(listPending).toHaveBeenCalledTimes(2));
-
-      const card = screen
-        .getByText("First pending video")
-        .closest(".card") as HTMLElement;
-      await user.click(within(card).getByRole("button", { name: "Ignore" }));
-      await waitFor(() =>
-        expect(screen.queryByText("First pending video")).toBeNull(),
-      );
-
-      vi.mocked(listPending).mockResolvedValue([itemB]);
-      answer([itemA, itemB]);
-
-      await waitFor(() => expect(listPending).toHaveBeenCalledTimes(3));
-      expect(screen.queryByText("First pending video")).toBeNull();
-    });
-  });
-});
-
-// The summary marker and the card's click target — the two things the Inbox
-// gained when peeq started reading videos before you decide on them.
-describe("Inbox summaries", () => {
-  beforeEach(() => {
-    vi.mocked(listPending).mockReset();
-    vi.mocked(downloadPending).mockReset();
-    vi.mocked(ignorePending).mockReset();
-    vi.mocked(downloadPending).mockResolvedValue(undefined);
-    vi.mocked(ignorePending).mockResolvedValue(undefined);
-  });
-
-  // Three states, and the third is why the API sends two fields. An empty
-  // summary_status means "not reached yet" on an opted-in channel and "never
-  // will be" on an opted-out one; only the second should be silent.
-  it("marks a read video, a pending one, and stays silent otherwise", async () => {
+  it("retries captions the fetcher gave up on", async () => {
     vi.mocked(listPending).mockResolvedValue([
-      baseItem({ video_id: "done", title: "Read already" }),
-      baseItem({
-        video_id: "wait",
-        title: "Still reading",
-        summary_status: "",
-        auto_summary: true,
-      }),
-      baseItem({
-        video_id: "busy",
-        title: "Being read now",
-        summary_status: "pending",
-        auto_summary: true,
-        has_subtitles: true,
-      }),
-      baseItem({
-        video_id: "off",
-        title: "Channel opted out",
-        summary_status: "",
-        auto_summary: false,
-      }),
+      baseItem({ summary_status: "no_transcript", has_subtitles: false }),
     ]);
-    render(<Inbox onOpen={vi.fn()} />);
-
-    const card = async (title: string) =>
-      (await screen.findByText(title)).closest(".card") as HTMLElement;
-
-    expect(
-      within(await card("Read already")).getByRole("button", {
-        name: "Read summary",
-      }),
-    ).toBeTruthy();
-    expect(
-      within(await card("Still reading")).getByText("Waiting for captions"),
-    ).toBeTruthy();
-    expect(
-      within(await card("Being read now")).getByText("Summarizing…"),
-    ).toBeTruthy();
-    expect(
-      within(await card("Channel opted out")).queryByText(/summary/i),
-    ).toBeNull();
-    expect(
-      within(await card("Channel opted out")).queryByText(
-        "Waiting for captions",
-      ),
-    ).toBeNull();
-  });
-
-  // A no_transcript video with no captions is one the fetcher gave up on. It
-  // used to draw nothing and go inert, which made a failed fetch look like a
-  // card nobody had read, permanently — nothing retries a settled video. Now
-  // it says so and opens, because the page carries the reason and the retry.
-  it("marks and opens a video whose captions never arrived", async () => {
-    vi.mocked(listPending).mockResolvedValue([
-      baseItem({
-        video_id: "silent",
-        title: "No captions ever",
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({
+        summary: "",
         summary_status: "no_transcript",
         has_subtitles: false,
+        caption_error: "HTTP Error 429",
       }),
-    ]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-
-    const card = (await screen.findByText("No captions ever")).closest(
-      "article",
-    ) as HTMLElement;
-    expect(card.className).not.toContain("is-inert");
-    await userEvent.click(
-      within(card).getByRole("button", { name: /No captions/ }),
     );
-
-    expect(onOpen).toHaveBeenCalledWith("silent");
+    const user = userEvent.setup();
+    render(<Inbox />);
+    expect(await screen.findByText("HTTP Error 429")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryCaptions).toHaveBeenCalledWith("v1");
+    // The list still says "No captions" until it is asked again.
+    await waitFor(() => expect(listPending).toHaveBeenCalledTimes(2));
   });
 
-  // Once nothing will retry it, silence is the wrong answer: the marker leads
-  // to the Player, because that is where Reprocess lives.
-  it("marks a summary that gave up and opens the player", async () => {
+  it("points a summary that gave up at its retry", async () => {
     vi.mocked(listPending).mockResolvedValue([
-      baseItem({
-        video_id: "bad",
-        title: "Failed",
-        summary_status: "error",
-        summary_gave_up: true,
-      }),
+      baseItem({ summary_status: "error", summary_gave_up: true }),
     ]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Summary failed/ }),
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({ summary: "", summary_status: "error" }),
     );
-
-    expect(onOpen).toHaveBeenCalledWith("bad");
+    render(<Inbox />);
+    expect(
+      await screen.findByText(/retry it under Activity/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Summary failed")).toBeInTheDocument();
   });
 
-  it("opens the summary from the marker", async () => {
-    vi.mocked(listPending).mockResolvedValue([itemA]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-    await screen.findByText("First pending video");
-
-    await userEvent.click(screen.getByRole("button", { name: "Read summary" }));
-
-    expect(onOpen).toHaveBeenCalledWith("v1");
-    // Once, not twice: the card's own click handler has to stand down for a
-    // press that lands on a button inside it.
-    expect(onOpen).toHaveBeenCalledTimes(1);
-  });
-
-  // A video the caption fetcher has not reached has no videos row, so its page
-  // would 404. That is the common case on a fresh inbox, not an edge — and the
-  // card must not offer a pointer to it either.
-  it("does not open a video peeq has not read yet", async () => {
+  it("omits the date rather than showing when it was discovered", async () => {
     vi.mocked(listPending).mockResolvedValue([
-      baseItem({ video_id: "unread", summary_status: "", auto_summary: true }),
+      baseItem({ published_at: undefined }),
     ]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-
-    const title = await screen.findByText("First pending video");
-    const card = title.closest(".card") as HTMLElement;
-    await userEvent.click(card.querySelector(".thumb") as HTMLElement);
-
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(card.className).toContain("is-inert");
-  });
-
-  it("opens the video when the card is clicked", async () => {
-    vi.mocked(listPending).mockResolvedValue([itemA]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-
-    const title = await screen.findByText("First pending video");
-    const poster = (title.closest("article") as HTMLElement).querySelector(
-      ".thumb",
-    ) as HTMLElement;
-    await userEvent.click(poster);
-
-    expect(onOpen).toHaveBeenCalledWith("v1");
-  });
-
-  // The guard that makes a whole-card click target safe. Without it, pressing
-  // Ignore would also navigate to the page of the video you just dismissed.
-  it("leaves the action bar its own clicks", async () => {
-    vi.mocked(listPending).mockResolvedValue([itemA]);
-    const onOpen = vi.fn();
-    render(<Inbox onOpen={onOpen} />);
-    await screen.findByText("First pending video");
-
-    await userEvent.click(screen.getByRole("button", { name: /Ignore/ }));
-
-    expect(ignorePending).toHaveBeenCalledWith("v1");
-    expect(onOpen).not.toHaveBeenCalled();
+    render(<Inbox />);
+    expect((await pane()).querySelector(".ibsub")?.textContent).not.toContain(
+      "ago",
+    );
   });
 });
 
-// The Inbox owns the on-screen order — search, channel chip and sort all shape
-// it — so it is the only thing that can tell a video's page where it sits.
-describe("Inbox order reporting", () => {
-  beforeEach(() => {
-    vi.mocked(listPending).mockReset();
-    vi.mocked(listPending).mockResolvedValue([itemA, itemB]);
+describe("Inbox list tools", () => {
+  // The search text lives in App.
+  function Host(props: ComponentProps<typeof Inbox>) {
+    const [search, setSearch] = useState("");
+    return <Inbox {...props} search={search} onSearchChange={setSearch} />;
+  }
+
+  it("narrows to one channel, and lets go once it is empty", async () => {
+    const user = userEvent.setup();
+    render(<Inbox />);
+    await list();
+    await user.selectOptions(
+      screen.getByLabelText("Channel"),
+      "Channel Two (1)",
+    );
+    expect(titles()).toEqual(["Second pending video"]);
+    await user.click(screen.getByRole("button", { name: /^Ignore/ }));
+    await waitFor(() =>
+      expect(titles()).toEqual(["First pending video", "Third pending video"]),
+    );
+    expect(screen.getByLabelText("Channel")).toHaveValue("all");
   });
 
-  // A page that re-derived the order from the API would say "2 of 14" while the
-  // grid behind it showed one result. Searching has to narrow it here too.
-  it("reports only what a search leaves visible", async () => {
+  it("searches, reports the order, and clears on close", async () => {
+    const user = userEvent.setup();
     const onOrderChange = vi.fn();
-    render(<Inbox onOrderChange={onOrderChange} search="Second" />);
+    render(<Host onOrderChange={onOrderChange} />);
+    await list();
+    const toggle = screen.getByRole("button", { name: "Search and sort" });
+    await user.click(toggle);
+    await user.type(screen.getByRole("searchbox"), "second");
+    expect(titles()).toEqual(["Second pending video"]);
+    // The reading page steps through exactly what is on screen here.
+    expect(onOrderChange).toHaveBeenLastCalledWith(["v2"]);
+    await user.type(screen.getByRole("searchbox"), "zzz");
+    expect(screen.getByText(/matches “secondzzz”/)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(titles()).toHaveLength(3);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
 
-    await screen.findByText("Second pending video");
-    await waitFor(() => expect(onOrderChange).toHaveBeenCalledWith(["v2"]));
+  it("shows the search that is narrowing the list from an earlier visit", async () => {
+    render(<Inbox search="second" />);
+    await list();
+    expect(screen.getByRole("searchbox")).toHaveValue("second");
+  });
+
+  it("opens on the newest air date and sorts otherwise on request", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({
+        video_id: "a",
+        title: "Older",
+        duration_seconds: 9000,
+        published_at: "2026-07-01",
+      }),
+      baseItem({ video_id: "b", title: "Newer", published_at: "2026-07-23" }),
+    ]);
+    render(<Inbox />);
+    await list();
+    expect(titles()).toEqual(["Newer", "Older"]);
+    await user.click(screen.getByRole("button", { name: "Search and sort" }));
+    await user.selectOptions(screen.getByLabelText("Sort"), "longest");
+    expect(titles()).toEqual(["Older", "Newer"]);
+  });
+
+  it("downloads all that is on screen, one at a time", async () => {
+    const user = userEvent.setup();
+    render(<Inbox search="pending video" />);
+    await list();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    expect(await screen.findByText("Inbox is empty")).toBeInTheDocument();
+    expect(vi.mocked(downloadPending).mock.calls.map((c) => c[0])).toEqual([
+      "v1",
+      "v2",
+      "v3",
+    ]);
+  });
+
+  it("asks before a large batch", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listPending).mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) =>
+        baseItem({ video_id: `m${i}`, title: `Bulk ${i}` }),
+      ),
+    );
+    render(<Inbox />);
+    await list();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    expect(downloadPending).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: "Confirm 12 downloads" }),
+    );
+    await waitFor(() => expect(downloadPending).toHaveBeenCalledTimes(12));
+  });
+});
+
+describe("Inbox live refresh", () => {
+  it("refetches when liveTick moves", async () => {
+    const { rerender } = render(<Inbox liveTick={0} />);
+    await list();
+    vi.mocked(listPending).mockResolvedValue([
+      itemA,
+      baseItem({ video_id: "v9", title: "Freshly scanned" }),
+    ]);
+    rerender(<Inbox liveTick={1} />);
+    expect(await screen.findByText("Freshly scanned")).toBeInTheDocument();
+    expect(listPending).toHaveBeenCalledTimes(2);
+  });
+
+  // A list fetched before a decision must not bring back what it removed: the
+  // stale answer is thrown away and asked for again.
+  it("ignores a list that is older than a decision", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Inbox liveTick={0} />);
+    await list();
+    let answer!: (list: PendingItem[]) => void;
+    vi.mocked(listPending).mockImplementationOnce(
+      () => new Promise((r) => (answer = r)),
+    );
+    rerender(<Inbox liveTick={1} />);
+    await waitFor(() => expect(listPending).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: /^Ignore/ }));
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    vi.mocked(listPending).mockResolvedValue([itemB, itemC]);
+    answer([itemA, itemB, itemC]);
+    await waitFor(() => expect(listPending).toHaveBeenCalledTimes(3));
+    expect(titles()).not.toContain("First pending video");
+  });
+});
+
+// A phone, or a window too narrow for two panes.
+describe("Inbox without room for the pane", () => {
+  beforeEach(() => stubWidth(390));
+  const row = async (title: string) =>
+    (await screen.findByText(title)).closest("li") as HTMLElement;
+
+  it("opens the reading page and decides in the row", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    render(<Inbox onOpen={onOpen} />);
+    const second = await row("Second pending video");
+    expect(screen.queryByRole("region", { name: "Selected video" })).toBeNull();
+    await user.click(within(second).getByRole("button", { name: /Second/ }));
+    expect(onOpen).toHaveBeenCalledWith("v2");
+    await user.click(within(second).getByRole("button", { name: "Ignore" }));
+    expect(ignorePending).toHaveBeenCalledWith("v2");
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+  });
+
+  it("leads a video peeq has not read to YouTube", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "" }),
+    ]);
+    render(<Inbox />);
+    const link = within(await row("First pending video")).getByRole("link");
+    expect(link).toHaveAttribute("href", "https://youtube.com/watch?v=v1");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveTextContent("Waiting for captions");
+  });
+
+  // The next row slides under a pointer that has not moved, and would be
+  // painted as if its Download were the one just pressed.
+  it("holds the hover paint until the pointer moves", async () => {
+    const user = userEvent.setup();
+    render(<Inbox />);
+    await user.click(
+      within(await row("First pending video")).getByRole("button", {
+        name: "Download",
+      }),
+    );
+    const ul = document.querySelector(".iblist ul") as HTMLElement;
+    await waitFor(() => expect(ul).toHaveClass("is-hover-locked"));
+    fireEvent.pointerMove(ul);
+    expect(ul).not.toHaveClass("is-hover-locked");
   });
 });

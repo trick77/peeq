@@ -14,7 +14,7 @@ import { Icon } from "../icons";
 // for the chevrons and the edge fades (see .pillstrip in index.css).
 //
 // It wraps both kinds of pill row: a page's status `.chips` row and the
-// category/channel `.catchips` row beneath it. Neither may wrap to a second
+// category/channel row beneath it. Neither may wrap to a second
 // line on a phone — the wrap is what pushed the grid down half a screen.
 //
 // `lead` is for a row that is the page's FIRST chip row rather than a

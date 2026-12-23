@@ -79,8 +79,8 @@ function ScanStamp({ at }: { at?: string }) {
 //
 // The wording is the backend's own — "channel scan" and "metadata refresh" are
 // the phrases handleActivityUpcoming attaches to these two units of work, so a
-// row queued in Up next and the stamp here name the same thing. "Last " is the
-// one addition: Up next lists the next occurrence, this reports the previous.
+// row queued in Activity and the stamp here name the same thing. "Last " is the
+// one addition: Activity lists the next occurrence, this reports the previous.
 export function ChannelState({ detail }: { detail: ChannelDetail }) {
   if (detail.gone) {
     return (

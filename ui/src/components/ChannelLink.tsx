@@ -2,7 +2,7 @@
 // somewhere to go, plain text when there is not.
 //
 // The same pair had been written out at four call sites — the library/archive
-// card, the Inbox card, the Player's MetaHeader and the summary page an
+// card, the Inbox, the Player's MetaHeader and the summary page an
 // unfetched video opens to — and they drifted: the summary page's copy was
 // still a bare span long after the other three learned to navigate. One
 // component is what keeps that from happening again.

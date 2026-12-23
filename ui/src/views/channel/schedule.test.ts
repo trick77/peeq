@@ -44,7 +44,7 @@ function detail(overrides: Partial<ChannelDetail> = {}): ChannelDetail {
   };
 }
 
-// One unit of work, one name. The backend calls it a "channel scan", Up next
+// One unit of work, one name. The backend calls it a "channel scan", Activity
 // shows "Channel scan" and the channel header shows "Last channel scan"; this
 // module used to be the odd one out with "Checked" / "Never checked" / "next
 // check" / "Check now", so the same event wore two names depending on which

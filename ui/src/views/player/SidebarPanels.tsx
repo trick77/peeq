@@ -62,7 +62,7 @@ function SummaryCardImpl({
         {video.summary_status === "no_transcript" && (
           <p className="placeholder">No speech in this video.</p>
         )}
-        {/* No has_subtitles split here, unlike the Inbox card and
+        {/* No has_subtitles split here, unlike the Inbox and
             UnfetchedVideo. This panel is only reached for a video that is NOT
             'new' (Player routes those to UnfetchedVideo), and every such video
             has a summary job: the download worker enqueues one on every
