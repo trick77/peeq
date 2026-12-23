@@ -31,7 +31,9 @@
   --color-ink: #faf9f5;
   --color-ink-dim: #e4e1d8;
   --color-muted: #9c9a92;
-  --color-faint: #6f6d66;
+  /* Faint text still has to be read: 5.1:1 on bg, where #6f6d66 was 3.2:1.
+     Same value in ../rongo and ../loom. */
+  --color-faint: #918f87;
   /* The rail's own colors, ../loom's sidebar values (same names as gallery,
      scener and rongo): section titles, entry text, entry hover, selected entry. */
   --color-rail-label: #97958c;
@@ -40,8 +42,10 @@
   --color-rail-sel: #10100f;
   --color-accent: #c6613f;
   --color-accent-strong: #d97757;
-  /* accent roles: fill = active/primary, strong = interactive text. */
-  --color-accent-fill: #c25f34;
+  /* accent roles: fill = active/primary, strong = interactive text. The fill
+     carries ink at 4.8:1 (#c25f34: 4.0:1); the logo keeps #c25f34, the
+     icon's own colour. */
+  --color-accent-fill: #b1532b;
   --color-accent-dim: #5a3527;
   --color-online: #5aa06a;
   --color-danger: #c14638;
@@ -6642,11 +6646,7 @@ details.tomb-sect[open] > summary svg {
   display: grid;
   place-items: center;
   border-radius: 7px;
-  background: linear-gradient(
-    145deg,
-    var(--color-accent-strong),
-    var(--color-accent-fill)
-  );
+  background: linear-gradient(145deg, var(--color-accent-strong), #c25f34);
   box-shadow: 0 6px 16px -6px var(--glow-accent);
   color: var(--color-bg);
 }
@@ -7317,7 +7317,7 @@ details.tomb-sect[open] > summary svg {
   stop-color: var(--color-accent-strong);
 }
 .signin-logo .s1 {
-  stop-color: var(--color-accent-fill);
+  stop-color: #c25f34;
 }
 /* The rail's wordmark recipe, scaled: same serif, same weight 500, same literal
    #f4f0e8 (see .rail-brand b for why that colour is written out rather than
