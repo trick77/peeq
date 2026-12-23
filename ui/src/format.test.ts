@@ -11,6 +11,7 @@ import {
   languageLabel,
   resolutionLabel,
   shortWatchLink,
+  timeLeft,
   videoLabel,
   watchURL,
   parseSqlUTC,
@@ -29,6 +30,17 @@ describe("formatYtdlpVersion", () => {
     ["2026.13.40", "2026.13.40"],
   ])("%s → %s", (input, want) => {
     expect(formatYtdlpVersion(input)).toBe(want);
+  });
+});
+
+describe("timeLeft", () => {
+  it.each([
+    [10, "1 min"],
+    [754, "13 min"],
+    [3590, "1 h"],
+    [3900, "1 h 5 min"],
+  ])("%d s → %s", (input, want) => {
+    expect(timeLeft(input)).toBe(want);
   });
 });
 

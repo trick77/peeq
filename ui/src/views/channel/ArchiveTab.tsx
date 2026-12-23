@@ -113,6 +113,7 @@ export function ArchiveTab({
               key={v.id}
               video={v}
               retentionDays={retentionDays}
+              dimWatched
               onOpen={openVideo}
               onToggleFavorite={toggleFavorite}
               onToggleWatched={toggleWatched}

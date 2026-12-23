@@ -748,7 +748,7 @@ button.srow:not(:disabled):hover {
    fetch is actually outstanding. The Library card takes no dot: its title is a
    -webkit-box, which would give the pseudo-element a line of its own. */
 .act-subject.placeholder,
-.card h3.placeholder .title-btn {
+.vcard h3.placeholder .title-btn {
   color: var(--color-faint);
 }
 .act-subject.pending::after {
@@ -1270,6 +1270,19 @@ body:has(.nowdock) {
     flex: 0 0 100%;
     gap: 18px;
   }
+  /* Narrow enough to share a line with the select beside it. */
+  .toolrow .searchfield {
+    flex-basis: 150px;
+    min-width: 0;
+  }
+}
+/* The selects take the width of their choice, not of the row, and state a
+   default nobody chose: muted, like the search box's placeholder. */
+.toolrow select {
+  flex: none;
+  width: auto;
+  max-width: 190px;
+  color: var(--color-muted);
 }
 
 /* listbar — the search + sort row shared by the Library, the Channels list and
@@ -1375,15 +1388,16 @@ body:has(.nowdock) {
      already on screen: the sort dropdown goes, everywhere it appears, and each
      list keeps its default order. display:none rather than a JS breakpoint, so
      it leaves the layout, the tab order and the a11y tree together. The class
-     is what is targeted, not `.listbar select` — the Archive tab has a Category
-     select in the same row that does narrow the list, and that one stays.
+     is what is targeted, not every select — a Category select in the same row
+     does narrow the list, and that one stays.
 
      620px is deliberately below every iPad width — 768 portrait on the small
      one, 810/834 on the Air and Pro, 1024+ landscape — so a tablet keeps the
      sort control at full width. Only a phone, or a split view already narrower
      than a phone, loses it. Nothing keys this off `pointer: coarse`, which
      would take the iPad with it. */
-  .listbar .sortsel {
+  .listbar .sortsel,
+  .toolrow .sortsel {
     display: none;
   }
 }
@@ -1423,7 +1437,7 @@ body:has(.nowdock) {
 .grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 22px 20px;
+  gap: 32px 20px;
 }
 @container gridwrap (max-width: 939px) {
   .grid {
@@ -1434,6 +1448,155 @@ body:has(.nowdock) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ── VideoCard: a clean poster, and everything the card can do beneath it. ── */
+.vcard {
+  min-width: 0;
+  cursor: pointer;
+}
+.vcard.seen .thumb .fill {
+  opacity: 0.45;
+}
+.vc-under {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  margin-top: 10px;
+}
+.vcard h3,
+.conttitle {
+  margin: 0;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--color-ink);
+}
+.vcard h3 .title-btn,
+.conttitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-align: left;
+}
+.vcard h3 .title-btn {
+  color: inherit;
+  cursor: pointer;
+}
+.vcard h3 .title-btn:hover {
+  color: var(--color-accent-strong);
+}
+/* One line: the channel name gives way, the date never does. */
+.vc-meta {
+  display: flex;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.vc-meta .chan-link,
+.vc-meta .chan-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vc-meta .when {
+  flex: none;
+  white-space: pre;
+}
+.vc-life {
+  font-size: var(--text-label);
+  color: var(--color-faint);
+}
+.vc-life.err {
+  color: var(--color-danger-text);
+}
+/* Pulled out by the buttons' own padding, so the icons line up with the
+   poster's edge and the title's first line. */
+.vc-acts {
+  display: flex;
+  align-self: start;
+  margin: -7px -9px 0 0;
+}
+.vc-acts button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-ui-sm);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.vc-acts button:hover {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.vc-acts button.on {
+  color: var(--color-kept);
+}
+@media (pointer: coarse) {
+  .vc-acts {
+    margin: -11px -13px 0 0;
+  }
+  .vc-acts button {
+    width: 44px;
+    height: 44px;
+  }
+}
+.vc-again {
+  margin-top: 8px;
+}
+
+/* Started and not finished, above the unwatched videos. */
+.cont {
+  margin-bottom: 32px;
+}
+.contgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+.contcard {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 10px;
+  border-radius: var(--radius-ui-lg);
+  background: var(--color-panel);
+  text-align: left;
+  cursor: pointer;
+}
+.contcard:hover {
+  background: var(--color-active);
+}
+.contcard .thumb,
+.contleft {
+  display: block;
+}
+.contleft {
+  margin-top: 4px;
+  font-size: var(--text-label);
+  color: var(--color-accent-strong);
+}
+.cont > .ui-btn {
+  margin-top: 8px;
+}
+@container gridwrap (max-width: 619px) {
+  .contgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contcard {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+/* An empty list, in the place its rows would take. */
+.none {
+  padding: 24px 0;
+  color: var(--color-muted);
 }
 
 .card {
