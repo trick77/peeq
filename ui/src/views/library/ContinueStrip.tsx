@@ -4,9 +4,13 @@ import { Button } from "../../ui";
 import { timeLeft, videoLabel } from "../../format";
 import type { LibraryVideo } from "../../api/types";
 
-// Two rows of two. A library where many videos were started must not push the
-// unwatched ones off the first screen.
-const FOLDED = 4;
+// Folded, the strip is one row: a library where many videos were started must
+// not push the unwatched ones off the first screen. How many a row holds is the
+// stylesheet's to know (.contgrid.folded), so this renders one more than the
+// widest row, which is also how it tells whether anything is folded away.
+const FOLDED = 6;
+// The narrowest row. Up to here nothing is ever folded.
+const NARROWEST = 2;
 
 // ContinueStrip holds the videos that were started and not finished, above the
 // unwatched ones: the likeliest thing to open next.
@@ -23,7 +27,7 @@ export function ContinueStrip({
 
   return (
     <section aria-label="Continue watching" className="cont">
-      <div className="contgrid">
+      <div className={`grid contgrid${all ? "" : " folded"}`}>
         {shown.map((v) => {
           const duration = v.duration_seconds ?? 0;
           const at = v.resume_position_seconds;
@@ -63,7 +67,7 @@ export function ContinueStrip({
           );
         })}
       </div>
-      {videos.length > FOLDED ? (
+      {videos.length > NARROWEST ? (
         <Button
           type="button"
           variant="ghost"
