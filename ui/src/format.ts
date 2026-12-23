@@ -386,7 +386,7 @@ export function bitrateLabel(
 // comes from yt-dlp and a malformed one throws rather than returning null —
 // an unnameable tag falls back to itself uppercased, which is still readable.
 //
-// The formatter is built once and kept, as GROUPED in DetailsCard is:
+// The formatter is built once and kept, as GROUPED in Details is:
 // Intl.DisplayNames is among the more expensive Intl constructors, and the
 // Player re-renders about once a second while playing. Built lazily rather
 // than at module scope so an engine without it cannot break the import.

@@ -4,6 +4,11 @@ import { Scrubber } from "./Scrubber";
 
 const SPONSOR = { category: "sponsor", start_time: 10, end_time: 25 };
 
+const CHAPTERS = [
+  { ts: 0, title: "One" },
+  { ts: 40, title: "Two" },
+];
+
 function bands(container: HTMLElement) {
   return Array.from(container.querySelectorAll(".scrub .sb"));
 }
@@ -23,6 +28,32 @@ describe("Scrubber", () => {
       expect(band.style.left).toBe("10%");
       expect(band.style.width).toBe("15%");
     });
+  });
+
+  it("cuts the bar at each chapter and names the one playing", () => {
+    const { container, rerender } = render(
+      <Scrubber
+        currentSeconds={0}
+        durationSeconds={100}
+        segments={[]}
+        chapters={CHAPTERS}
+        onSeek={vi.fn()}
+      />,
+    );
+    const cuts = container.querySelectorAll<HTMLElement>(".scrub .cut");
+    // None at 0:00, where the bar begins anyway.
+    expect(Array.from(cuts, (c) => c.style.left)).toEqual(["40%"]);
+    expect(container.querySelector(".chapname")).toHaveTextContent("One");
+    rerender(
+      <Scrubber
+        currentSeconds={41}
+        durationSeconds={100}
+        segments={[]}
+        chapters={CHAPTERS}
+        onSeek={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".chapname")).toHaveTextContent("Two");
   });
 
   describe("seeking", () => {

@@ -22,6 +22,8 @@ const CSS = readFileSync(resolve(HERE, "./index.css"), "utf8");
 const GUTTERS = [
   { sel: ".toc .ts", size: 12.5, stamp: 52.7 },
   { sel: ".hl .ts", size: 12.5, stamp: 52.7 },
+  // The body face, not the mono one: 50.2px at 13px.
+  { sel: ".outrow .ts", size: 13, stamp: 50.2 },
   { sel: ".transcript .ts", size: 11.5, stamp: 48.5 },
   { sel: ".match .ts", size: 12, stamp: 50.6 },
 ];

@@ -78,10 +78,3 @@ export function parseInDepth(text: string): InDepth {
     })),
   };
 }
-
-// readMinutes is the closed card's "3 min read": 230 words a minute, rounded
-// up, never under one.
-export function readMinutes(text: string): number {
-  const words = text.split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.ceil(words / 230));
-}

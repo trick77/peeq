@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { formatDuration } from "../format";
 import { DOT } from "../sep";
+import { chapterAt } from "../views/player/chapters";
 
 import type { SponsorblockSegment } from "../api/types";
 
@@ -63,16 +64,21 @@ export function Scrubber({
   currentSeconds,
   durationSeconds,
   segments,
+  chapters = [],
   onSeek,
 }: {
   currentSeconds: number;
   durationSeconds: number;
   segments: SponsorblockSegment[];
+  /** Cuts the bar at each chapter's start and names the one playing. */
+  chapters?: { ts: number; title: string }[];
   onSeek: (seconds: number) => void;
 }) {
   const duration = durationSeconds > 0 ? durationSeconds : 0;
   const playedPercent =
     duration > 0 ? Math.min(100, (currentSeconds / duration) * 100) : 0;
+
+  const playing = chapterAt(chapters, currentSeconds);
 
   function handleClick(e: MouseEvent<HTMLDivElement>) {
     if (duration <= 0) return;
@@ -112,9 +118,22 @@ export function Scrubber({
           );
         })}
         <div className="played" style={{ width: `${playedPercent}%` }} />
+        {/* Over the fill, so the cuts show in the played part too. */}
+        {chapters.map((c) =>
+          c.ts > 0 && c.ts < duration ? (
+            <i
+              key={c.ts}
+              className="cut"
+              style={{ left: `${(c.ts / duration) * 100}%` }}
+            />
+          ) : null,
+        )}
       </div>
       <div className="scrub-times">
-        <span className="mono">{formatDuration(currentSeconds)}</span>
+        <span>
+          {formatDuration(currentSeconds)} / {formatDuration(duration)}
+        </span>
+        <span className="chapname">{playing?.title}</span>
         {/* The legend names both band styles, and only the ones actually on
             the bar: claiming segments are "auto-skipped" while some of them
             deliberately play would misdescribe what just happened. */}
@@ -131,10 +150,7 @@ export function Scrubber({
               </span>
             ) : null}
           </span>
-        ) : (
-          <span />
-        )}
-        <span className="mono">{formatDuration(duration)}</span>
+        ) : null}
       </div>
     </div>
   );

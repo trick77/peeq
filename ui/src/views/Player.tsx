@@ -32,13 +32,14 @@ import { gradientClassFor } from "../format";
 // copying all moved into components/TranscriptCard with the markup.
 import { transcriptFilenameBase } from "../vtt";
 import { centerCuesRef } from "../captions";
-import { ContentsCard } from "./player/ContentsCard";
 import { TranscriptCard } from "../components/TranscriptCard";
 import { UnfetchedVideo } from "./player/UnfetchedVideo";
-import { SummaryCard, HighlightsCard } from "./player/SidebarPanels";
-import { InDepthCard } from "./player/InDepthCard";
-import { DetailsCard } from "./player/DetailsCard";
-import { MOBILE_QUERY, useMediaQuery } from "../shell/useMediaQuery";
+import { SummaryText } from "./player/SummaryText";
+import { Outline } from "./player/Outline";
+import { chapterAt } from "./player/chapters";
+import { Details } from "./player/Details";
+import { TextTabs } from "../components/TextTabs";
+import { useMediaQuery } from "../shell/useMediaQuery";
 import { MetaHeader } from "./player/MetaHeader";
 import { useResumeSync } from "./player/useResumeSync";
 import { StageToastView, useStageToast } from "../components/StageToast";
@@ -83,41 +84,15 @@ const JUMP_SETTLE_SECONDS = 15;
 // and the clamp is what makes resuming after a pause correct at all.
 const SLEEP_MAX_TICK_MS = 2000;
 
-// Where the Details panel's open/closed choice is kept. It is a preference
-// about how this browser shows every video, not a fact about any one of them,
-// so it lives in localStorage rather than in settings on the server — and
-// rather than in component state, which would forget it on the next video.
-const DETAILS_OPEN_KEY = "peeq.player.details";
+// Room for the outline beside a video still worth watching, with the rail open.
+// Below it the outline is a tab under the video.
+const OUTLINE_BESIDE_QUERY = "(min-width: 1180px)";
 
-// Both accessors are wrapped, as App's rail-collapsed pair is: a browser with
-// storage blocked throws on access rather than returning null, and a reference
-// panel is not worth a broken player.
-function readDetailsOpen(): boolean {
-  try {
-    return (
-      typeof window !== "undefined" &&
-      window.localStorage?.getItem(DETAILS_OPEN_KEY) === "1"
-    );
-  } catch {
-    return false;
-  }
-}
+type ReadingTab = "summary" | "outline" | "transcript" | "details";
 
-function writeDetailsOpen(open: boolean) {
-  try {
-    window.localStorage?.setItem(DETAILS_OPEN_KEY, open ? "1" : "0");
-  } catch {
-    /* storage blocked — the panel still opens, it just forgets. */
-  }
-}
-
-// Player — the "Now playing" view: an HTML5 <video> stage with a custom
-// scrubber (SponsorBlock overlay + auto-skip), resume tracking, the
-// favorite/watched/delete/"Watch on YouTube" action row, captions (Task 17),
-// and the Summary/Contents/Highlights/Transcript intelligence panels from
-// the approved Phase 3 mockup (mixed layout: Summary + Highlights sit beside
-// the video in a sticky sidebar; Contents and the collapsible Transcript run
-// full-width below it).
+// Player — the "Now playing" view: the video with a scrubber of our own
+// (chapters, SponsorBlock bands, auto-skip), resume tracking and the actions;
+// beside it the outline, under it one text at a time.
 function PlayerImpl({
   videoId,
   seekTo,
@@ -219,23 +194,17 @@ function PlayerImpl({
 }) {
   const [video, setVideo] = useState<Video | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // indexStats backs the Details panel's last group. null means "not loaded" —
-  // not fetched yet, not fetched at all (phone, or the panel never opened), or
-  // the request failed — and renders no Search index group, since a reference
-  // figure is not worth an error line under the video.
+  // indexStats backs the Details tab's Search index group. null means "not
+  // loaded", including a failed request: a reference figure is not worth an
+  // error line under the video.
   const [indexStats, setIndexStats] = useState<VideoEmbeddings | null>(null);
-  // Whether the Details panel is open. Persisted, so someone who wants the
-  // file facts on every video gets them without a click per video, and someone
-  // who does not never sees them again. Same breakpoint as the shell's for the
-  // phone case (see the render site).
-  const [detailsOpen, setDetailsOpen] = useState(readDetailsOpen);
-  const toggleDetails = useCallback(() => {
-    setDetailsOpen((wasOpen) => {
-      writeDetailsOpen(!wasOpen);
-      return !wasOpen;
-    });
-  }, []);
-  const isPhone = useMediaQuery(MOBILE_QUERY);
+  const outlineBeside = useMediaQuery(OUTLINE_BESIDE_QUERY);
+  // The tab open under the video, and for which video: the next one starts on
+  // its summary.
+  const [picked, setPicked] = useState<{
+    id: string | null;
+    tab: ReadingTab;
+  }>({ id: null, tab: "summary" });
   // App passes onMediaKnown as an inline arrow, so its identity changes every
   // render. Held in a ref so the effect that reports media presence depends on
   // the ANSWER changing, not on the parent re-rendering.
@@ -302,15 +271,6 @@ function PlayerImpl({
   // loadedmetadata against the new video's state, which sets resumeAppliedRef
   // and costs the new video its resume position. null until minted.
   const [grant, setGrant] = useState<{ id: string; url: string } | null>(null);
-  // The Summary column closed with its ×, so the video takes the full width.
-  // Deliberately not persisted and with no control to undo it: closed is for
-  // this viewing only, and the next video or a reload opens with the Summary
-  // back. Keyed on the video id, like subtitlesReadyFor below, so switching
-  // videos resets it without an effect.
-  const [summaryClosedFor, setSummaryClosedFor] = useState<string | null>(null);
-  // videoId may be null; null === null must not read as "closed".
-  const summaryClosed =
-    summaryClosedFor !== null && summaryClosedFor === videoId;
   // confirmDelete drives the delete confirmation modal (ConfirmDialog),
   // opened from the ⋮ menu; deleting is its in-flight busy flag.
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -346,13 +306,6 @@ function PlayerImpl({
     null,
   );
   const videoRef = useRef<HTMLVideoElement>(null);
-  // The × hides itself along with the column, which would drop focus on
-  // <body> and restart Tab from the top of the document. The video is what
-  // the wider column is for, so focus goes there.
-  const closeSummary = useCallback(() => {
-    setSummaryClosedFor(videoId);
-    videoRef.current?.focus();
-  }, [videoId]);
   const {
     positionRef,
     positionKnownRef,
@@ -608,21 +561,15 @@ function PlayerImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires on event arrival; has_subtitles is read, not tracked
   }, [videoId, summaryEvent]);
 
-  // Index stats for the Details panel's Search index group. Fetched with the
-  // page, not when the panel is opened: opening it must show the whole record
-  // at once, and a group that arrives a moment later makes the panel look like
-  // it is still thinking. The request is small and the panel is on every
-  // player, so the cost is one cheap call per video.
+  // Index stats for the Details tab. Fetched with the page, not when the tab is
+  // opened, so it shows the whole record at once.
   //
-  // Keyed on `indexed` as well as on the video id, so the panel gains the group
-  // on its own when the embedding step finishes mid-watch: the SSE effect above
-  // refetches the video, `indexed` flips true, and this runs. Best-effort
-  // throughout — a failure leaves the group out rather than putting an error
-  // in the card.
+  // Keyed on `indexed` as well as on the video, so the group appears on its own
+  // when the embedding step finishes mid-watch.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a reset keyed on the video and its index
     setIndexStats(null);
-    if (!videoId || isPhone || !video?.indexed) return;
+    if (!videoId || !video?.indexed) return;
     let cancelled = false;
     getVideoEmbeddings(videoId)
       .then((s) => {
@@ -632,7 +579,7 @@ function PlayerImpl({
     return () => {
       cancelled = true;
     };
-  }, [videoId, isPhone, video?.indexed]);
+  }, [videoId, video?.indexed]);
 
   // Mint a grant per video while direct playback is on. AirPlay hands the src
   // to the Apple TV, which fetches it with no session cookie, so the src has to
@@ -767,6 +714,34 @@ function PlayerImpl({
   }
 
   const segments = video.sponsorblock_segments ?? [];
+  // Rows seek only when there is something to seek: a video whose file is gone
+  // keeps all its text, and a button there would silently do nothing.
+  const seekRow = video.has_media ? seek : undefined;
+  const hasOutline = video.chapters.length > 0 || video.key_points.length > 0;
+  const outline = hasOutline ? (
+    <Outline
+      video={video}
+      currentTs={
+        video.has_media ? chapterAt(video.chapters, currentTime)?.ts : undefined
+      }
+      seek={seekRow}
+    />
+  ) : null;
+  const tabs: { id: ReadingTab; label: string }[] = [
+    { id: "summary", label: "Summary" },
+    ...(outline && !outlineBeside
+      ? [{ id: "outline" as const, label: "Outline" }]
+      : []),
+    ...(video.has_subtitles
+      ? [{ id: "transcript" as const, label: "Transcript" }]
+      : []),
+    { id: "details", label: "Details" },
+  ];
+  // A tab can go away under the reader (a wider window takes the outline out).
+  const tab =
+    picked.id === video.id && tabs.some((t) => t.id === picked.tab)
+      ? picked.tab
+      : "summary";
 
   function handleLoadedMetadata() {
     const el = videoRef.current;
@@ -1398,8 +1373,8 @@ function PlayerImpl({
   }
 
   return (
-    <div className={`playgrid${summaryClosed ? " noside" : ""}`}>
-      <div className="leftcol">
+    <div className={`playgrid${outline && outlineBeside ? " split" : ""}`}>
+      <div className="playmain">
         <div className="stage stage-wrap">
           {/* Without a poster the stage is a bare black rectangle until the
               first frame decodes — which, for a never-played video, only
@@ -1506,232 +1481,117 @@ function PlayerImpl({
               currentSeconds={currentTime}
               durationSeconds={duration || video.duration_seconds || 0}
               segments={segments}
+              chapters={video.chapters}
               onSeek={seek}
             />
           )}
         </div>
-        <div className="playmeta">
-          {/* The category pill rides the byline, at the end of the video's
-              other two facts — see MetaHeader. It has been in three places now:
-              the action row's first segment (wrong, a row of verbs), a line of
-              its own beneath the title (right idea, a whole row for one chip),
-              and the eyebrow it belongs on. Unlabelled throughout, because the
-              coloured dot and the caret say pill-you-can-change without a word
-              of chrome. */}
-          <MetaHeader
-            video={video}
-            shareStatus={shareStatus}
-            onOpenChannel={onOpenChannel}
-            onPickCategory={handlePickCategory}
-          />
-          {/* The action row splits on one rule: a control keeps its label if
-              the label reports the current state (Keep forever / Kept
-              forever, Mark watched / Mark unwatched). Controls whose label
-              only ever named an action carry that meaning in the icon alone
-              — see iconActionClass. */}
-          <div className="playacts">
-            {/* One shell with internal dividers, not six controls that each
-                need their own edge. Every control goes flat inside it — the
-                chrome belongs to the container now — and the segments carry
-                the grouping the two floating hairlines used to strain at. */}
-            <div className="playbar">
-              {/* Segment 1 — what this sitting decides about the video and
-                  every sitting after it: kept and watched both outlive the
-                  page. The category used to ride here too; it moved up to the
-                  byline (see MetaHeader) because it is a fact, not a verb. */}
-              <span className="playseg">
-                <Button
-                  type="button"
-                  variant={video.favorite ? "gold" : "secondary"}
-                  onClick={handleToggleFavorite}
-                >
-                  <Icon
-                    name={video.favorite ? "starFilled" : "star"}
-                    size="17px"
-                  />
-                  <span>
-                    {video.favorite ? "Kept forever" : "Keep forever"}
-                  </span>
-                </Button>
-                {/* Tinted when watched, so the state reads at a glance and not
-                    only from the label — the favourite beside it has always
-                    flipped, and the Library card tints its own watched toggle,
-                    so a flat grey button here was the odd one out. Deliberately
-                    NOT gold: that is "Kept forever", one button over, and
-                    reusing it would make the two states indistinguishable.
-                    aria-pressed carries the same state without colour, as the
-                    captions toggle below does. */}
-                <Button
-                  type="button"
-                  variant={video.watched ? "tinted" : "secondary"}
-                  aria-pressed={video.watched}
-                  onClick={handleToggleWatched}
-                >
-                  <Icon name="check" size="17px" />{" "}
-                  {video.watched ? "Mark unwatched" : "Mark watched"}
-                </Button>
-              </span>
-              {/* Segment 2 — the sleep timer, which acts on this sitting and
-                  nothing that outlives it. Gated as a whole rather than around
-                  the control alone: an empty <span className="playseg"> still
-                  draws its divider, a hairline pointing at nothing. Same for
-                  segment 3 below, so a tombstoned video renders two segments. */}
-              {video.has_media && (
-                <span className="playseg">
-                  {/* The sleep timer is a pill rather than one of the row's
-                      labelled Buttons because it obeys the row's own rule: a
-                      control keeps a label when the label reports the state,
-                      and this one's label IS the state — "Sleep" when off, the
-                      live countdown when armed.
-
-                      has_media alongside the CC toggle for the same reason — a
-                      tombstoned video has no <video> element left to pause. */}
-                  <SleepTimer
-                    remainingSeconds={sleepRemaining}
-                    armedMinutes={sleepMinutes}
-                    onArm={armSleep}
-                  />
-                </span>
-              )}
-              {/* Segment 3 — subtitles, behind its own divider. Sleep and
-                  subtitles share a scope, not a verb: sleep schedules something
-                  that has not happened yet, subtitles toggles something that is
-                  happening now. Sitting them flush also reads wrong — a bare
-                  icon against a labelled pill looks like one broken control.
-
-                  has_subtitles as well as has_media: a tombstoned video keeps
-                  its transcript (read it in the Transcript panel below), but
-                  there is no <video> for burned-in captions to appear over, so
-                  the toggle would flip nothing. */}
-              {video.has_media && video.has_subtitles && (
-                <span className="playseg">
-                  {/* On is terracotta, off is the same muted grey as the icons
-                      beside it — no fill, no dot. aria-pressed + the flipping
-                      aria-label carry the state for anyone who can't see colour. */}
-                  <button
-                    type="button"
-                    className={iconActionClass({ on: ccOn })}
-                    aria-pressed={ccOn}
-                    aria-label={ccOn ? "Subtitles on" : "Subtitles off"}
-                    title={ccOn ? "Subtitles on" : "Subtitles off"}
-                    onClick={handleToggleCC}
-                  >
-                    <Icon name="captions" size="19px" />
-                  </button>
-                </span>
-              )}
-              {/* Segment 4 — everything else. The ⋮ gets a divider of its own
-                  because it is not a sibling of the controls beside it: it is
-                  the lid on six more actions (Share, Reprocess, Re-download,
-                  Download file, Watch on YouTube, Delete). It carries an
-                  attention dot only when the menu actually holds a flagged
-                  remedy — a failed summary_status on a video that can't be
-                  reprocessed (no subtitle) would otherwise promise a fix the
-                  menu doesn't offer.
-
-                  ShareControl wraps the menu rather than sitting beside it: its
-                  popover anchors to the ⋮ that opened it, and the trigger has to
-                  live inside ShareControl's wrapper or its outside-click handler
-                  would close the popover on the same click that opened it. */}
-              <span className="playseg">
-                {(() => {
-                  const menuActions = buildMenuActions();
-                  return (
-                    <ShareControl
-                      videoId={video.id}
-                      status={shareStatus}
-                      onStatusChange={setShareStatus}
-                      open={shareOpen}
-                      onOpenChange={setShareOpen}
-                    >
-                      <RowMenu
-                        label="Video actions"
-                        attention={menuActions.some((a) => a.flag)}
-                        actions={menuActions}
-                      />
-                    </ShareControl>
-                  );
-                })()}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="belowvideo">
-          {/* seek only when there is something to seek. A tombstoned video keeps
-              its chapters, highlights and transcript, and every row in them
-              would otherwise be a button that silently does nothing — the same
-              dead control the scrubber and the captions toggle are already
-              hidden to avoid. */}
-          <ContentsCard
-            video={video}
-            seek={video.has_media ? seek : undefined}
-          />
-          {/* Highlights are timestamps into the chapters directly above them,
-              so they belong under that list rather than in the rail beside the
-              video. Only the Summary stays in the rail — it is prose about the
-              video as a whole, and it reads at a narrow measure. */}
-          <HighlightsCard
-            video={video}
-            seek={video.has_media ? seek : undefined}
-          />
-          {/* Under Highlights: both are about the video's key points, and the
-              main column gives this text the measure the rail cannot. Absent
-              for a video analysed before the step existed. Keyed on the video
-              so the next one starts shut — prefixed, because TranscriptCard
-              below is keyed on the bare id in this same child list, and two
-              siblings sharing a key make React leave stale copies behind. */}
-          {video.in_depth ? (
-            <InDepthCard
-              key={`indepth-${video.id}`}
-              text={video.in_depth}
-              seek={video.has_media ? seek : undefined}
-            />
-          ) : null}
-          {/* Above the transcript, below the chapters and highlights: those two
-              are what people scroll down for, and the transcript is a long
-              scroll that would bury anything under it. Not on a phone — that
-              layout is already a single column of summary, chapters,
-              highlights and transcript, and file bookkeeping is not what it is
-              for, the same call the Search index card made before this panel
-              absorbed it. Asked in JS rather than hidden in CSS so the phone
-              also skips the embeddings request. */}
-          {!isPhone && (
-            <DetailsCard
-              video={video}
-              stats={indexStats}
-              open={detailsOpen}
-              onToggle={toggleDetails}
+        <MetaHeader
+          video={video}
+          shareStatus={shareStatus}
+          onOpenChannel={onOpenChannel}
+          onPickCategory={handlePickCategory}
+        >
+          {/* A control keeps its label if the label reports the current state;
+              one that only names an action carries that in the icon alone. */}
+          <Button
+            type="button"
+            variant={video.favorite ? "gold" : "secondary"}
+            onClick={handleToggleFavorite}
+          >
+            <Icon name={video.favorite ? "starFilled" : "star"} size="17px" />
+            <span>{video.favorite ? "Kept forever" : "Keep forever"}</span>
+          </Button>
+          {/* Not gold when watched: that is "Kept forever", one button
+                    over. aria-pressed carries the state without colour. */}
+          <Button
+            type="button"
+            variant={video.watched ? "tinted" : "secondary"}
+            aria-pressed={video.watched}
+            onClick={handleToggleWatched}
+          >
+            <Icon name="check" size="17px" />{" "}
+            {video.watched ? "Mark unwatched" : "Mark watched"}
+          </Button>
+          {/* Neither the timer nor subtitles without a file: there is no
+                  <video> left to pause or to caption. */}
+          {video.has_media && (
+            <SleepTimer
+              remainingSeconds={sleepRemaining}
+              armedMinutes={sleepMinutes}
+              onArm={armSleep}
             />
           )}
-          {video.has_subtitles && (
-            /* seek is withheld for a fileless video, exactly as ContentsCard
-               above withholds it: with nothing to seek, a cue is text to read,
-               not a control that silently does nothing. Find still highlights
-               it either way.
+          {video.has_media && video.has_subtitles && (
+            <button
+              type="button"
+              className={iconActionClass({ on: ccOn })}
+              aria-pressed={ccOn}
+              aria-label={ccOn ? "Subtitles on" : "Subtitles off"}
+              title={ccOn ? "Subtitles on" : "Subtitles off"}
+              onClick={handleToggleCC}
+            >
+              <Icon name="captions" size="19px" />
+            </button>
+          )}
+          {/* ShareControl wraps the menu: its popover anchors to the ⋮ that
+                  opened it, and a trigger outside its wrapper would count as an
+                  outside click and close it again. The dot shows only when the
+                  menu holds the remedy it points at. */}
+          {(() => {
+            const menuActions = buildMenuActions();
+            return (
+              <ShareControl
+                videoId={video.id}
+                status={shareStatus}
+                onStatusChange={setShareStatus}
+                open={shareOpen}
+                onOpenChange={setShareOpen}
+              >
+                <RowMenu
+                  label="Video actions"
+                  attention={menuActions.some((a) => a.flag)}
+                  actions={menuActions}
+                />
+              </ShareControl>
+            );
+          })()}
+        </MetaHeader>
 
-               Keyed on the video, so navigating from one video to another
-               remounts the panel: collapsed, with an empty find box. Player is
-               not unmounted between videos, and the state that used to be
-               reset per-video (transcriptOpen, find) now lives inside the
-               component — without this key you would land on video B with the
-               panel still expanded and video A's search term still in it. */
+        <div className="reading">
+          <TextTabs
+            className="ruled"
+            label="About this video"
+            tabs={tabs}
+            value={tab}
+            onChange={(id) => setPicked({ id: video.id, tab: id })}
+          />
+          {tab === "summary" ? (
+            <SummaryText video={video} seek={seekRow} />
+          ) : tab === "outline" ? (
+            outline
+          ) : tab === "transcript" ? (
+            // Keyed on the video, or the next one would open with this one's
+            // search term in its find box.
             <TranscriptCard
               key={video.id}
+              bare
               vttUrl={subtitlesUrl(video.id)}
               filenameBase={transcriptFilenameBase(video.title)}
-              seek={video.has_media ? seek : undefined}
-              /* "full" is the default this prop already carried; the second
-                 class is the placement hook the single-column order uses. */
-              className="full transcriptpanel"
+              seek={seekRow}
             />
+          ) : (
+            <Details video={video} stats={indexStats} />
           )}
         </div>
       </div>
 
-      <aside className="side">
-        <SummaryCard video={video} onClose={closeSummary} />
-      </aside>
+      {outline && outlineBeside ? (
+        <aside className="playoutline" aria-label="Outline">
+          <h2>Outline</h2>
+          {outline}
+        </aside>
+      ) : null}
       {video ? (
         <ConfirmDialog
           open={confirmDelete}

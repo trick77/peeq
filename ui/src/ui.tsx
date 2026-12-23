@@ -61,8 +61,7 @@ export const controlClass = "ui-control";
  * is about to render. Half, rounded up, so an odd count leaves the shorter
  * column on the right.
  *
- * Both chapter lists — the Player's Contents card and the share page's
- * Chapters card — go through this, so the two cannot drift apart.
+ * Used by the share page's Chapters card.
  */
 export function tocGridStyle(count: number): CSSProperties {
   return { "--toc-rows": Math.max(1, Math.ceil(count / 2)) } as CSSProperties;
