@@ -280,6 +280,94 @@ describe("Inbox cards", () => {
     await waitFor(() => expect(opened()).toBe("Second pending video"));
   });
 
+  // The open card scrolls away with the page, and the keys would go on deciding
+  // it.
+  it("decides by key only what is on screen and in hand", async () => {
+    render(<Inbox />);
+    await toggle("First pending video");
+    const other = await button("Second pending video", /^Ignore/);
+    fireEvent.keyDown(other, { key: "i" });
+    expect(ignorePending).not.toHaveBeenCalled();
+
+    const card = await row("First pending video");
+    const box = (top: number, bottom: number) =>
+      ({ top, bottom }) as unknown as DOMRect;
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    const end = card.nextElementSibling as HTMLElement;
+    vi.spyOn(card, "getBoundingClientRect").mockReturnValue(box(-900, -500));
+    const panelBox = vi
+      .spyOn(end, "getBoundingClientRect")
+      .mockReturnValue(box(-480, -200));
+    fireEvent.keyDown(document.body, { key: "i" });
+    expect(ignorePending).not.toHaveBeenCalled();
+    expect(scroll).toHaveBeenCalled();
+
+    panelBox.mockReturnValue(box(-480, 200));
+    fireEvent.keyDown(document.body, { key: "i" });
+    expect(ignorePending).toHaveBeenCalledWith("v1");
+  });
+
+  // Captions landing on an open card must not move the page under a click.
+  it("does not scroll back to an open card whose text arrives later", async () => {
+    const scroll = vi.fn();
+    const proto = Element.prototype as { scrollIntoView?: unknown };
+    const before = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      vi.mocked(listPending).mockResolvedValue([
+        baseItem({ summary_status: "" }),
+      ]);
+      const { rerender } = render(<Inbox liveTick={0} />);
+      await toggle("First pending video");
+      await panel();
+      expect(scroll).toHaveBeenCalled();
+      scroll.mockClear();
+      vi.mocked(listPending).mockResolvedValue([itemA]);
+      rerender(<Inbox liveTick={1} />);
+      await screen.findByText("Read summary of v1.");
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      proto.scrollIntoView = before;
+    }
+  });
+
+  // Without a summary the captions are the whole content; beside one they wait.
+  it("opens the transcript only while it is all there is", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "no_transcript", has_subtitles: false }),
+    ]);
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({
+        summary: "",
+        summary_status: "no_transcript",
+        has_subtitles: false,
+      }),
+    );
+    const { rerender } = render(<Inbox liveTick={0} />);
+    await toggle("First pending video");
+    await screen.findByRole("button", { name: "Try again" });
+
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "no_transcript", has_subtitles: true }),
+    ]);
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({ summary: "", summary_status: "no_transcript" }),
+    );
+    rerender(<Inbox liveTick={1} />);
+    expect(
+      await screen.findByRole("button", { name: "Hide transcript" }),
+    ).toBeInTheDocument();
+
+    vi.mocked(listPending).mockResolvedValue([itemA]);
+    vi.mocked(getVideo).mockResolvedValue(detail());
+    rerender(<Inbox liveTick={2} />);
+    await screen.findByText("Read summary of v1.");
+    expect(
+      screen.getByRole("button", { name: "Transcript" }),
+    ).toBeInTheDocument();
+  });
+
   // A second press must not take the next video along unseen.
   it("takes one decision at a time", async () => {
     let done!: () => void;

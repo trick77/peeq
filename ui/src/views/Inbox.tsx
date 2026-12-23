@@ -158,12 +158,22 @@ export function Inbox({
       const at = current ? visible.indexOf(current) : -1;
       const next = visible[at + (key === "j" ? 1 : -1)];
       if (next) setPicked(next.video_id);
-    } else if (!current) {
-      return;
-    } else if (!e.repeat && key === "d") {
-      decide(current, "download");
-    } else if (!e.repeat && key === "i") {
-      decide(current, "ignore");
+    } else if (current && !e.repeat && (key === "d" || key === "i")) {
+      // The open card scrolls away with the page. A key must not decide a video
+      // nobody is looking at: not from another card's buttons, and from off
+      // screen it only brings the card back.
+      const card = document.querySelector(".ibrow.on");
+      const focused = target?.closest?.(".ibrow");
+      if (!card || (focused && focused !== card)) return;
+      const end = card.nextElementSibling ?? card;
+      if (
+        end.getBoundingClientRect().bottom < 0 ||
+        card.getBoundingClientRect().top > window.innerHeight
+      ) {
+        card.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      decide(current, key === "d" ? "download" : "ignore");
     }
   });
   useEffect(() => {
