@@ -6,14 +6,20 @@ import { getVideo } from "../../api/videos";
 import { categoryMeta } from "../../categories";
 import { formatAgo, formatDuration } from "../../format";
 import type { PendingItem, Video } from "../../api/types";
+import type { SummaryStatus } from "../../api/enums";
 import { ReadingBody } from "../reading/ReadingBody";
 import { hasPage, readState } from "./state";
 import { videoURL } from "./order";
 
+export type SummaryEvent = { videoId: string; status: SummaryStatus };
+
 // useReading loads what peeq wrote about the item. It asks again when the
 // item's own state moves on, which is how a summary that finishes while its
 // video is selected appears.
-function useReading(item: PendingItem) {
+//
+// A finished summary is announced twice, and the in-depth text lands before the
+// second time without the status moving, so every "done" counts.
+function useReading(item: PendingItem, summaryEvent?: SummaryEvent | null) {
   const [got, setGot] = useState<{
     id: string;
     video?: Video;
@@ -21,6 +27,10 @@ function useReading(item: PendingItem) {
   } | null>(null);
   const { video_id: id, summary_status, has_subtitles } = item;
   const page = hasPage(item);
+  const done =
+    summaryEvent?.videoId === id && summaryEvent.status === "done"
+      ? summaryEvent
+      : null;
   useEffect(() => {
     if (!page) return;
     let active = true;
@@ -34,7 +44,7 @@ function useReading(item: PendingItem) {
     return () => {
       active = false;
     };
-  }, [id, page, summary_status, has_subtitles]);
+  }, [id, page, summary_status, has_subtitles, done]);
   // Never the previous item's text under this one's title.
   return got?.id === id ? got : null;
 }
@@ -55,6 +65,7 @@ export function ReadingPane({
   onDecide,
   onOpenChannel,
   onChanged,
+  summaryEvent,
 }: {
   item: PendingItem;
   busy: boolean;
@@ -62,8 +73,9 @@ export function ReadingPane({
   onOpenChannel?: (id: string) => void;
   /** Something about the item changed on the server. */
   onChanged: () => void;
+  summaryEvent?: SummaryEvent | null;
 }) {
-  const got = useReading(item);
+  const got = useReading(item, summaryEvent);
   const category = categoryLabel(item);
   const decide = (kind: "download" | "ignore") => (e: MouseEvent) => {
     // The bar does not move, so a double-click's second press would decide the

@@ -922,6 +922,7 @@ function ViewSwitch({
           onSearchChange={onInboxSearchChange}
           onQueued={onQueued}
           liveTick={inboxTick}
+          summaryEvent={summaryEvent}
         />
       );
     case "activity":
