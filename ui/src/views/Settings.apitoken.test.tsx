@@ -51,7 +51,12 @@ describe("Settings — API token", () => {
 
   it("offers to generate a token when none exists", async () => {
     // Given
-    vi.mocked(getAPITokenStatus).mockResolvedValue({ present: false });
+    let answer: (status: { present: boolean }) => void = () => {};
+    vi.mocked(getAPITokenStatus).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
 
     // When
     render(<Settings />);
@@ -60,6 +65,7 @@ describe("Settings — API token", () => {
     const section = await waitFor(() => tokenSection());
     // Not before the server has said there is none to revoke.
     expect(within(section).queryByRole("button")).toBeNull();
+    answer({ present: false });
     expect(
       await within(section).findByRole("button", { name: /Generate token/i }),
     ).toBeInTheDocument();
