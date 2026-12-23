@@ -8,6 +8,7 @@ import {
   act,
 } from "@testing-library/react";
 import { App } from "./App";
+import { stubWidth } from "./test/matchMedia";
 import {
   downloadsStatus,
   resumeYoutube,
@@ -89,7 +90,7 @@ vi.mock("./api/videos", () => ({
   getVideoCounts: vi.fn().mockResolvedValue({ filters: {}, categories: {} }),
   streamUrl: (id: string) => `/api/videos/${id}/stream`,
   thumbnailUrl: (id: string) => `/api/videos/${id}/thumbnail`,
-  // The Inbox card's poster. Only reached once a test puts an item in the
+  // The Inbox row's poster. Only reached once a test puts an item in the
   // inbox — until then listPending resolves empty and no card renders.
   pendingThumbnailUrl: (id: string) => `/api/pending/${id}/thumbnail`,
   // The player's Search index card side-loads this. Resolved with an empty
@@ -157,6 +158,7 @@ function stubStorage(seed?: string) {
 // enter at /video/<id>, /bogus, …) would leak their path into later
 // describes that assume they start at "/". A root-level hook applies to
 // every describe regardless of textual position.
+afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
   // A fresh browser for every case. App now writes a "was signed in" hint on
@@ -364,7 +366,7 @@ describe("App deep links", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
 
-    expect(await screen.findByText("Your inbox is empty.")).toBeInTheDocument();
+    expect(await screen.findByText("Inbox is empty")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/inbox");
   });
 
@@ -428,17 +430,20 @@ describe("App deep links", () => {
   // pinned is the shell's handling of where the page was opened from, which is
   // the signal the fix keys on.
   async function openInboxSummary(items: PendingItem[] = [inboxItem]) {
+    // Too narrow for the Inbox to show the text beside its list, wide enough
+    // for the rail: here a row opens the page.
+    stubWidth(900);
     vi.mocked(listPendingApi).mockResolvedValue(items);
     render(<App />);
     await screen.findByPlaceholderText("Search titles");
     await waitFor(() => expect(getPlaybackState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
-    const title = await screen.findByText("A video worth reading about");
-    const poster = (title.closest("article") as HTMLElement).querySelector(
-      ".thumb",
-    ) as HTMLElement;
-    fireEvent.click(poster);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /A video worth reading about/,
+      }),
+    );
     await waitFor(() => expect(window.location.pathname).toBe("/video/p1"));
   }
 
@@ -481,7 +486,7 @@ describe("App deep links", () => {
 
     // Navigate into Inbox — pushes /inbox.
     fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
-    await screen.findByText("Your inbox is empty.");
+    await screen.findByText("Inbox is empty");
     expect(window.location.pathname).toBe("/inbox");
 
     // Simulate the browser Back button: the URL returns to the previous entry

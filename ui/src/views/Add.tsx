@@ -12,7 +12,7 @@ import { isChannelURL } from "../youtube";
 
 // Add — the paste-a-URL view. The backend (POST /api/downloads) has no
 // separate "peek at metadata" endpoint, so a pasted video link queues the
-// download straight into Up next; the confirmation is a single line that
+// download straight into the queue; the confirmation is a single line that
 // fades on its own — no preview box, since the metadata isn't known yet.
 // A pasted channel link adds the channel (POST /api/channels) instead of
 // queuing a download — subscribing is left to the Channels view.
@@ -56,7 +56,7 @@ export function Add({
         const job = await addDownload(trimmed);
         onQueued(job.video_id);
         onPendingChanged?.();
-        showConfirm("Sent to Up next");
+        showConfirm("Added to the queue");
         setUrl("");
       }
     } catch (err) {
@@ -105,10 +105,10 @@ export function Add({
       </form>
 
       <div className="hint">
-        Goes straight to <strong>Up next</strong> and starts downloading using
-        the format preset from Settings. A channel link adds the channel
-        instead, downloading nothing — you can also add channels from the
-        Channels page.
+        Goes straight into the queue on <strong>Activity</strong> and starts
+        downloading using the format preset from Settings. A channel link adds
+        the channel instead, downloading nothing — you can also add channels
+        from the Channels page.
       </div>
 
       {error ? <div className="errline">{error}</div> : null}

@@ -104,7 +104,7 @@ describe("NewTab", () => {
     ]);
   });
 
-  // A download queued from here has to reach the shell: Up next and its badge
+  // A download queued from here has to reach the shell: Activity and its badge
   // only learn about a queued job from the queue re-list (a job the worker has
   // not started emits no progress), and the rail's Inbox count changes either
   // way. Without these callbacks a job queued while the worker is paused never

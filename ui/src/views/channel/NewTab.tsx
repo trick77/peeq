@@ -22,7 +22,7 @@ export function NewTab({
    * A download job was queued. The shell re-lists the queue on this: a job
    * the worker has not started yet emits no progress, so without it a video
    * added while the worker is paused shows nowhere until something else
-   * refreshes Up next and its badge.
+   * refreshes Activity and its badge.
    */
   onQueued?: () => void;
   /** An item left the inbox (added or ignored), so the rail's count moved. */

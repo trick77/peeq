@@ -2,19 +2,12 @@ import { useState } from "react";
 import { ThumbFill } from "../../components/ThumbFill";
 import { ChannelLink } from "../../components/ChannelLink";
 import { Icon } from "../../icons";
-import {
-  downloadPending,
-  ignorePending,
-  retryCaptions,
-} from "../../api/pending";
+import { downloadPending, ignorePending } from "../../api/pending";
 import { pendingThumbnailUrl } from "../../api/videos";
-import { subtitlesUrl } from "../../api/search";
-import { TranscriptCard } from "../../components/TranscriptCard";
-import { InDepthBody } from "./InDepthCard";
-import { transcriptFilenameBase } from "../../vtt";
+import { ReadingBody } from "../reading/ReadingBody";
 import type { Video } from "../../api/types";
-import { formatAgo, formatDuration } from "../../format";
-import { Button, Spinner } from "../../ui";
+import { formatAgo, formatDuration, watchURL } from "../../format";
+import { Button } from "../../ui";
 
 // UnfetchedVideo is /video/<id> for a video peeq has read but not downloaded:
 // one it fetched captions for and summarized so the user could judge it before
@@ -80,32 +73,6 @@ export function UnfetchedVideo({
   const [error, setError] = useState<string | null>(null);
   const [decided, setDecided] = useState<"queued" | "ignored" | null>(null);
 
-  // Which video Try again was pressed for, not a bare flag: the stepper swaps
-  // the video under this component without remounting it.
-  const [retriedID, setRetriedID] = useState<string | null>(null);
-  // Which video's in-depth text is open. An id rather than a flag: the inbox
-  // stepper moves to the next video without unmounting this page, and the
-  // next one should start shut.
-  const [deepFor, setDeepFor] = useState<string | null>(null);
-  const deepOpen = deepFor === video.id;
-  const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
-
-  async function retry() {
-    setRetrying(true);
-    setRetryError(null);
-    try {
-      await retryCaptions(video.id);
-      setRetriedID(video.id);
-      // The card behind this page now reads "Waiting for captions".
-      onPendingChanged?.();
-    } catch (e) {
-      setRetryError(e instanceof Error ? e.message : "Something went wrong");
-    } finally {
-      setRetrying(false);
-    }
-  }
-
   async function decide(kind: "queued" | "ignored") {
     setBusy(true);
     setError(null);
@@ -150,11 +117,6 @@ export function UnfetchedVideo({
   const prevID = at > 0 ? order[at - 1] : null;
   const nextID = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const canStep = at >= 0 && order.length > 1 && !!onOpenInboxVideo;
-
-  const summary = (video.summary ?? "").trim();
-  // The summarizer separates paragraphs with a blank line, the same shape the
-  // Player's summary card splits on.
-  const paragraphs = summary ? summary.split(/\n\n+/) : [];
 
   return (
     <div className="unfetched">
@@ -213,26 +175,25 @@ export function UnfetchedVideo({
         </div>
 
         <div className="unfetched-ident">
-          {/* The same eyebrow the library card and the Player carry, down to
-              the markup — see MetaHeader, and .playmeta/.unfetched-ident .by in
-              index.css for the rule the two share. Only "aired" appears here:
-              there is no downloaded_at to report, which is the whole point of
-              the page. It stays conditional because published_at is unknown for
-              some live streams and premieres. */}
-          <div className="by">
+          <h1>{video.title}</h1>
+          <div className="ibsub">
             <ChannelLink
               channelId={video.channel_id}
               name={video.channel_name}
               onOpenChannel={onOpenChannel}
             />
+            {/* Unknown for some live streams and premieres. */}
             {video.published_at ? (
-              <>
-                <span className="dot">·</span>
-                aired {formatAgo(video.published_at)}
-              </>
+              <span>{formatAgo(video.published_at)}</span>
             ) : null}
+            <a
+              href={watchURL(video.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Watch on YouTube
+            </a>
           </div>
-          <h1>{video.title}</h1>
 
           {decided ? (
             <p className="unfetched-decided">
@@ -268,138 +229,7 @@ export function UnfetchedVideo({
         </div>
       </div>
 
-      <div className="unfetched-body">
-        {paragraphs.length > 0 ? (
-          <>
-            {paragraphs.map((p, i) => (
-              <p key={i}>{p}</p>
-            ))}
-            {/* The longer reading, for the maybe 190 words left open. It
-                expands in place at this page's reading size rather than
-                leaving the page that holds Download and Ignore. */}
-            {video.in_depth ? (
-              <>
-                <div className="deep-open">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    small
-                    aria-expanded={deepOpen}
-                    onClick={() => setDeepFor(deepOpen ? null : video.id)}
-                  >
-                    <Icon name="bookOpenText" size="15px" />
-                    {deepOpen ? "Hide in depth" : "Read in depth"}
-                  </Button>
-                </div>
-                {deepOpen ? <InDepthBody text={video.in_depth} /> : null}
-              </>
-            ) : null}
-          </>
-        ) : video.summary_status === "no_transcript" ? (
-          // Deliberately not phrased as captions: the same status covers "there
-          // are none" and "they turned out to be music", which is the wording
-          // the Player already settled on.
-          //
-          // What it does split on is has_subtitles, because "the title and the
-          // channel are all peeq knows about it" is flatly false when a
-          // transcript panel is rendering underneath it. The Inbox used to send
-          // you here on a "Read transcript" button and no longer offers that
-          // card at all, but this page is still reached for such a video from
-          // the Library and the channel tabs, so the split stays. Still no
-          // cause named: captions with no summary also cover an empty file and
-          // one that could not be read, and neither is music.
-          video.has_subtitles ? (
-            <p className="unfetched-empty">
-              No speech peeq could summarize in this video. The captions it
-              fetched are below.
-            </p>
-          ) : retriedID === video.id ? (
-            // The same words the waiting state below uses, because that is the
-            // state the video is now in; the prop still says no_transcript
-            // until the page is next loaded.
-            <p className="unfetched-empty">
-              Waiting for YouTube to publish captions for this video.
-            </p>
-          ) : (
-            // No captions and no summary: the fetcher gave up. This used to
-            // say "No speech in this video", which claimed a verdict on
-            // captions nobody had read — a failed fetch ends here exactly like
-            // a video YouTube never captioned. So it says what happened, gives
-            // the fetcher's own reason when it left one, and offers the retry
-            // nothing else will make.
-            <div className="unfetched-nocaptions">
-              <p className="unfetched-empty">
-                peeq could not fetch captions for this video, so there is no
-                summary.
-                {video.caption_error ? " The last attempt failed:" : null}
-              </p>
-              {video.caption_error ? (
-                <pre className="unfetched-reason mono">
-                  {video.caption_error}
-                </pre>
-              ) : null}
-              <div>
-                <Button type="button" disabled={retrying} onClick={retry}>
-                  <Icon name="refresh" size="15px" />
-                  Try again
-                </Button>
-              </div>
-              {retryError ? <div className="errline">{retryError}</div> : null}
-            </div>
-          )
-        ) : video.summary_status === "error" ? (
-          <p className="unfetched-empty">
-            Summarizing this video failed. It will be tried again.
-          </p>
-        ) : !video.has_subtitles ? (
-          // No transcript means no summary job: peeq is waiting on YouTube to
-          // publish captions, which it chases for roughly 31 hours before
-          // settling the video as no_transcript. No spinner — nothing is
-          // running, and the next attempt can be a day away.
-          <p className="unfetched-empty">
-            Waiting for YouTube to publish captions for this video.
-          </p>
-        ) : (
-          <p className="unfetched-empty">
-            <Spinner size="15px" />
-            Summarizing this video.
-          </p>
-        )}
-      </div>
-
-      {/* The captions are already on disk — reading them is what produced the
-        summary above — and parsing them is client-side, so the panel costs a
-        fetch of a file peeq already has and no model call at all.
-        
-        It earns its place: skimming for one term is often how you settle a
-        maybe that 190 words left open, and the .txt / .vtt / Copy row means you
-        can take the text away without downloading the video.
-
-        No seek prop. There is no media to jump to yet, so the cue rows render
-        as text rather than as buttons that would look identical and do
-        nothing.
-
-        Expanded for a no_transcript video, and only for that one: there is no
-        summary coming, so the transcript is the entire content of the page.
-        (It was also where the Inbox's "Read transcript" button landed, until
-        the Inbox stopped offering those cards at all — arriving from the
-        Library or a channel tab, the reason is the same.)
-        A video still being summarized keeps the panel folded — the summary is
-        what that page is waiting to show. Keyed on the video for the same reason the Player
-        keys it: the stepper walks from one inbox video to the next without
-        unmounting this page, and without the key you would land on the next
-        one with the panel still open and the previous video's find term still
-        in the box. */}
-      {video.has_subtitles ? (
-        <div className="unfetched-transcript">
-          <TranscriptCard
-            key={video.id}
-            vttUrl={subtitlesUrl(video.id)}
-            filenameBase={transcriptFilenameBase(video.title)}
-            defaultOpen={video.summary_status === "no_transcript"}
-          />
-        </div>
-      ) : null}
+      <ReadingBody key={video.id} video={video} onChanged={onPendingChanged} />
     </div>
   );
 }

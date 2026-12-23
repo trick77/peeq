@@ -209,7 +209,7 @@ describe("useLiveQueue", () => {
     );
   });
 
-  it("every frame that can change an Inbox card bumps inboxTick", async () => {
+  it("every frame that can change an Inbox row bumps inboxTick", async () => {
     const { result } = renderHook(() => useLiveQueue(true));
     await waitFor(() => expect(pushFrame).not.toBeNull());
     const start = result.current.inboxTick;

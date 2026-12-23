@@ -561,32 +561,6 @@ button {
   gap: 10px;
 }
 
-button.srow:not(:disabled) {
-  cursor: pointer;
-}
-button.srow:not(:disabled):hover {
-  color: var(--color-ink);
-}
-
-/* Inbox hover lock. Downloading or ignoring a card removes it, the grid
-   reflows, and the next card lands under a cursor that never moved — Chrome
-   re-hit-tests and paints :hover on its Download button, which reads as the
-   button you just pressed still being lit, on a video you have not touched.
-   (Focus is not the culprit: it drops to <body> when the card unmounts.)
-   While the lock is on — Inbox.tsx clears it on the first real pointermove —
-   the pair is pinned to its resting look.
-
-   The resting look is the panel fill again. The pair spent a release on the
-   poster, where it wore a scrim and pinning it to --color-active would have
-   flashed a light chip over the artwork; back in a bar under the poster
-   (.inbox-actbar below) the stock button fill IS the resting look. One block
-   still covers both, because both rest identically. */
-.inbox-grid.is-hover-locked .inbox-actbar .ui-btn:hover:not(:disabled) {
-  background: var(--color-active);
-  color: var(--color-ink-dim);
-  border-color: var(--color-border);
-}
-
 /* Activity: what runs now as cards, everything else as one kind of line. */
 .activity {
   max-width: 860px;
@@ -1077,6 +1051,265 @@ body:has(.nowdock) {
   aspect-ratio: 16 / 9;
 }
 
+/* ── Inbox: the list, and what peeq read of the selected video beside it. ── */
+.iblist {
+  min-width: 0;
+}
+/* 68ch of page at most while the list stands alone: a row is read, and its two
+   buttons must not drift a screen's width away from its title. */
+.inbox:not(.split) {
+  max-width: 720px;
+}
+.inbox.split {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  align-items: start;
+}
+/* The pane fills the window from the page's own top edge, so the decision bar
+   is always on screen. It ends the page: the usual room below a list would only
+   add a scroll that leads nowhere. */
+.page:has(.inbox.split) {
+  padding-bottom: var(--dock-h, 0px);
+}
+.inbox.split .iblist {
+  padding: 0 16px 32px 0;
+}
+.ibread {
+  position: sticky;
+  top: var(--page-pad-top);
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--page-pad-top) - var(--dock-h, 0px));
+  border-left: 1px solid var(--color-border);
+}
+.ibhead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0 12px;
+  margin-top: -8px;
+  background: linear-gradient(var(--color-bg) 85%, transparent);
+}
+.ibtools {
+  display: flex;
+  gap: 8px;
+}
+.ibtools + .ibtools {
+  margin-top: 8px;
+}
+.ibtools select {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--color-muted);
+}
+.ibtools .ui-btn {
+  flex: none;
+}
+.ibtools .searchfield {
+  flex: 1.4 1 0;
+}
+.ibrow {
+  border-radius: var(--radius-ui-lg);
+}
+.ibpick {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  padding: 10px;
+  border-radius: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ibpick:hover {
+  background: var(--color-border-soft);
+}
+.is-hover-locked .ibpick:hover {
+  background: none;
+}
+.ibrow.on .ibpick {
+  background: var(--color-rail-sel);
+}
+.ibpick .thumb,
+.ibmeta,
+.ibnote {
+  display: block;
+}
+.ibtitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--color-ink);
+}
+.ibmeta,
+.ibnote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.ibmeta {
+  margin-top: 2px;
+}
+.ibnote {
+  color: var(--color-kept);
+}
+.ibacts {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px 14px;
+}
+.ibacts .ui-btn {
+  min-height: 44px;
+}
+.ibacts .ui-btn:first-child {
+  flex: 1;
+}
+.is-hover-locked .ibacts .ui-btn--secondary:hover:not(:disabled) {
+  background: var(--color-active);
+  color: var(--color-ink-dim);
+  border-color: var(--color-border);
+}
+.is-hover-locked .ibacts .ui-btn--ghost:hover:not(:disabled) {
+  background: transparent;
+  color: var(--color-muted);
+}
+.ibscroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 36px 32px;
+}
+.ibscroll > *,
+.ibdecide {
+  max-width: 720px;
+}
+.ibscroll h1 {
+  margin: 0;
+  font-size: var(--text-display);
+  font-weight: 500;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.ibsub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 8px;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.ibsub a:hover {
+  color: var(--color-ink);
+}
+.ibdecide {
+  display: flex;
+  gap: 10px;
+  margin: 0 36px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-border);
+}
+.ibdecide .ui-btn:first-child {
+  min-width: 200px;
+}
+.ibdecide kbd {
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: 18px;
+  opacity: 0.75;
+}
+@media (pointer: coarse) {
+  .ibdecide kbd {
+    display: none;
+  }
+}
+.ibempty h1 {
+  margin: 0 0 8px;
+  font-size: var(--text-display);
+  font-weight: 500;
+}
+.ibempty p {
+  color: var(--color-muted);
+}
+
+/* ── Reading: what peeq wrote about a video, set as prose. ── */
+.prose p {
+  margin: 0;
+  max-width: 66ch;
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--color-ink-dim);
+}
+.prose p + p {
+  margin-top: 14px;
+}
+.readbody {
+  margin-top: 24px;
+}
+.readpoints {
+  max-width: 720px;
+  margin-top: 28px;
+  border-top: 1px solid var(--color-border);
+}
+.readpoints li {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border-soft);
+  color: var(--color-ink-dim);
+}
+.readpoints .ts {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.deep-open {
+  margin: 16px 0 0 -12px;
+}
+.deep-open + .prose {
+  margin-top: 16px;
+}
+.readtranscript {
+  margin-top: 28px;
+}
+.readnote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+}
+.ibscroll > .readnote {
+  margin-top: 24px;
+}
+.readnocaptions {
+  display: grid;
+  gap: 12px;
+}
+/* yt-dlp's own words, so they wrap rather than scroll. */
+.readreason {
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: var(--radius-ui-sm);
+  background: var(--color-panel);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  color: var(--color-ink-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ── Library (Task 14): filter chips + video grid. ──────────────────────── */
 
 .chips {
@@ -1104,11 +1337,10 @@ body:has(.nowdock) {
   border-color: var(--color-faint);
 }
 /* The canonical active-pill style: a soft accent tint, shared by every filter
-   pill (status .chip and category .catchip alike). A solid inverted fill read
+   pill. A solid inverted fill read
    as too loud for the always-present "All" — this keeps the selected pill legible
    without shouting. Add any new pill type's `.on` state to this selector. */
 .chip.on,
-.catchip.on,
 .card .hd .src-pill {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent-strong);
@@ -1120,62 +1352,15 @@ body:has(.nowdock) {
   font-size: var(--text-micro);
   opacity: 0.7;
 }
-/* The -10px pulls this row up under the status chips it refines: on the Library
-   the two rows are a pair, and the full 18px between them read as two unrelated
-   bars. */
-.catchips {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: -10px 0 22px;
-}
-/* …but a row that IS the page's first chip row — every .chips row, and on the
-   Inbox the channel row, which has no status chips above it, only the .listbar
-   — was having the pull close the gap under the search box to 8px, where every
-   other list sits 18px clear of its toolbar. The modifier hands the row the
-   spacing .chips has, so the Inbox's toolbar-to-chips gap matches the Library's,
-   the Channels list's and History's. Both the bare row and the .pillstrip
-   wrapper carry it, because inside a strip the wrapper owns the outer margin and
-   the row's own is zeroed. */
-.catchips.lead,
+/* …but a row that IS the page's first chip row sits a full 18px clear of the
+   toolbar above it. */
 .pillstrip.lead {
   margin-top: 0;
-}
-.catchip {
-  min-height: 32px;
-  padding: 0 14px;
-  border-radius: 999px;
-  font-family: var(--font-sans);
-  border: 1px solid var(--color-border-soft);
-  background: transparent;
-  color: var(--color-muted);
-  font-size: var(--text-ui);
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-}
-.catchip:hover {
-  color: var(--color-ink-dim);
-  border-color: var(--color-faint);
-}
-.catchip .dotc {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.catchip .n {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--text-micro);
-  opacity: 0.65;
 }
 
 /* PillStrip — keeps a pill row on a single line and scrolls it sideways instead
    of wrapping. It wraps both kinds of row: the status .chips row and the
-   category/channel .catchips row. The wrapper carries the row's old outer
+   category/channel row. The wrapper carries the row's old outer
    margin; the inner row switches to nowrap. A `<`/`>` chevron button (plus an
    edge fade) shows on each side only while there is more to scroll that way —
    the .l / .r classes are toggled by the component from scroll position. */
@@ -1190,17 +1375,14 @@ body:has(.nowdock) {
 .pillstrip-scroll::-webkit-scrollbar {
   display: none;
 }
-.pillstrip .catchips,
 .pillstrip .chips {
   flex-wrap: nowrap;
   width: max-content;
   margin: 0;
 }
-.pillstrip.l .catchips,
 .pillstrip.l .chips {
   padding-left: 44px;
 }
-.pillstrip.r .catchips,
 .pillstrip.r .chips {
   padding-right: 44px;
 }
@@ -1409,16 +1591,16 @@ body:has(.nowdock) {
 
    `minmax(0, 1fr)`, not `1fr`. A bare `1fr` is `minmax(auto, 1fr)`, and that
    `auto` floor is the item's min-content width — which for a video card is set
-   by `.card.video-card .by`, a `white-space: nowrap` row. So each column grew
-   to fit its OWN byline: three columns measured 303/332/282px on an iPad,
+   by its byline, a `white-space: nowrap` row. So each column grew to fit its
+   OWN byline: three columns measured 303/332/282px on an iPad,
    giving three different thumbnail sizes in one row and titles that started at
    three different heights, and once the bylines outgrew the space the grid
    overflowed the page instead of stepping down. Clamping the floor to 0 makes
    the tracks genuinely equal and lets them shrink, so the thumbnails are always
    identical and the rows always line up.
 
-   @container, not @media. The grid never gets the viewport — the 248px rail
-   and .page's 34px padding take 316px of it before the grid sees a pixel — so
+   @container, not @media. The grid never gets the viewport — the rail and
+   .page's padding take their share before the grid sees a pixel — so
    viewport breakpoints step down at the wrong moment: at a 1194px viewport the
    old `max-width: 1040px` rule did not fire, and three cards fought over 878px.
    Querying .gridwrap asks the only question that matters, how much room the
@@ -1615,19 +1797,6 @@ body:has(.nowdock) {
      out through the column it no longer sizes. */
   min-width: 0;
 }
-/* `.card` is also the Player/Share panel (border + panel fill + clip, further
-   down this file), and that rule comes later, so a video card was inheriting a
-   framed panel: a hairline box drawn from the thumbnail's edges around the title
-   and the row under it. On a grid of cards the frame is pure noise — it fences
-   off text that the thumbnail above it already groups — and the fill lifts the
-   text off the page background for no reason. `.card.video-card` out-specifies
-   the panel rule wherever it sits, so the card goes back to being just a stack:
-   full-bleed thumbnail, text on the page's own ground. */
-.card.video-card {
-  border: none;
-  background: none;
-  overflow: visible;
-}
 .thumb {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -1721,80 +1890,6 @@ body:has(.nowdock) {
   padding: 2px 7px;
   border-radius: 6px;
 }
-
-/* ── Inbox: Download / Ignore in a bar under the poster ──────────────────
-   These two rode the poster itself for one release. That put chrome over the
-   artwork — squarely over the title creators bake into the bottom third of a
-   thumbnail — and pushed .dur out of the corner it keeps on every other card
-   in the app. Under the poster the pair covers nothing and the chip goes home.
-
-   The bar shares the poster's bottom corners and drops the border between
-   them, so the two read as one object rather than a card with a tray stuck to
-   it. Everything is scoped: .thumb is shared with Library's VideoCard, and an
-   unscoped radius here would square off every poster in the app.
-
-   Position never depends on title length, because the bar sits above the
-   text — every card in a row has its Download in the same place. Always
-   visible, never revealed on hover: an action you cannot see is one a touch
-   screen cannot reach. */
-.inbox-poster {
-  display: flex;
-  flex-direction: column;
-}
-.inbox-poster .thumb {
-  border-bottom: none;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.inbox-actbar {
-  display: flex;
-  gap: 6px;
-  padding: 7px;
-  border: 1px solid var(--color-border);
-  border-top: none;
-  border-radius: 0 0 var(--radius-ui) var(--radius-ui);
-  background: var(--color-panel);
-}
-/* Download takes the room that is left; Ignore is sized by its label. The
-   destructive half should not read as the equal of the action you came to
-   press, and width still says so — it is simply no longer a bare glyph. */
-.inbox-actbar .ui-btn--secondary {
-  flex: 1;
-  min-width: 0;
-}
-/* Ignore never shrinks. .ui-btn sets no white-space, so a button squeezed
-   below its content width would wrap "Ignore" onto a second line and grow the
-   whole bar. Nothing does that at the 300px floor the grid steps down to, but
-   the rule is what makes that a guarantee rather than an observation. */
-.inbox-actbar .ui-btn--dangerQuiet {
-  flex: none;
-}
-/* Specificity, not source order. The two-line floor below is .card.video-card
-   h3 (0-2-1) and sits AFTER this block, so the .inbox-grid .card h3 this
-   replaced — also 0-2-1 — lost the tie and never took effect. Naming
-   .video-card here makes it 0-3-1, which wins wherever it is written.
-
-   Nothing follows the title in an Inbox card, so it has no neighbour to stay
-   level with and reserving lines for it only buys empty space. */
-.inbox-grid .card.video-card h3 {
-  min-height: 0;
-}
-/* The category pill lives in the thumbnail's free bottom-left corner, opposite
-   the runtime, rather than on a row of its own under the title. Text rows are
-   the wrong home for it: at the narrowest card peeq draws (228px — two columns
-   with the rail still open) a fourth item on the eyebrow truncates the channel
-   name, while this corner is the same size on every card. Same scrim treatment
-   as .dur and .tag so the three chips read as one family. */
-.thumb .metapill.oncover {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  padding: 3px 9px;
-  background: rgba(5, 8, 11, 0.72);
-  border-color: var(--color-border);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
 .thumb .resume {
   position: absolute;
   left: 0;
@@ -1809,16 +1904,8 @@ body:has(.nowdock) {
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--glow-accent);
 }
-.thumb .tag {
-  position: absolute;
-  left: 8px;
-  top: 8px;
-}
 /* .thumb-br is the poster's bottom-right row: the runtime, with the "Removed"
-   chip ahead of it when there is one. A row rather than a fourth corner,
-   because there is no free corner left — .tag.new holds top-left, the category
-   pill bottom-left, and top-right is .acts (favorite / watched), which paints
-   after the thumbnail button and would cover anything parked under it. */
+   chip ahead of it when there is one. */
 .thumb .thumb-br {
   position: absolute;
   right: 8px;
@@ -1833,296 +1920,12 @@ body:has(.nowdock) {
   right: auto;
   bottom: auto;
 }
-/* .tag.gone marks a tombstoned video: the file is gone, everything else about
-   the video is not. It sits beside the runtime rather than in a corner of its
-   own, so it never competes with .tag.new's top-left dot — the two appear
-   together on an unwatched video whose file was removed, which is the whole
-   point of showing watch state and lifecycle state separately. Same scrim as
-   .dur/.tag.new; faint rather than accented, since "the file left" is a fact
-   about the past, not something to act on. */
-.thumb .tag.gone {
-  position: static;
-  left: auto;
-  top: auto;
-  padding: 4px 9px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-faint);
-  background: rgba(5, 8, 11, 0.72);
-  border: 1px solid var(--color-border);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-.tag.new {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* Symmetric now that the pill holds nothing but its dot — the old
-     3px 9px 3px 7px was tuned to sit the dot closer to the word it led. */
-  padding: 5px 9px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.thumb-br .gone {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(5, 8, 11, 0.82);
+  font-size: var(--text-label);
   color: var(--color-ink-dim);
-  background: rgba(5, 8, 11, 0.72);
-  border: 1px solid var(--color-border);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-.tag.new::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-accent-strong);
-  box-shadow: 0 0 6px var(--glow-accent);
-}
-
-.thumb .dl {
-  position: absolute;
-  inset: 0;
-  background: rgba(5, 8, 11, 0.58);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-.ring {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  background: conic-gradient(
-    var(--color-accent) var(--p, 0%),
-    rgba(255, 255, 255, 0.14) 0
-  );
-  display: grid;
-  place-items: center;
-}
-.ring::after {
-  content: attr(data-p);
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--color-bg);
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-accent);
-}
-.thumb .dl small {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-ink-dim);
-}
-
-/* Favourite and watched, on the poster's free top-right corner (the unwatched
-   dot owns top-left). These used to be opacity:0 until .thumb:hover, with no
-   touch fallback of any kind — which on a phone or tablet meant a control that
-   could never be reached at all, since there is no hover to reveal it with and
-   nothing else on the card toggles either flag.
-
-   So they rest visible, at a strength short of full: enough to find and press
-   without a pointer, quiet enough that a grid of twenty cards does not read as
-   forty buttons. Hover and keyboard focus still bring them up to full, so the
-   card you are actually on says so. Deliberately NOT a `@media (hover: none)`
-   fallback like .kebab uses — an iPad with a trackpad reports `hover: hover`
-   and would fall through it back to the invisible branch, which is exactly the
-   hole that media query looks like it closes. Resting visibility has no such
-   gap; see .inbox-actbar on Inbox, which reaches the same conclusion.
-
-   The favourite half now carries that fact alone: the "Kept forever" row that
-   used to repeat it under the title is gone (see .life.expiring below), so a
-   lit star here is the only place a card says a video is kept. One more reason
-   it may not go back to resting invisible. */
-.thumb .acts {
-  position: absolute;
-  right: 8px;
-  top: 8px;
-  display: flex;
-  gap: 6px;
-  opacity: 0.62;
-  transition: opacity 0.16s ease;
-}
-.thumb:hover .acts,
-.thumb:focus-within .acts {
-  opacity: 1;
-}
-/* A lit toggle is state, not decoration — "Kept forever" and the watched
-   countdown are in the card foot, but the star and check are what you look at
-   on the poster. Never dim those. */
-.thumb .acts:has(.iconbtn.on) {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .thumb .acts {
-    transition: none;
-  }
-}
-.iconbtn {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 8px;
-  background: rgba(5, 8, 11, 0.78);
-  border: 1px solid var(--color-border);
-  display: grid;
-  place-items: center;
-  color: var(--color-ink-dim);
-  cursor: pointer;
-}
-.iconbtn:hover {
-  color: var(--color-ink);
-  border-color: var(--color-faint);
-}
-.iconbtn.on {
-  color: var(--color-kept);
-  border-color: var(--color-accent-dim);
-  background: color-mix(in srgb, var(--color-kept) 14%, transparent);
-}
-
-/* No inset on the text rows: the title, the channel line and the lifecycle row
-   all start on the thumbnail's left edge. They used to be held 4px inside it,
-   which was breathing room away from the card's own frame — with the frame gone
-   there is nothing to keep clear of, and a shared edge with the thumbnail gives
-   the column a single straight margin to read down. */
-.card h3 {
-  margin: 0;
-  /* Sans. A video title and a channel name are the two things you scan a list
-     FOR, and at these sizes the sans reads faster; the serif stays the app's
-     own voice (section headings, brand, modal titles). #104 flipped this to
-     sans, #154 flipped it back to serif — this settles it as sans, applied to
-     every surface a video title or channel name appears on. Only the family
-     changes: the size, leading and weight below are tuned for the two-line
-     clamp and stay as they are. */
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.26;
-  font-weight: 500;
-  /* Reserve two lines even for a one-line title, so the channel line and the
-     lifecycle pills/buttons below start at the same height on every card in a
-     row — otherwise a short title collapses the heading and drags everything
-     under it up out of alignment with its neighbours. */
-  min-height: calc(2 * 1.26em);
-}
-/* The title is a control so it opens the video like the thumbnail does — a
-   button on Library (the local player), an anchor on Inbox (the original on
-   YouTube) — and it must look exactly like the plain heading text it replaced,
-   which is why both the button chrome and the anchor's underline are reset
-   here. The line clamp lives here rather than on the h3 because it has to wrap
-   the text directly. */
-.card h3 .title-btn {
-  background: none;
-  border: none;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-decoration: none;
-  text-align: left;
-  cursor: pointer;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-/* Defensive: a heading rendered as plain text (no .title-btn) would not
-   otherwise clamp and a long title could overrun the reserved two lines. */
-.card h3:not(:has(.title-btn)) {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  transition: color 0.12s ease;
-}
-.card h3 .title-btn:hover {
-  color: var(--color-accent);
-}
-/* The title is the card's headline and now the only thing under the eyebrow,
-   so it takes back the room the category row used to occupy. Scoped to
-   .video-card, which is Library AND Inbox — both grids use the same card, so
-   both get the same headline. min-height is em-relative, so the reserved lines
-   grow with the size.
-
-   Three settings that were fighting the reader, fixed together: leading of 1.26
-   was chosen to make the reserved two-line box tidy, not to be read — at that
-   size the descenders of line one crowd the caps of line two and the block
-   reads as a slab. Weight 500 in near-paper-white on the warm dark ground
-   optically fattens the strokes (halation), so they look faintly smeared; 450
-   in ink-dim still clears 12:1 and reads sharper. And a two-line clamp cut most
-   YouTube titles mid-thought, so the clamp is three lines — the reserved block
-   grows to match, keeping every row in the grid aligned. */
-.card.video-card h3 {
-  font-size: 16.5px;
-  line-height: 1.4;
-  font-weight: 450;
-  color: var(--color-ink-dim);
-  min-height: calc(3 * 1.4em);
-}
-/* The clamp lives on whichever element wraps the text — .title-btn on both
-   Library and Inbox, the bare heading in the plain-text fallback — so both
-   branches move to three lines. */
-.card.video-card h3 .title-btn,
-.card.video-card h3:not(:has(.title-btn)) {
-  -webkit-line-clamp: 3;
-}
-.card .by {
-  font-size: 12.5px;
-  color: var(--color-muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.card .by .dot {
-  color: var(--color-faint);
-}
-/* The kicker line — channel · date — sits above the title on a video card as a
-   small eyebrow. The rule above is the base every .card .by gets; this one
-   narrows it for the video grids. Both of them — Library/archive and Inbox —
-   carry .video-card, so the scoping now layers rather than excludes: it once
-   held Inbox out, and no longer does. The byline rows that genuinely want the
-   plain treatment are the band and tombstone ones, which are not .card at all
-   and have their own rule further down.
-   Kept to a single line so a long channel name can't wrap and knock the titles
-   below it out of row alignment. */
-.card.video-card .by {
-  font-size: 11px;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  min-width: 0;
-  /* Negative on purpose, not a typo: the eyebrow is the title's kicker and has
-     to read as attached to it, but the title's line box carries ~3px of
-     half-leading above its caps (16.5px at line-height 1.4). The 4px this
-     replaces put the optical gap at ~17px, wider than the 10px between the
-     poster and the eyebrow, so the line floated between the two. -3px cancels
-     the half-leading and lands the optical gap on the same 10px. */
-  margin-bottom: -3px;
-  /* The channel name ellipsizes first (it is the only shrinkable item below),
-     but on the narrowest card even the fixed dates can outrun the width. Clip
-     there rather than let the row spill past the thumbnail's edge. */
-  overflow: hidden;
-}
-/* Only the channel name is set in caps; the date stays sentence case. The name
-   is also the only part allowed to shrink — the dot and date keep their width
-   so the row stays a single line and never wraps the date. */
-.card.video-card .by .chan-link,
-.card.video-card .by .chan-name {
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-.card.video-card .by .dot {
-  flex: none;
 }
 .metapill {
   font-family: var(--font-sans);
@@ -2442,28 +2245,6 @@ button.sleeppick.armed {
   font-size: 12px;
   margin-top: 1px;
 }
-/* The .life.kept row — a gold star and "Kept forever" under a favorite's title
-   — is gone, and with it the .life .k rules that only it used. The lit star in
-   the card's .acts already says a video is kept, on the same card, so the row
-   spent a line restating its own icon. Nothing replaces it: a favorite renders
-   no lifecycle row at all (see LifeRow in components/VideoCard.tsx). The gold
-   --color-kept still carries the fact everywhere else it appears. */
-.life.expiring {
-  color: var(--color-muted);
-}
-.decay {
-  flex: 1;
-  height: 3px;
-  border-radius: 3px;
-  background: linear-gradient(
-    90deg,
-    var(--color-danger),
-    var(--color-faint) 55%,
-    var(--color-border)
-  );
-  max-width: 78px;
-  opacity: 0.85;
-}
 
 .life.err {
   color: var(--color-danger);
@@ -2484,26 +2265,6 @@ button.sleeppick.armed {
   border-radius: 50%;
   flex-shrink: 0;
 }
-.card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-/* A tombstoned video that is not a favorite has no lifecycle row to pair the
-   Re-download button with, and space-between on a lone child parks it on the
-   left, under the title. Keep it on the right, where it sits on every other
-   card that has one. Scoped to the button on purpose: a list that wires no
-   onRedownload handler (the channel Archive tab) leaves the lifecycle row as
-   the lone child instead, and "Download failed" belongs on the left where it
-   reads on every other card. */
-.card-foot > button:only-child {
-  margin-left: auto;
-}
-/* Inbox's Download / Ignore pair used to be a .card-foot.acts-row here, under
-   the title. It lives in a bar above the text now (.inbox-actbar, in the Inbox
-   block above) — see the note there for why — so the footer rule it needed is
-   gone with it. .card-foot itself stays: Library's cards still wear it. */
 
 /* ── Add (Task 14): paste box + preview. ─────────────────────────────────── */
 
@@ -3006,8 +2767,7 @@ button.sleeppick.armed {
    wide, but "aired 11 months ago · added 11 months ago" plus a long channel
    name still overflows a narrow stage, and wrapping beats truncating here
    because nothing else on the line is competing for the space. */
-.playmeta .by,
-.unfetched-ident .by {
+.playmeta .by {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3018,9 +2778,7 @@ button.sleeppick.armed {
   min-width: 0;
 }
 .playmeta .by .chan-link,
-.playmeta .by .chan-name,
-.unfetched-ident .by .chan-link,
-.unfetched-ident .by .chan-name {
+.playmeta .by .chan-name {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   font-weight: 500;
@@ -3030,8 +2788,7 @@ button.sleeppick.armed {
   min-width: 0;
   flex: 0 1 auto;
 }
-.playmeta .by .dot,
-.unfetched-ident .by .dot {
+.playmeta .by .dot {
   color: var(--color-faint);
   flex: none;
 }
@@ -6692,169 +6449,8 @@ details.tomb-sect[open] > summary svg {
   line-height: 1.55;
 }
 
-/* The Inbox poster's bottom row: the category pill left, the runtime right.
-   The pill's text carries a subcategory too, so it is laid out beside the
-   runtime rather than in its own corner: the row gives the runtime its full
-   width and the pill cuts its label instead of running under it. */
-.thumb .inbox-thumb-bottom {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.thumb .inbox-thumb-bottom .dur,
-.thumb .inbox-thumb-bottom .metapill.oncover {
-  position: static;
-  left: auto;
-  right: auto;
-  bottom: auto;
-}
-.thumb .inbox-thumb-bottom .dur {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.thumb .inbox-thumb-bottom .metapill.oncover {
-  min-width: 0;
-}
-.inbox-cat .dotc {
-  flex-shrink: 0;
-}
-.inbox-cat .metapill-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ── inbox summaries ──────────────────────────────────────────────────── */
-
-/* Top-left, not the bottom-left corner the shared `.metapill.oncover` rule
-   places it in. That rule is the Library's category pill, which belongs down
-   there beside the runtime because a category is a fact about a video you
-   already have. This marker is about work in progress, and it reads better in
-   the corner the eye starts from — nothing else in the Inbox card competes for
-   it, since the poster carries only the runtime.
-
-   Scoped by the two state classes rather than by the grid, so the override
-   travels with the pill instead of depending on where it is rendered. The
-   `bottom: auto` is required, not tidiness: an absolutely positioned element
-   with both top and bottom set stretches to span them.
-
-   Note `.thumb .tag` also lives at top-left, for the Library's "New" chip. No
-   Inbox card renders one, so the two never meet — but they would overlap if
-   this pill were ever used on a card that has one. */
-.thumb .metapill.oncover.has-summary,
-.thumb .metapill.oncover.is-reading,
-.thumb .metapill.oncover.is-failed,
-.thumb .metapill.oncover.is-nocaptions {
-  top: 8px;
-  bottom: auto;
-}
-
-/* The three states of the Inbox card's summary marker. All ride the existing
-   `.thumb .metapill.oncover` slot — position, scrim and blur are inherited from
-   it, so only the colour differs and the marker cannot drift out of the corner
-   the Library's category pill uses.
-
-   `has-summary` takes the accent because a lit accent is this app's colour for
-   an active choice, and a card with a summary is the one offering you something
-   to read. `is-reading` stays faint: it is a promise, not an invitation.
-   `is-failed` takes danger, the same colour the Player's own failure line uses,
-   so one video does not describe one failure in two colours. */
-.thumb .metapill.oncover.has-summary {
-  color: var(--color-accent-strong);
-  border-color: var(--color-accent-dim);
-}
-.thumb .metapill.oncover.is-reading {
-  color: var(--color-faint);
-}
-.thumb .metapill.oncover.is-failed {
-  color: var(--color-danger);
-  border-color: color-mix(in srgb, var(--color-danger) 40%, transparent);
-}
-
-/* The read state as a button. It has to read as pressable at thumbnail scale,
-   and the tinted-on-scrim version above is a label — a label with a click
-   handler is a control nobody finds. What makes this one a button is the verb,
-   the chevron pointing somewhere, the pale edge and the shadow lifting it off
-   the artwork; it does NOT need a filled accent to say so, which is what it
-   used to use.
-
-   That fill was wrong twice over. Its label was --color-ink-dim on
-   --color-accent-strong, which is 2.4:1 — under the 4.5:1 floor and under even
-   the 3:1 large-text floor, so the word went chalky and the 1.9-weight glyphs
-   nearly dissolved. And it was the only solid accent fill in the app, sitting
-   directly above Download: the chip outranked the primary action beneath it.
-   So the chip goes back to the scrim the rest of the poster uses, takes the
-   card title's ink for its label, and keeps the accent on the leading mark
-   alone — enough to say the feature is ours without a coloured slab.
-
-   The placement is unchanged and still deliberate: the action bar cannot hold a
-   third label at the 300px card the two-column grid draws, and a button that
-   disappears on the cards with no summary would move Download on every row.
-
-   It carries `.metapill`, not `.ui-btn`: it belongs to the chip family already
-   on the poster (.dur, .tag, .metapill), and `.ui-btn--sm`'s 32px box would
-   make it the largest thing on the thumbnail. `.metapill` sets the face, size
-   and weight for both the span and the button form, so nothing here repeats
-   them — only what a pressable chip changes. */
-.thumb .metapill.oncover.summary-open {
-  /* A point over the chip family's 11px, and the icons are set to 12px to
-     match. At 11px against 13px glyphs the label lost its own button: the
-     lettering has to be at least the size of the marks either side of it, or
-     the thing reads as icon clutter rather than as a word you can press. The
-     extra point also carries the box to 28px, close enough to the bar's 32px
-     buttons to be the same size of target under a fingertip. */
-  font-size: 12px;
-  padding: 4px 8px 4px 7px;
-  border-radius: 8px;
-  /* The card title's ink, and never anything brighter: the chip names what the
-     title names, so the two say it in one voice. The scrim is 80% opaque, so
-     what the label actually sits on moves with the artwork — 14:1 over a dark
-     poster, around 9:1 over a bright one. Both ends clear 4.5:1; the accent
-     fill this replaces was 2.4:1 everywhere.
-
-     A little more opaque than the shared .oncover scrim, and the blur it turns
-     off is turned back on here — both are inherited values restated rather than
-     defaults, because this chip carries a word to be read where the others
-     carry a fact to be glanced at, and artwork showing through a label is the
-     thing that made the old one hard to read. */
-  color: var(--color-ink-dim);
-  background: rgba(5, 8, 11, 0.8);
-  /* Paper at rest, not accent: the hairline is what separates the pressable
-     chip from the .has-summary label above, which keeps the chip family's
-     border colour. An accent edge here would read as the old fill's ghost —
-     :hover below spends it deliberately, which only works while rest does not.
-     Derived from the ink rather than written as its hex, so the edge follows
-     the token the day it moves. */
-  border-color: color-mix(in srgb, var(--color-ink-dim) 22%, transparent);
-  box-shadow: 0 2px 10px rgb(5 8 11 / 0.35);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  cursor: pointer;
-}
-/* The one warm mark. It is the leading glyph only — the label and the chevron
-   stay in the title's ink, which is why this is a child selector and not a
-   colour on the chip. */
-.thumb .metapill.oncover.summary-open > :first-child {
-  color: var(--color-accent-strong);
-}
-.thumb .metapill.oncover.summary-open:hover {
-  background: rgba(5, 8, 11, 0.9);
-  border-color: var(--color-accent-strong);
-}
-/* The app's own ring, restored. The --color-ink override this replaces existed
-   only because an accent ring was invisible against an accent fill. */
-.thumb .metapill.oncover.summary-open:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 /* The transcript panel's download row: .txt, .vtt and Copy. Named for what it
-   is now that the Player, the share page and the inbox video page all render
+   is now that the Player, the share page and the reading page all render
    the one component — .sharepage-dl below carried these rules while the markup
    was hand-written twice, and the Player duplicated them as inline styles. */
 .transcript-dl {
@@ -6869,19 +6465,6 @@ details.tomb-sect[open] > summary svg {
   gap: 4px;
   cursor: pointer;
   text-decoration: none;
-}
-/* The transcript sits below the summary and shares its measure's ceiling, not
-   the summary's own 66ch — a transcript is scanned for a word, not read as
-   prose, and a narrow column makes that harder rather than easier. */
-.unfetched-transcript {
-  margin-top: 26px;
-}
-
-/* A card peeq has not read yet has nothing behind it, and `.card`'s shared
-   grid-tile rule would otherwise offer a pointer that does nothing — the exact
-   gap this feature set out to close, reintroduced one state along. */
-.card.video-card.is-inert {
-  cursor: default;
 }
 
 /* The page for a video peeq has read but not downloaded. Bounded well below
@@ -6922,19 +6505,11 @@ details.tomb-sect[open] > summary svg {
 .unfetched-ident {
   min-width: 0;
 }
-/* Weight 450 in ink-dim, the same ink a video title carries in the library
-   grid (.card.video-card h3) and on the Player (.playmeta h1). Weight 500 in
-   full ink halates on the warm dark ground at any size — see the card's block
-   for the long form of that argument — and this page had been the one place
-   still setting it that way. The size stays its own: this title has a wide
-   column and no video above it to say what you are looking at. */
 .unfetched-ident h1 {
-  margin: 6px 0 0;
-  font-family: var(--font-sans);
+  margin: 0;
   font-size: var(--text-title);
-  font-weight: 450;
-  color: var(--color-ink-dim);
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1.3;
   text-wrap: balance;
 }
 .unfetched-acts {
@@ -6950,72 +6525,6 @@ details.tomb-sect[open] > summary svg {
   margin: 10px 0 0;
   font-size: var(--text-label);
   color: var(--color-accent-strong);
-}
-
-/* The summary is the entire page, so it is set for reading rather than packed
-   into a panel: body-size type, generous leading, and a measure that stops at
-   66 characters wherever the window ends up. */
-.unfetched-body {
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 1px solid var(--color-border-soft);
-}
-.unfetched-body p {
-  margin: 0 0 14px;
-  max-width: 66ch;
-  color: var(--color-ink-dim);
-  font-size: var(--text-body);
-  line-height: 1.65;
-}
-.unfetched-body p:last-child {
-  margin-bottom: 0;
-}
-/* The in-depth text on this page reads at the page's own size and measure, not
-   the card's, under a rule like the one above the summary. */
-.unfetched-body .deep-open {
-  margin-top: 18px;
-}
-.unfetched-body .deep {
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 1px solid var(--color-border-soft);
-}
-.unfetched-body .deep .lead,
-.unfetched-body .deep p,
-.unfetched-body .deep h4 {
-  margin-bottom: 0;
-  max-width: 66ch;
-  font-size: var(--text-body);
-}
-.unfetched-body .deep h4 {
-  margin-bottom: 6px;
-}
-.unfetched-empty {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-faint);
-}
-/* The fetcher gave up: what happened, its own reason, and the retry. */
-.unfetched-nocaptions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.unfetched-nocaptions .errline {
-  margin-bottom: 0;
-}
-/* yt-dlp's own words, so they wrap rather than scroll: the line is a URL-free
-   sentence or two, and a phone has no room for a horizontal scroller. */
-.unfetched-reason {
-  margin: 0;
-  padding: 10px 13px;
-  font-size: 12px;
-  color: var(--color-ink-dim);
-  background: color-mix(in srgb, var(--color-ink-dim) 6%, transparent);
-  border-radius: var(--radius-ui-sm);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* Below this the poster would be squeezed to a stamp beside the title, so it

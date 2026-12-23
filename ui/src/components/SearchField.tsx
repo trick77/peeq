@@ -20,6 +20,7 @@ export function SearchField({
   placeholder,
   label,
   maxWidth = 600,
+  focusOnMount = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -29,8 +30,14 @@ export function SearchField({
   // field had no name at all.
   label: string;
   maxWidth?: number;
+  /** For a field that appears because someone asked to search. */
+  focusOnMount?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusOnMount) ref.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on mount only
+  }, []);
 
   // "/" focuses the field. Bail whenever the keystroke is already going
   // somewhere that wants it — another field, a contenteditable, or a chord
