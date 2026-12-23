@@ -1619,8 +1619,9 @@ body:has(.nowdock) {
   }
 }
 
-/* Up to three cards across, growing to fill the width rather than auto-filling
-   more fixed-width columns; steps down to 2 then 1 so cards never get cramped.
+/* Three cards across, growing to fill the width; steps down to 2 then 1 so
+   cards never get cramped, and up to 4 then 5 so posters never get huge (three
+   across a 1660px grid were 540px each).
    Two things make that hold that a plain `repeat(3, 1fr)` + viewport media
    queries did not.
 
@@ -1642,10 +1643,11 @@ body:has(.nowdock) {
    grid actually has, and keeps working if the rail's width ever changes.
 
    The thresholds are the widths at which the next step down stops being an
-   improvement: 940px is 3 × 300 + 2 gaps, 620px is 2 × 300 + 1 gap.
+   improvement: 940px is 3 × 300 + 2 gaps, 620px is 2 × 300 + 1 gap. 1260px is
+   4 × 300 + 3 gaps; the fifth waits for 1700px, where four pass 400px each.
 
    Because the queries are NAMED, every `.grid` must sit inside a `.gridwrap`:
-   one that does not matches neither step-down and stays three columns wide at
+   one that does not matches no step and stays three columns wide at
    every width, phone included. gridlayout.test.ts pins that. */
 .gridwrap {
   container-type: inline-size;
@@ -1655,6 +1657,16 @@ body:has(.nowdock) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 32px 20px;
+}
+@container gridwrap (min-width: 1260px) {
+  .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container gridwrap (min-width: 1700px) {
+  .grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 @container gridwrap (max-width: 939px) {
   .grid {
@@ -1770,10 +1782,9 @@ body:has(.nowdock) {
 .cont {
   margin-bottom: 32px;
 }
+/* The columns are .grid's, so both lists share their edges. */
 .contgrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
+  row-gap: 12px;
 }
 .contcard {
   display: grid;
@@ -1802,12 +1813,42 @@ body:has(.nowdock) {
   margin-top: 8px;
 }
 @container gridwrap (max-width: 619px) {
-  .contgrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .contcard {
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 12px;
+  }
+}
+/* Folded, the strip is one row of whatever .grid is showing, or four rows where
+   there is a single column. When nothing is folded away, neither is there a
+   button to show it. */
+@container gridwrap (min-width: 1700px) {
+  .contgrid.folded > :nth-child(n + 6),
+  .contgrid.folded:not(:has(> :nth-child(6))) + .ui-btn {
+    display: none;
+  }
+}
+@container gridwrap (min-width: 1260px) and (max-width: 1699px) {
+  .contgrid.folded > :nth-child(n + 5),
+  .contgrid.folded:not(:has(> :nth-child(5))) + .ui-btn {
+    display: none;
+  }
+}
+@container gridwrap (min-width: 940px) and (max-width: 1259px) {
+  .contgrid.folded > :nth-child(n + 4),
+  .contgrid.folded:not(:has(> :nth-child(4))) + .ui-btn {
+    display: none;
+  }
+}
+@container gridwrap (min-width: 620px) and (max-width: 939px) {
+  .contgrid.folded > :nth-child(n + 3),
+  .contgrid.folded:not(:has(> :nth-child(3))) + .ui-btn {
+    display: none;
+  }
+}
+@container gridwrap (max-width: 619px) {
+  .contgrid.folded > :nth-child(n + 5),
+  .contgrid.folded:not(:has(> :nth-child(5))) + .ui-btn {
+    display: none;
   }
 }
 /* An empty list, in the place its rows would take. */

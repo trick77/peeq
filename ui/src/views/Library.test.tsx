@@ -815,15 +815,18 @@ describe("Library", () => {
       expect(screen.queryByText("No videos match.")).toBeNull();
     });
 
-    it("fold after four", async () => {
-      serve(started(6));
+    it("fold, and unfold on request", async () => {
+      serve(started(8));
       render(
         <Library onOpenVideo={() => {}} search="" onSearchChange={() => {}} />,
       );
-      await screen.findByText("started 3");
-      expect(screen.queryByText("started 4")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
-      expect(screen.getByText("started 5")).toBeInTheDocument();
+      await screen.findByText("started 5");
+      expect(screen.queryByText("started 6")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+      expect(screen.getByText("started 7")).toBeInTheDocument();
+      expect(document.querySelector(".contgrid.folded")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(screen.queryByText("started 6")).toBeNull();
     });
   });
 

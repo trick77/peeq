@@ -32,7 +32,7 @@ function columnRules(selector: string): string[] {
 }
 
 describe("grid tracks", () => {
-  it.each([".grid", ".contgrid", ".setrow"])(
+  it.each([".grid", ".setrow"])(
     "clamps every %s track's floor to 0",
     (selector) => {
       const rules = columnRules(selector);
@@ -48,4 +48,38 @@ describe("grid tracks", () => {
       }
     },
   );
+});
+
+// The folded strip hides everything past one row, and .grid decides how long a
+// row is. The two lists of steps drifting apart leaves a card alone in a second
+// row, or a hole at the end of the first.
+describe("the folded Continue strip", () => {
+  const steps = (re: RegExp) =>
+    new Map([...CSS.matchAll(re)].map((m) => [m[1], Number(m[2])]));
+  const columns = steps(
+    /@container gridwrap ([^{]+?) \{\s*\.grid \{\s*grid-template-columns: repeat\((\d), minmax\(0, 1fr\)\)/g,
+  );
+  const firstHidden = steps(
+    /@container gridwrap ([^{]+?) \{\s*\.contgrid\.folded > :nth-child\(n \+ (\d)\),\s*\.contgrid\.folded:not\(:has\(> :nth-child\(\2\)\)\) \+ \.ui-btn \{\s*display: none/g,
+  );
+
+  it("ends where the grid's row does", () => {
+    expect(columns).toEqual(
+      new Map([
+        ["(min-width: 1260px)", 4],
+        ["(min-width: 1700px)", 5],
+        ["(max-width: 939px)", 2],
+      ]),
+    );
+    expect(firstHidden).toEqual(
+      new Map([
+        ["(min-width: 1700px)", 6],
+        ["(min-width: 1260px) and (max-width: 1699px)", 5],
+        ["(min-width: 940px) and (max-width: 1259px)", 4],
+        ["(min-width: 620px) and (max-width: 939px)", 3],
+        // One column: four rows, not one.
+        ["(max-width: 619px)", 5],
+      ]),
+    );
+  });
 });
