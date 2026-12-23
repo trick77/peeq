@@ -1071,36 +1071,33 @@ body:has(.nowdock) {
   aspect-ratio: 16 / 9;
 }
 
-/* ── Inbox: the list, and what peeq read of the selected video beside it. ── */
+/* ── Inbox: new uploads on the Library's grid, each with its decision. ── */
 .iblist {
   min-width: 0;
 }
-/* 68ch of page at most while the list stands alone: a row is read, and its two
-   buttons must not drift a screen's width away from its title. */
-.inbox:not(.split) {
+/* Rows are read, and their two buttons must not drift a screen's width away
+   from the title. */
+.inbox:not(.cards) {
   max-width: 720px;
 }
-.inbox.split {
-  display: grid;
-  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-  align-items: start;
+/* dense: the panel follows its card in the document and takes a full row, and
+   the cards after it move up to finish the card's own. */
+.inbox.cards .grid {
+  grid-auto-flow: dense;
 }
-/* The pane fills the window from the page's own top edge, so the decision bar
-   is always on screen. It ends the page: the usual room below a list would only
-   add a scroll that leads nowhere. */
-.page:has(.inbox.split) {
-  padding-bottom: var(--dock-h, 0px);
+.inbox.cards .ibhead {
+  position: static;
+  margin: 0;
+  padding: 0 0 24px;
 }
-.inbox.split .iblist {
-  padding: 0 16px 32px 0;
+.inbox.cards .ibtools select {
+  flex: 0 1 220px;
 }
-.ibread {
-  position: sticky;
-  top: var(--page-pad-top);
-  display: flex;
-  flex-direction: column;
-  height: calc(100dvh - var(--page-pad-top) - var(--dock-h, 0px));
-  border-left: 1px solid var(--color-border);
+.inbox.cards .ibtools .searchfield {
+  flex: 0 1 300px;
+}
+.inbox.cards .ibtools > .ui-btn:last-child:not(.ui-btn--icon) {
+  margin-left: auto;
 }
 .ibhead {
   position: sticky;
@@ -1128,9 +1125,6 @@ body:has(.nowdock) {
 .ibtools .searchfield {
   flex: 1.4 1 0;
 }
-.ibrow {
-  border-radius: var(--radius-ui-lg);
-}
 .ibpick {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
@@ -1138,35 +1132,30 @@ body:has(.nowdock) {
   align-items: start;
   width: 100%;
   padding: 10px;
-  border-radius: inherit;
+  border-radius: var(--radius-ui-lg);
   color: inherit;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
 }
-.ibpick:hover {
+.ibrows .ibpick:hover {
   background: var(--color-border-soft);
 }
 .is-hover-locked .ibpick:hover {
   background: none;
 }
-.ibrow.on .ibpick {
-  background: var(--color-rail-sel);
-}
 .ibpick .thumb,
-.ibmeta,
+.ibtitle,
 .ibnote {
   display: block;
 }
+/* The whole title: it is half of what the decision is made from. */
 .ibtitle {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: 1.4;
   color: var(--color-ink);
+  overflow-wrap: anywhere;
 }
 .ibmeta,
 .ibnote {
@@ -1177,6 +1166,7 @@ body:has(.nowdock) {
   color: var(--color-muted);
 }
 .ibmeta {
+  display: block;
   margin-top: 2px;
 }
 .ibnote {
@@ -1193,54 +1183,7 @@ body:has(.nowdock) {
 .ibacts .ui-btn:first-child {
   flex: 1;
 }
-.is-hover-locked .ibacts .ui-btn--secondary:hover:not(:disabled) {
-  background: var(--color-active);
-  color: var(--color-ink-dim);
-  border-color: var(--color-border);
-}
-.is-hover-locked .ibacts .ui-btn--ghost:hover:not(:disabled) {
-  background: transparent;
-  color: var(--color-muted);
-}
-.ibscroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 36px 32px;
-}
-.ibscroll > *,
-.ibdecide {
-  max-width: 720px;
-}
-.ibscroll h1 {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: 500;
-  line-height: 1.2;
-  text-wrap: balance;
-}
-.ibsub {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-  margin-top: 8px;
-  font-size: var(--text-label);
-  color: var(--color-muted);
-}
-.ibsub a:hover {
-  color: var(--color-ink);
-}
-.ibdecide {
-  display: flex;
-  gap: 10px;
-  margin: 0 36px;
-  padding: 14px 0;
-  border-top: 1px solid var(--color-border);
-}
-.ibdecide .ui-btn:first-child {
-  min-width: 200px;
-}
-.ibdecide kbd {
+.ibacts kbd {
   padding: 0 5px;
   border: 1px solid currentColor;
   border-radius: 4px;
@@ -1250,9 +1193,143 @@ body:has(.nowdock) {
   opacity: 0.75;
 }
 @media (pointer: coarse) {
-  .ibdecide kbd {
+  .ibacts kbd {
     display: none;
   }
+}
+/* A card. The buttons sit on its floor, so a row of cards has them on one line
+   whatever the titles' lengths. */
+.cards .ibrow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cards .ibrow,
+.ibpanel {
+  scroll-margin: 16px 0 calc(16px + var(--dock-h, 0px));
+}
+.cards .ibpick {
+  display: block;
+  padding: 0;
+  border-radius: var(--radius-ui);
+}
+.cards .ibpick .ibtitle {
+  margin-top: 10px;
+}
+.cards .ibpick:hover .ibtitle {
+  color: var(--color-accent-strong);
+}
+.cards .is-hover-locked .ibpick:hover .ibtitle {
+  color: var(--color-ink);
+}
+.cards .ibrow.on .thumb {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 3px;
+}
+.cards .ibmeta {
+  display: flex;
+}
+.cards .ibmeta .chan-link,
+.cards .ibmeta .chan-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cards .ibmeta .when {
+  flex: none;
+  white-space: pre;
+}
+.cards .ibacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  margin-top: auto;
+  padding: 14px 0 0;
+}
+.cards .ibacts .ui-btn--ghost {
+  border-color: var(--color-border);
+}
+/* The open card's summary, across the grid. */
+.ibpanel {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: -12px;
+  padding: 24px 28px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-ui-lg);
+  background: var(--color-rail-sel);
+}
+.ibpanel .readbody {
+  margin-top: 0;
+}
+/* Two short columns instead of one wall. The cap keeps a line readable. */
+.ibpanel .prose,
+.ibpanel .readpoints {
+  max-width: 1200px;
+  columns: 2 380px;
+  column-gap: 48px;
+}
+.ibpanel .prose p {
+  max-width: none;
+  font-family: var(--font-sans);
+  font-size: var(--text-ui);
+  line-height: 1.6;
+  orphans: 3;
+  widows: 3;
+}
+.ibpanel .prose h2 {
+  break-after: avoid;
+}
+.ibpanel .readpoints {
+  margin-top: 18px;
+  border-top: 0;
+}
+.ibpanel .readpoints li {
+  break-inside: avoid;
+}
+.ibpanel .readbody > .prose + .prose {
+  margin-top: 20px;
+}
+.readlinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-top: 12px;
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.readlinks .ui-btn {
+  margin: 0;
+  padding: 0;
+  font-weight: 400;
+}
+.readlinks .ui-btn:hover:not(:disabled) {
+  background: none;
+}
+.readlinks a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+.readlinks a:hover {
+  color: var(--color-ink);
+}
+/* The category is no link, so it stands apart from them. */
+.readlinks > span {
+  margin-left: auto;
+}
+.is-hover-locked .ibacts .ui-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent-strong) 12%, transparent);
+  border-color: var(--color-accent-dim);
+}
+.is-hover-locked .ibacts .ui-btn--secondary:hover:not(:disabled) {
+  background: var(--color-active);
+  color: var(--color-ink-dim);
+  border-color: var(--color-border);
+}
+.is-hover-locked .ibacts .ui-btn--ghost:hover:not(:disabled) {
+  background: transparent;
+  color: var(--color-muted);
 }
 .ibempty h1 {
   margin: 0 0 8px;
@@ -1345,9 +1422,6 @@ body:has(.nowdock) {
   align-items: center;
   gap: 8px;
   color: var(--color-muted);
-}
-.ibscroll > .readnote {
-  margin-top: 24px;
 }
 .readnocaptions {
   display: grid;
@@ -1492,6 +1566,18 @@ body:has(.nowdock) {
 .toolrow .texttabs {
   margin-right: auto;
 }
+/* Search gives up width before the last select drops to a line of its own. The
+   basis is the narrowest the three get beside each other. */
+.toolrow .tools {
+  display: flex;
+  flex: 1 1 560px;
+  justify-content: flex-end;
+  gap: 16px;
+}
+.toolrow .tools .searchfield {
+  flex-basis: 140px;
+  min-width: 140px;
+}
 @media (max-width: 767px) {
   .toolrow {
     gap: 8px;
@@ -1500,6 +1586,10 @@ body:has(.nowdock) {
   .toolrow .texttabs {
     flex: 0 0 100%;
     gap: 18px;
+  }
+  .toolrow .tools {
+    flex-basis: 100%;
+    gap: 8px;
   }
   /* Narrow enough to share a line with the select beside it. */
   .toolrow .searchfield {

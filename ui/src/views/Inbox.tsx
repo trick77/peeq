@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { SearchField } from "../components/SearchField";
 import { Icon } from "../icons";
 import { Button, Spinner, controlClass } from "../ui";
@@ -9,19 +9,20 @@ import { overlayOwnsKeys } from "../shortcuts";
 import { INBOX_SORT_OPTIONS } from "./Library";
 import { channelsOf, compareBy, matchesSearch } from "./inbox/order";
 import { InboxRow } from "./inbox/InboxRow";
-import { ReadingPane, type SummaryEvent } from "./inbox/ReadingPane";
+import { SummaryPanel, type SummaryEvent } from "./inbox/SummaryPanel";
 import { hasPage } from "./inbox/state";
 import { useInboxItems } from "./inbox/useInboxItems";
 
-// Room for the list and a readable measure beside it, with the rail open.
-// Below it the list stands alone and a row opens the reading page.
-const SPLIT_QUERY = "(min-width: 960px)";
+// Room for two cards beside the open rail. Below it the uploads are rows, and
+// one opens the reading page.
+const CARDS_QUERY = "(min-width: 960px)";
 
 // A 40-video download is not a click to fire by accident.
 const CONFIRM_ABOVE = 10;
 
-// Inbox — new uploads awaiting a keep/ignore call: a list on the left, what
-// peeq read of the selected one on the right, and the decision under it. The
+// Inbox — new uploads awaiting a keep/ignore call, on the Library's grid. The
+// call is made from poster, title, channel and length, so every card carries
+// it; what peeq read of a video opens under its row, for the doubtful ones. The
 // API calls these videos "pending" throughout.
 //
 // Posters go through /api/pending/{id}/thumbnail: the browser never loads one
@@ -44,7 +45,7 @@ export function Inbox({
   onCountChange?: (n: number | undefined) => void;
   onOpenChannel?: (id: string) => void;
   /**
-   * Opens a video's reading page, where there is no room for the pane. It is
+   * Opens a video's reading page, where there is no room for cards. It is
    * the URL the video keeps once it is downloaded.
    */
   onOpen?: (id: string) => void;
@@ -63,10 +64,11 @@ export function Inbox({
    * means nothing; a change triggers a quiet refetch.
    */
   liveTick?: number;
-  /** The newest summary event off the live stream, for the pane. */
+  /** The newest summary event off the live stream, for the open summary. */
   summaryEvent?: SummaryEvent | null;
 } = {}) {
-  const split = useMediaQuery(SPLIT_QUERY);
+  const cards = useMediaQuery(CARDS_QUERY);
+  // The video whose summary is open, if any.
   const [picked, setPicked] = useState<string | null>(null);
   const [channel, setChannel] = useState("all");
   const [sort, setSort] = useState<VideoSort>("newest");
@@ -104,10 +106,9 @@ export function Inbox({
         .sort(compareBy(sort)),
     [searched, inChannel, sort],
   );
-  const current = visible.find((i) => i.video_id === picked) ?? visible[0];
-  // Pinned as soon as it is shown: a new upload sorting in above must not swap
-  // the video being read, and with it what D and I decide.
-  if (current && current.video_id !== picked) setPicked(current.video_id);
+  const current = cards
+    ? visible.find((i) => i.video_id === picked)
+    : undefined;
 
   // Keyed on the ids: the array's identity changes on every recompute, and
   // re-reporting an identical list would loop through App's state and back.
@@ -118,7 +119,7 @@ export function Inbox({
   }, [orderKey]);
 
   const select = useStableCallback((item: PendingItem) => {
-    if (split) setPicked(item.video_id);
+    if (cards) setPicked(item === current ? null : item.video_id);
     else if (hasPage(item)) onOpen?.(item.video_id);
   });
   const decide = useStableCallback(
@@ -126,8 +127,8 @@ export function Inbox({
       // One decision at a time: a key pressed twice must not take the next
       // video along unseen.
       if (busyId !== null || bulkBusy) return;
-      // Deciding moves on to the next video, unless the reader picked another
-      // one while the request was out.
+      // Deciding the open video opens the next one, unless the reader moved on
+      // while the request was out.
       const at = visible.indexOf(item);
       const next = visible[at + 1] ?? visible[at - 1];
       void inbox.decide(item, kind, () => {
@@ -151,10 +152,14 @@ export function Inbox({
       }
       return;
     }
-    if (!split || !current) return;
+    if (!cards) return;
     if (key === "j" || key === "k") {
-      const next = visible[visible.indexOf(current) + (key === "j" ? 1 : -1)];
+      // With nothing open, J opens the first.
+      const at = current ? visible.indexOf(current) : -1;
+      const next = visible[at + (key === "j" ? 1 : -1)];
       if (next) setPicked(next.video_id);
+    } else if (!current) {
+      return;
     } else if (!e.repeat && key === "d") {
       decide(current, "download");
     } else if (!e.repeat && key === "i") {
@@ -195,8 +200,8 @@ export function Inbox({
   }
 
   return (
-    <div className={`inbox${split ? " split" : ""}`}>
-      <section className="iblist" aria-label="New uploads">
+    <div className={`inbox${cards ? " cards" : ""}`}>
+      <section className="iblist gridwrap" aria-label="New uploads">
         <div className="ibhead">
           <div className="ibtools">
             <select
@@ -272,35 +277,34 @@ export function Inbox({
           </p>
         ) : (
           <ul
-            className={hoverLocked ? "is-hover-locked" : undefined}
+            className={`${cards ? "grid" : "ibrows"}${hoverLocked ? " is-hover-locked" : ""}`}
             onPointerMove={
               hoverLocked ? () => setHoverLocked(false) : undefined
             }
           >
             {visible.map((item) => (
-              <InboxRow
-                key={item.video_id}
-                item={item}
-                split={split}
-                current={item === current}
-                busy={bulkBusy || busyId !== null}
-                onSelect={select}
-                onDecide={decide}
-              />
+              <Fragment key={item.video_id}>
+                <InboxRow
+                  item={item}
+                  cards={cards}
+                  open={item === current}
+                  busy={bulkBusy || busyId !== null}
+                  onSelect={select}
+                  onDecide={decide}
+                  onOpenChannel={onOpenChannel}
+                />
+                {item === current ? (
+                  <SummaryPanel
+                    item={item}
+                    onChanged={inbox.refresh}
+                    summaryEvent={summaryEvent}
+                  />
+                ) : null}
+              </Fragment>
             ))}
           </ul>
         )}
       </section>
-      {split && current ? (
-        <ReadingPane
-          item={current}
-          busy={bulkBusy || busyId !== null}
-          onDecide={decide}
-          onOpenChannel={onOpenChannel}
-          onChanged={inbox.refresh}
-          summaryEvent={summaryEvent}
-        />
-      ) : null}
     </div>
   );
 }

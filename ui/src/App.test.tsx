@@ -430,7 +430,7 @@ describe("App deep links", () => {
   // pinned is the shell's handling of where the page was opened from, which is
   // the signal the fix keys on.
   async function openInboxSummary(items: PendingItem[] = [inboxItem]) {
-    // Too narrow for the Inbox to show the text beside its list, wide enough
+    // Too narrow for the Inbox to show cards with the text under them, wide enough
     // for the rail: here a row opens the page.
     stubWidth(900);
     vi.mocked(listPendingApi).mockResolvedValue(items);
