@@ -3,7 +3,7 @@ import type { YtdlpVersion } from "../api/ytdlp";
 import { Icon, type IconName } from "../icons";
 import { CookieStatus } from "./CookieStatus";
 import { YtdlpStatus } from "./YtdlpStatus";
-import { SECTIONS, type ViewId } from "./nav";
+import { ADD_ITEM, NAV_GROUPS, navCount, type ViewId } from "./nav";
 
 // ViewId and the nav list moved to ./nav, which the mobile tab bar reads too.
 // Re-exported here because Rail was where the rest of the app imported it from.
@@ -25,11 +25,11 @@ function RailImpl({
   collapsed = false,
   onToggleCollapsed,
   pendingCount,
-  upNextCount,
-  upNextLive,
+  activityCount,
+  activityLive,
   nowPlayingDisabled = false,
   cookieStatus,
-  cookieUpdatedAtLabel,
+  onFixCookie,
   ytdlp,
 }: {
   active: ViewId;
@@ -44,25 +44,16 @@ function RailImpl({
   /**
    * Badge count for "Inbox" — new uploads awaiting a keep/ignore decision.
    * Deliberately not defaulted to 0: `undefined` means "not loaded yet", which
-   * is not the same claim as "there are none". A default would have the pill
-   * assert an empty inbox on every cold paint until the first fetch lands.
+   * is not the same claim as "there are none".
    */
   pendingCount?: number;
   /**
-   * Work in "Up next" — running plus waiting, across both lanes. Same
-   * undefined-is-not-zero rule as pendingCount. Housekeeping (scans,
-   * metadata refreshes, retention) is never counted: it is scheduled work peeq
-   * does on its own, not a backlog anyone is waiting on.
+   * Jobs running plus waiting, across downloads and summaries. Peeq's own
+   * housekeeping is never counted: nobody is waiting on it.
    */
-  upNextCount?: number;
-  /**
-   * Whether a download or a summary is actually RUNNING. The pill needs both:
-   * a count says how much there is, this says it is moving. Waiting-but-frozen
-   * work — everything paused, YouTube blocked — shows no pill, because a number
-   * that never falls reads as progress when nothing is happening. The pause
-   * banner above the page is the louder signal about why.
-   */
-  upNextLive?: boolean;
+  activityCount?: number;
+  /** Whether one of those jobs is actually RUNNING, see navCount. */
+  activityLive?: boolean;
   /**
    * The server says nothing is playing. Unlike an empty Inbox, an empty "Now
    * playing" is not a page worth opening — it can only say "Nothing playing" —
@@ -71,7 +62,8 @@ function RailImpl({
    */
   nowPlayingDisabled?: boolean;
   cookieStatus?: string;
-  cookieUpdatedAtLabel?: string;
+  /** Opens the cookie setting, from the row that says the cookie is broken. */
+  onFixCookie?: () => void;
   /**
    * The yt-dlp version report. The foot row and the dot on Settings render
    * only while this says an update is waiting — undefined (not yet loaded)
@@ -79,16 +71,13 @@ function RailImpl({
    */
   ytdlp?: YtdlpVersion;
 }) {
-  // No focus handling on collapse, deliberately. Collapsing unmounts labels,
-  // section headings, the brand row and the foot — none of them focusable —
-  // while the destinations and the toggle stay the same DOM nodes, so focus
-  // is never dropped. Moving it anyway stole it: App collapses the rail on
-  // its own when an iPad's trackpad is undocked, mid-typing in Search or Ask.
-  // RailFocus.test.tsx fails if something focusable starts to unmount.
+  // No focus handling on collapse, deliberately: every focusable here stays the
+  // same DOM node in both states, so focus is never dropped. Moving it anyway
+  // stole it: App collapses the rail on its own when an iPad's trackpad is
+  // undocked, mid-typing in Search or Ask. RailFocus.test.tsx fails if
+  // something focusable starts to unmount.
 
-  const showCookie = cookieStatus !== undefined;
-  // One derivation for both "is there a foot" and "is there a yt-dlp row", so
-  // the two cannot drift into an empty, padded foot.
+  const cookieProblem = cookieStatus === "valid" ? undefined : cookieStatus;
   const ytdlpUpdate =
     ytdlp?.update_available && ytdlp.latest
       ? { version: ytdlp.version, latest: ytdlp.latest }
@@ -96,59 +85,39 @@ function RailImpl({
 
   return (
     <aside className={`rail${collapsed ? " collapsed" : ""}`}>
-      {/* Collapsed there is no word to show, and the band used to hold only
-          the toggle — which put a control above Now playing, the first
-          destination. The toggle sits under the nav in both states. */}
-      {collapsed ? null : (
-        <div className="rail-brand">
-          <b>Peeq</b>
-        </div>
-      )}
+      <div className="rail-brand">
+        {collapsed ? null : <b>Peeq</b>}
+        <button
+          type="button"
+          className={`rail-add${active === ADD_ITEM.id ? " active" : ""}`}
+          onClick={() => onNavigate(ADD_ITEM.id)}
+          aria-label={ADD_ITEM.label}
+          aria-current={active === ADD_ITEM.id ? "page" : undefined}
+          title={ADD_ITEM.label}
+        >
+          {railGlyph(ADD_ITEM.icon, collapsed)}
+        </button>
+      </div>
 
       <nav className="rail-nav">
-        {SECTIONS.map((section) => (
-          // display:contents keeps each section's items as direct flex
-          // children of .rail-nav, so the nav's gap (none expanded, 2px
-          // between collapsed tiles) applies within a section too.
-          <div key={section.label} style={{ display: "contents" }}>
-            {collapsed ? null : (
-              <div className="rail-nav-label">{section.label}</div>
-            )}
-            {section.items.map((item) => {
-              const count =
-                item.id === "inbox"
-                  ? pendingCount
-                  : item.id === "upnext"
-                    ? upNextCount
-                    : item.count;
-              // Nothing dims. Inbox and Up next used to fade to 42% when empty
-              // so the rail read as a to-do list; they no longer do, because a
-              // nav item whose strength changes under you is harder to aim at
-              // than one that always looks the same, and an empty page is not a
-              // lesser destination. Emptiness is said by the absent count pill
-              // and by the page's own empty state, both of which are honest
-              // without touching the item's weight.
-              //
-              // Up next needs something running before it shows a
-              // number — see upNextLive. Every other counted item shows its
-              // count whenever it has one.
-              const showCount =
-                count !== undefined &&
-                count > 0 &&
-                (item.id !== "upnext" || upNextLive === true);
-              // Collapsed, the label is unmounted rather than hidden — nothing
-              // about it animates, only the shell's grid track does — so the
-              // button would lose its accessible name. aria-label carries it,
-              // and carries the count with it: a dot can say "there is
-              // something" but not how much, and a screen reader gets neither
-              // from a bare glyph.
+        {NAV_GROUPS.map((group) => (
+          <div key={group[0].id} className="rail-nav-group">
+            {group.map((item) => {
+              const count = navCount(item.id, {
+                pendingCount,
+                activityCount,
+                activityLive,
+              });
               // Settings is where the update is installed, so it carries the
               // dot in both states: collapsed, the foot row is gone and this is
               // the only trace of it.
               const updateDot =
                 item.id === "settings" && ytdlpUpdate !== undefined;
+              // Collapsed, the label is unmounted, so the button would lose its
+              // name; the count goes with it, because a dot can say "there is
+              // something" but not how much.
               const ariaLabel = collapsed
-                ? showCount
+                ? count !== undefined
                   ? `${item.label}, ${count}`
                   : updateDot
                     ? `${item.label}, yt-dlp update available`
@@ -166,16 +135,8 @@ function RailImpl({
                 >
                   <span className="rail-nav-ic">
                     {railGlyph(item.icon, collapsed)}
-                    {/* Collapsed there is no room beside a centred icon for the
-                        count pill, and dropping the signal outright would cost
-                        the rail the one thing it says about the Inbox. The dot
-                        keeps "there is something in there" at a size that
-                        fits; the number is in the aria-label above. */}
-                    {collapsed && showCount ? (
-                      <span
-                        className={`rail-nav-dot${item.hot ? " hot" : ""}`}
-                        aria-hidden="true"
-                      />
+                    {collapsed && count !== undefined ? (
+                      <span className="rail-nav-dot" aria-hidden="true" />
                     ) : null}
                     {updateDot ? (
                       <span
@@ -185,10 +146,8 @@ function RailImpl({
                     ) : null}
                   </span>
                   {collapsed ? null : item.label}
-                  {!collapsed && showCount ? (
-                    <span className={`rail-nav-count${item.hot ? " hot" : ""}`}>
-                      {count}
-                    </span>
+                  {!collapsed && count !== undefined ? (
+                    <span className="rail-nav-count">{count}</span>
                   ) : null}
                 </button>
               );
@@ -197,14 +156,12 @@ function RailImpl({
         ))}
       </nav>
 
-      {/* Looks like a destination row — same glyph column and sizes, a word
-          when there is room, the icon alone collapsed — but is not one, so it
-          does not carry .rail-nav-item (the class App and the tests read as
-          "a destination") and sits outside the <nav>; the CSS gives
-          .rail-collapse the same look. The aria-label keeps the visible word
-          in it ("Collapse sidebar"). Directly under the destinations it
-          resizes, not in the bottom-pinned foot: there the status rows below
-          it (async, and gone when collapsed) pushed it up and down. */}
+      {/* Looks like a destination row but is not one, so it does not carry
+          .rail-nav-item (the class App and the tests read as "a destination")
+          and sits outside the <nav>. The aria-label keeps the visible word in
+          it ("Collapse sidebar"). Directly under the destinations it resizes,
+          not in the bottom-pinned foot: there the status rows pushed it up and
+          down. */}
       {onToggleCollapsed ? (
         <div className="rail-toggle">
           <button
@@ -222,20 +179,19 @@ function RailImpl({
         </div>
       ) : null}
 
-      {/* The dock says two sentences — a cookie's age, a yt-dlp release — and
-          neither survives 64px. It goes when the rail collapses, the way it
-          already goes on a phone. With no row to show (status not loaded yet,
-          no update waiting) there is no foot either: an empty one is still
-          12px of padding plus the safe-area inset. */}
-      {!collapsed && (showCookie || ytdlpUpdate) ? (
+      {/* A broken cookie stops everything, so its row survives the collapse as
+          an icon; the yt-dlp sentence does not fit 64px and leaves its dot on
+          Settings. No row, no foot: an empty one is still 12px of padding. */}
+      {cookieProblem || (ytdlpUpdate && !collapsed) ? (
         <div className="rail-foot">
-          {showCookie ? (
+          {cookieProblem ? (
             <CookieStatus
-              status={cookieStatus}
-              updatedAtLabel={cookieUpdatedAtLabel}
+              status={cookieProblem}
+              onOpen={onFixCookie}
+              compact={collapsed}
             />
           ) : null}
-          {ytdlpUpdate ? (
+          {ytdlpUpdate && !collapsed ? (
             <YtdlpStatus
               version={ytdlpUpdate.version}
               latest={ytdlpUpdate.latest}

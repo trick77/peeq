@@ -131,7 +131,7 @@ func TestSkipScan_undoRestoresTheExactPreviousInstant(t *testing.T) {
 
 // A skip must move the occurrence LATER, including when the occurrence is
 // already further out than one fresh interval. Both cadences are jittered and
-// neither due-soon query has a horizon, so Up next lists scans up to 27h out and
+// neither due-soon query has a horizon, so Activity lists scans up to 27h out and
 // refreshes up to 7.5 days out — measuring the new slot from now alone could
 // land either of them earlier than where it already was, which is Skip making
 // the thing happen sooner.

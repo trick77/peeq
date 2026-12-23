@@ -11,7 +11,7 @@ import (
 	"github.com/trick77/ship/kit/httpx"
 )
 
-// The Up next page lists peeq's own timed housekeeping — the channel scans and
+// The Activity page lists peeq's own timed housekeeping — the channel scans and
 // metadata refreshes that are due soon — and until now it could only be read.
 // Downloads and summaries have a Cancel; a scheduled row had nothing, so there
 // was no way to say "not this one".
@@ -46,7 +46,7 @@ import (
 // now and the occurrence being skipped.
 //
 // Measuring from now alone is not enough to make a skip a skip. Neither
-// due-soon query has a horizon, so Up next lists occurrences right up to a full
+// due-soon query has a horizon, so Activity lists occurrences right up to a full
 // cycle out; a scan already scheduled 20h away, rescheduled from now, would come
 // back at the same slot only ~12h out — making Skip advance the very thing it
 // was asked to drop. Anchoring on the stored instant makes "strictly later"

@@ -55,7 +55,7 @@ func TestAddVideos_reportsEachVideoInOrder(t *testing.T) {
 	if !reflect.DeepEqual(sc["items"], wantItems) {
 		t.Errorf("items = %v", sc["items"])
 	}
-	wantLink := map[string]any{"url": "https://peeq.example.com/up-next", "label": "peeq"}
+	wantLink := map[string]any{"url": "https://peeq.example.com/activity", "label": "peeq"}
 	if !reflect.DeepEqual(sc["link"], wantLink) {
 		t.Errorf("link = %v", sc["link"])
 	}

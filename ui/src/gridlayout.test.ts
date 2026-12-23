@@ -10,9 +10,8 @@ import { describe, expect, it } from "vitest";
 // The bug: `repeat(3, 1fr)` is `repeat(3, minmax(auto, 1fr))`, and that `auto`
 // floor is each item's min-content width. A `white-space: nowrap` byline made
 // every column grow to fit its OWN content: on an iPad three tracks measured
-// 303 / 332 / 282px and the grid overflowed the page. The Settings `.presets`
-// and `.row2` grids hit the identical defect. See the block comment above
-// `.grid` in index.css.
+// 303 / 332 / 282px and the grid overflowed the page. See the block comment
+// above `.grid` in index.css.
 //
 // Resolving the directory before joining follows enumsync.test.ts: the literal
 // `new URL("../x", import.meta.url)` shape is statically rewritten by Vite into
@@ -33,7 +32,7 @@ function columnRules(selector: string): string[] {
 }
 
 describe("grid tracks", () => {
-  it.each([".grid", ".presets", ".row2"])(
+  it.each([".grid", ".setrow"])(
     "clamps every %s track's floor to 0",
     (selector) => {
       const rules = columnRules(selector);

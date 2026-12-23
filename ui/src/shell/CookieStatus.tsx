@@ -21,38 +21,47 @@ const FRIENDLY_STATUS_LABELS: Record<CookieStatusValue, string> = {
   blocked: "blocked",
 };
 
-// CookieStatus — the rail-foot indicator for the YouTube cookie's health,
-// per the approved mockup's `.cookie` block. `status` is whatever
-// cookieHealth().status / Settings.cookie_status returns from the backend;
-// only "valid" reads as healthy — everything else defaults to the warning
-// state.
+// cookieStatusLabel names a status in words.
+//
+// Indexed as a plain string map on purpose: status arrives off the wire, so
+// an unrecognized value must still render (as itself) rather than crash. The
+// Record<CookieStatusValue, string> annotation above is what makes the
+// compiler demand an entry for every KNOWN status; this widening only relaxes
+// the lookup, never the totality check.
+export function cookieStatusLabel(status: string): string {
+  const labels: Record<string, string> = FRIENDLY_STATUS_LABELS;
+  return labels[status] ?? status;
+}
+
+// CookieStatus — the rail-foot warning about the YouTube cookie. Only for a
+// cookie that needs something: a working one is the normal state, and a
+// permanent green light teaches the eye to skip the row. It leads to
+// Settings, where the cookie is replaced. `compact` is the icon-only rail.
 export function CookieStatus({
   status,
-  updatedAtLabel,
+  onOpen,
+  compact = false,
 }: {
   status: string;
-  updatedAtLabel?: string;
+  onOpen?: () => void;
+  compact?: boolean;
 }) {
-  const healthy = status === "valid";
-  // Indexed as a plain string map on purpose: status arrives off the wire, so
-  // an unrecognized value must still render (as itself, in the warning state)
-  // rather than crash. The Record<CookieStatusValue, string> annotation above
-  // is what makes the compiler demand an entry for every KNOWN status; this
-  // widening only relaxes the lookup, never the totality check.
-  const labels: Record<string, string> = FRIENDLY_STATUS_LABELS;
-  const label = labels[status] ?? status;
+  if (status === "valid") return null;
+  const label = cookieStatusLabel(status);
   return (
-    <div className={`cookie-status${healthy ? "" : " warn"}`}>
+    <button
+      type="button"
+      className={`cookie-status warn${compact ? " compact" : ""}`}
+      onClick={onOpen}
+      aria-label={compact ? `YouTube cookie ${label}` : undefined}
+      title={compact ? `YouTube cookie ${label}` : undefined}
+    >
       <span className="led" aria-hidden="true" />
-      <div>
-        YouTube cookie <b>{label}</b>
-        {updatedAtLabel ? (
-          <>
-            <br />
-            <span className="cookie-detail">{updatedAtLabel}</span>
-          </>
-        ) : null}
-      </div>
-    </div>
+      {compact ? null : (
+        <span>
+          YouTube cookie <b>{label}</b>
+        </span>
+      )}
+    </button>
   );
 }

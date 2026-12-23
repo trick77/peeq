@@ -1,31 +1,28 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { Icon } from "../icons";
-import { MORE_ITEMS, TAB_ITEMS, type NavItem, type ViewId } from "./nav";
+import { MORE_ITEMS, TAB_ITEMS, navCount, type ViewId } from "./nav";
 
 // TabBar — the phone's navigation, in place of the rail (which is not rendered
-// below the breakpoint at all). Modelled on ../music's tab bar rather than
-// loom's off-canvas drawer, and the reason is what peeq is: a player is hopped
-// around one-handed, so a destination should cost one thumb tap, not open-pick-
-// dismiss. loom's drawer earns its two taps by holding a scrolling list of
-// threads; peeq's nav is nine fixed places, four of which are where you
-// actually go.
+// below the breakpoint at all). A bar rather than an off-canvas drawer: a
+// player is hopped around one-handed, so a destination should cost one thumb
+// tap, not open-pick-dismiss.
 //
-// The other five live behind "More". That sheet is the same scrim/Escape
+// What does not fit lives behind "More". That sheet is the same scrim/Escape
 // pattern as ConfirmDialog, deliberately: a phone has one modal idiom and this
 // is it.
 function TabBarImpl({
   active,
   onNavigate,
   pendingCount,
-  upNextCount,
-  upNextLive,
+  activityCount,
+  activityLive,
   nowPlayingDisabled = false,
 }: {
   active: ViewId;
   onNavigate: (view: ViewId) => void;
   pendingCount?: number;
-  upNextCount?: number;
-  upNextLive?: boolean;
+  activityCount?: number;
+  activityLive?: boolean;
   // See Rail's prop of the same name.
   nowPlayingDisabled?: boolean;
 }) {
@@ -54,21 +51,6 @@ function TabBarImpl({
   function closeMore() {
     setMoreOpen(false);
     moreRef.current?.focus();
-  }
-
-  // Same rule the rail uses: a count is shown when it is loaded and non-zero,
-  // and Up next additionally needs something actually running — a number that
-  // never falls reads as progress when nothing is happening.
-  function countFor(item: NavItem): number | undefined {
-    const count =
-      item.id === "inbox"
-        ? pendingCount
-        : item.id === "upnext"
-          ? upNextCount
-          : item.count;
-    if (count === undefined || count <= 0) return undefined;
-    if (item.id === "upnext" && upNextLive !== true) return undefined;
-    return count;
   }
 
   function go(id: ViewId) {
@@ -100,37 +82,33 @@ function TabBarImpl({
             aria-modal="true"
             aria-label="More"
           >
-            {MORE_ITEMS.map((item) => {
-              const count = countFor(item);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`tabbar-sheet-item${item.id === active ? " active" : ""}`}
-                  onClick={() => go(item.id)}
-                  aria-current={item.id === active ? "page" : undefined}
-                >
-                  <Icon
-                    name={item.icon}
-                    size="20px"
-                    style={{ width: 20, height: 20 }}
-                  />
-                  {item.label}
-                  {count !== undefined ? (
-                    <span className={`rail-nav-count${item.hot ? " hot" : ""}`}>
-                      {count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+            {MORE_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`tabbar-sheet-item${item.id === active ? " active" : ""}`}
+                onClick={() => go(item.id)}
+                aria-current={item.id === active ? "page" : undefined}
+              >
+                <Icon
+                  name={item.icon}
+                  size="20px"
+                  style={{ width: 20, height: 20 }}
+                />
+                {item.label}
+              </button>
+            ))}
           </div>
         </div>
       ) : null}
 
       <nav className="tabbar" aria-label="Main">
         {TAB_ITEMS.map((item) => {
-          const count = countFor(item);
+          const count = navCount(item.id, {
+            pendingCount,
+            activityCount,
+            activityLive,
+          });
           return (
             <button
               key={item.id}
@@ -139,9 +117,8 @@ function TabBarImpl({
               onClick={() => go(item.id)}
               disabled={item.id === "player" && nowPlayingDisabled}
               aria-current={item.id === active ? "page" : undefined}
-              // The visible label is 10px and truncates on a narrow phone; the
-              // count is a dot with no number in it. Both are said in full
-              // here, so a screen reader is never worse off than the eye.
+              // The visible label is short and the count is a dot with no
+              // number in it. Both are said in full here.
               aria-label={
                 count !== undefined ? `${item.label}, ${count}` : item.label
               }
@@ -153,13 +130,10 @@ function TabBarImpl({
                   style={{ width: 22, height: 22 }}
                 />
                 {count !== undefined ? (
-                  <span
-                    className={`rail-nav-dot${item.hot ? " hot" : ""}`}
-                    aria-hidden="true"
-                  />
+                  <span className="rail-nav-dot" aria-hidden="true" />
                 ) : null}
               </span>
-              <span className="tabbar-label">{item.label}</span>
+              <span className="tabbar-label">{item.short ?? item.label}</span>
             </button>
           );
         })}

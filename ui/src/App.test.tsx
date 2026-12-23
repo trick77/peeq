@@ -222,11 +222,13 @@ describe("App dock bootstrap", () => {
 
     // Wait for the authed shell before touching the rail: on a slow runner
     // the initial getMe() has not resolved yet.
-    await screen.findByRole("button", { name: /Up next/ });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByRole("button", { name: /Activity/ });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add a video or channel" }),
+    );
 
-    // Once queued, Up next must show the video without a reload — this is the
-    // state that used to be terminal (the add seeds the poll). The rail pill
+    // Once queued, Activity must show the video without a reload — this is the
+    // state that used to be terminal (the add seeds the poll). The rail count
     // deliberately stays dark: it lights for RUNNING work, and this job is
     // still only pending, so the page is what has to prove the refresh.
     vi.mocked(listDownloads).mockResolvedValue([
@@ -243,11 +245,9 @@ describe("App dock bootstrap", () => {
     fireEvent.change(urlField, {
       target: { value: "https://www.youtube.com/watch?v=vynCRZwkWhE&t=68s" },
     });
-    // The submit button now just reads "Add", which the rail's Add nav item
-    // also matches — scope the click to the paste form.
     fireEvent.click(within(urlField.closest("form")!).getByRole("button"));
 
-    fireEvent.click(screen.getByRole("button", { name: /Up next/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
     await waitFor(() => {
       expect(screen.getByText("Queued video")).toBeInTheDocument();
     });
@@ -622,7 +622,7 @@ describe("App queue and summaries", () => {
     vi.mocked(cancelDownload).mockResolvedValue(undefined);
   });
 
-  it("reflects a summary SSE event in the rail and on Up next", async () => {
+  it("reflects a summary SSE event in the rail and on Activity", async () => {
     // The summarize worker publishes a "summary" phase event on the same SSE
     // stream as download progress; App must route it to the summaries lane.
     vi.mocked(streamDownloads).mockImplementation((onEvent) => {
@@ -650,17 +650,17 @@ describe("App queue and summaries", () => {
     // A RUNNING summary lights it exactly as a running download would — the
     // gate is "something is moving", not "a download is moving".
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Up next/ })).toHaveTextContent(
-        "1",
-      );
+      expect(
+        screen.getByRole("button", { name: /Activity/ }),
+      ).toHaveTextContent("1");
     });
 
-    // Up next shows the job in its own lane with its live phase.
-    fireEvent.click(screen.getByRole("button", { name: /Up next/ }));
+    // Activity shows the job with its live phase.
+    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
     expect(
       await screen.findByText("A clip being summarized"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Summarising")).toBeInTheDocument();
+    expect(screen.getByText("Summarizing, step 1 of 5")).toBeInTheDocument();
   });
 
   it("refreshes the Inbox count when an activity SSE event arrives", async () => {
@@ -689,7 +689,25 @@ describe("App queue and summaries", () => {
     });
   });
 
-  it("cancels a download from Up next", async () => {
+  // Whatever Settings group was open last, the warning leads to the cookie.
+  it("leads from the cookie warning to the cookie setting", async () => {
+    vi.mocked(cookieHealth).mockResolvedValue({
+      status: "stale",
+      present: true,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Playback" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "YouTube cookie expired" }),
+    );
+    expect(screen.getByRole("button", { name: "YouTube" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("cancels a download from Activity", async () => {
     vi.mocked(listDownloads).mockResolvedValue([
       {
         job_id: 5,
@@ -703,7 +721,7 @@ describe("App queue and summaries", () => {
     render(<App />);
     await screen.findByRole("button", { name: /Library/ });
 
-    fireEvent.click(screen.getByRole("button", { name: /Up next/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
     const cancel = await screen.findByRole("button", { name: /cancel/i });
     fireEvent.click(cancel);
 
@@ -821,7 +839,7 @@ describe("App inbox count", () => {
     await waitFor(() => expect(countPending).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: /Channels/ }));
-    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
     fireEvent.click(screen.getByRole("button", { name: /Library/ }));
     await screen.findByPlaceholderText("Search titles");
     expect(countPending).toHaveBeenCalledTimes(1);
@@ -837,7 +855,7 @@ describe("App session expiry", () => {
 
   it("returns to the sign-in card when a request reports the session expired", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: /Up next/ });
+    await screen.findByRole("button", { name: /Activity/ });
 
     act(() => notifyAuthExpired());
 
@@ -845,6 +863,6 @@ describe("App session expiry", () => {
       await screen.findByRole("link", { name: "Sign in" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/session expired/i);
-    expect(screen.queryByRole("button", { name: /Up next/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Activity/ })).toBeNull();
   });
 });

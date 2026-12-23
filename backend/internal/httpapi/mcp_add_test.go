@@ -41,7 +41,7 @@ func addVideosCall(t *testing.T, h http.Handler, urls ...string) (string, []any)
 		t.Fatalf("isError: %s", text)
 	}
 	sc, _ := r.Result["structuredContent"].(map[string]any)
-	if link, _ := sc["link"].(map[string]any); link["url"] != "https://peeq.example.com/up-next" {
+	if link, _ := sc["link"].(map[string]any); link["url"] != "https://peeq.example.com/activity" {
 		t.Errorf("link = %v", sc["link"])
 	}
 	items, _ := sc["items"].([]any)

@@ -1,15 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useTransient } from "../hooks/useTransient";
-import { Icon } from "../icons";
-import { Button, Spinner, controlClass, t } from "../ui";
-import {
-  updateSettings,
-  putCookie,
-  getAPITokenStatus,
-  createAPIToken,
-} from "../api/settings";
-import { getYtdlpVersion, updateYtdlp, type YtdlpVersion } from "../api/ytdlp";
-import { formatAgo, formatYtdlpVersion } from "../format";
+import { useEffect, useRef, useState } from "react";
+import { Button, Spinner, controlClass } from "../ui";
+import { updateSettings } from "../api/settings";
 import { pauseYoutube, resumeYoutube } from "../api/downloads";
 import { publishSettings, refreshSettings } from "../settingsStore";
 import type {
@@ -17,74 +8,45 @@ import type {
   SettingsPatch,
   YtdlpIPFamily,
 } from "../api/types";
-import { DOT } from "../sep";
 import { PRESETS } from "../formatPresets";
+import { TextTabs } from "../components/TextTabs";
+import { SettingRow, SwitchRow } from "./settings/SettingRow";
+import { CookieRow } from "./settings/CookieRow";
+import { ExtensionRow } from "./settings/ExtensionRow";
+import { YtdlpRow } from "./settings/YtdlpRow";
 
-// looksLikeNetscapeCookie is a client-side sanity check only — the
-// authoritative check is cookie.Validate on the backend (see
-// PUT /api/settings/cookie), whose error is surfaced separately below.
-function looksLikeNetscapeCookie(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed === "") return false;
-  return trimmed
-    .split("\n")
-    .some(
-      (line) => line.includes(".youtube.com") && line.split("\t").length >= 7,
-    );
-}
+export type SettingsTab = "youtube" | "downloads" | "playback";
 
-// ytdlpCheckNote says what peeq knows about newer yt-dlp releases, and how
-// that knowledge is doing.
-//
-// The rail's update indicator can only appear when a check SUCCEEDED and
-// found something, so on its own it leaves a hole: a check failing forever —
-// no network, a blocked API, a rate limit — looks exactly like being up to
-// date. This line is where that failure is admitted, next to the Update
-// button that can act on it. It always renders, so the absence of a warning
-// here means something.
-function ytdlpCheckNote(v: YtdlpVersion | null): string {
-  if (!v) return "Checking for newer releases.";
-  if (v.check_error) {
-    // The error string itself is a Go network/HTTP error — accurate but not
-    // useful here. What the reader needs is that the answer beside it has
-    // stopped refreshing, and how stale it therefore is.
-    // The trailing full stop rides on `known`, not on the base sentence: a
-    // check that has never once succeeded — the first-boot failure — has no
-    // last-known release and no timestamp, and would otherwise render with a
-    // doubled period.
-    const when = v.checked_at ? `, seen ${formatAgo(v.checked_at)}` : "";
-    const known = v.latest
-      ? ` Last known release ${formatYtdlpVersion(v.latest)}${when}.`
-      : "";
-    return `Couldn't reach GitHub to check for newer releases.${known}`;
-  }
-  if (!v.latest) return "Checking for newer releases.";
-  if (v.update_available) {
-    return `${formatYtdlpVersion(v.latest)} is available ${DOT} checked ${formatAgo(v.checked_at)}.`;
-  }
-  return `Latest release ${formatYtdlpVersion(v.latest)} ${DOT} checked ${formatAgo(v.checked_at)}.`;
-}
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: "youtube", label: "YouTube" },
+  { id: "downloads", label: "Downloads" },
+  { id: "playback", label: "Playback" },
+];
 
-// Settings — cookie / format preset / rate-limit / retention / yt-dlp
-// version, per the mockup's `.settings` block. The cookie body is never
-// echoed back by the backend, so this view never pre-fills the textarea —
-// only cookie_status/cookie_updated_at (via GET /api/settings) are ever
-// displayed.
 export type SettingsProps = {
   // Called after a change the shell's status lights read: a saved cookie, the
   // kill-switch flipped, or yt-dlp updated. Without it the rail light and the
   // queue banner stayed on their last value until the queue poll next ran —
   // and that poll only runs while something is in flight.
   onStatusChanged?: () => void;
+  // Which group is showing. Owned by App, because the queue banner's "fix the
+  // cookie" link has to reach the YouTube group from any other one.
+  tab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
 };
 
-export function Settings({ onStatusChanged }: SettingsProps = {}) {
+// Settings — three groups, one row per setting. All three are mounted and the
+// inactive ones hidden: a freshly generated token is shown exactly once, and
+// a glance at another group must not throw it away.
+export function Settings({
+  onStatusChanged,
+  tab: ownedTab,
+  onTabChange,
+}: SettingsProps = {}) {
+  const [localTab, setLocalTab] = useState<SettingsTab>("youtube");
+  const tab = ownedTab ?? localTab;
   const [settings, setSettingsState] = useState<SettingsType | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const [cookieText, setCookieText] = useState("");
-  const [cookieSaving, setCookieSaving] = useState(false);
-  const [cookieError, setCookieError] = useState<string | null>(null);
 
   const [customFormat, setCustomFormat] = useState("");
   const [limitRate, setLimitRate] = useState("");
@@ -95,27 +57,6 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
   // PUT answers; a failed save puts the stored value back.
   const [ipFamily, setIPFamily] = useState<YtdlpIPFamily>("");
 
-  const [ytdlp, setYtdlp] = useState<YtdlpVersion | null>(null);
-  const [ytdlpBusy, setYtdlpBusy] = useState(false);
-  const [ytdlpError, setYtdlpError] = useState<string | null>(null);
-  // ytdlpNote is the Update button's receipt. Without it a no-op update — the
-  // common case — leaves the page visually identical to a dead button. It
-  // persists until the next click rather than fading, so the answer is still
-  // there when you look back at it.
-  const [ytdlpNote, setYtdlpNote] = useState<string | null>(null);
-
-  const [tokenPresent, setTokenPresent] = useState(false);
-  const [tokenCreatedAt, setTokenCreatedAt] = useState("");
-  // freshToken holds the plaintext returned by createAPIToken. It lives only
-  // here: peeq stores a hash, so leaving this page loses it for good.
-  const [freshToken, setFreshToken] = useState<string | null>(null);
-  const [tokenConfirming, setTokenConfirming] = useState(false);
-  const [tokenBusy, setTokenBusy] = useState(false);
-  // "Copied" on the token button, briefly. Its timer used to leak on unmount.
-  const tokenCopiedTick = useTransient<true>(1600);
-  const tokenCopied = tokenCopiedTick.value === true;
-  const [tokenError, setTokenError] = useState<string | null>(null);
-
   // Every settings response this page receives is adopted here: shown, and
   // published to the store so the Library, the Player and the channel tabs
   // see the same value without a reload of their own.
@@ -124,7 +65,7 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
     publishSettings(s);
   }
 
-  function load() {
+  useEffect(() => {
     // A fresh read, not the cached one: a cookie pasted from the extension
     // since the store last looked has to show up here.
     refreshSettings()
@@ -139,44 +80,7 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
         setError(null);
       })
       .catch((e: Error) => setError(e.message));
-  }
-
-  useEffect(() => {
-    load();
-    getYtdlpVersion()
-      .then(setYtdlp)
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; load is a fresh closure per render
   }, []);
-
-  useEffect(() => {
-    getAPITokenStatus()
-      .then((status) => {
-        setTokenPresent(status.present);
-        setTokenCreatedAt(status.created_at ?? "");
-      })
-      .catch(() => {
-        // A failed status read must not blank the whole Settings page; the
-        // section falls back to its empty state.
-        setTokenPresent(false);
-      });
-  }, []);
-
-  async function handleSaveCookie(e: FormEvent) {
-    e.preventDefault();
-    setCookieSaving(true);
-    setCookieError(null);
-    try {
-      const s = await putCookie(cookieText);
-      adoptSettings(s);
-      setCookieText("");
-      onStatusChanged?.();
-    } catch (err) {
-      setCookieError((err as Error).message ?? "Failed to save cookie.");
-    } finally {
-      setCookieSaving(false);
-    }
-  }
 
   // save sends one settings change and adopts the answer. Every field on this
   // page saves through it.
@@ -204,6 +108,7 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
     sent.current = { ...sent.current, ...patch };
     try {
       adoptSettings(await updateSettings(patch));
+      setError(null);
       return true;
     } catch (err) {
       setError((err as Error).message);
@@ -225,25 +130,11 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
         ? { format_preset: id, format_custom: customFormat }
         : { format_preset: id },
     );
-  const handleSaveCustomFormat = () =>
-    save({ format_preset: "custom", format_custom: customFormat });
-  const handleSaveLimitRate = () => save({ limit_rate: limitRate });
-  const handleSaveThrottleBase = () =>
-    save({ throttle_base_seconds: throttleBase });
   // commitRetention is deliberately NOT called from the range input's onChange
   // (which fires on every integer step while dragging — up to ~80 PUTs for a
   // single drag from 14 to 90); onChange only updates the displayed value
   // locally, and this fires once the user releases the slider.
   const commitRetention = () => save({ retention_days: retentionDays });
-  const handleSaveMinVideoDuration = () =>
-    save({ min_video_duration_seconds: minVideoDuration });
-  // Unlike the text/number fields above there is no local mirror state to
-  // commit on blur — the checkboxes render straight off settings, so the
-  // response is the only place the new value comes from.
-  const handleToggleSubtitlesDefault = (next: boolean) =>
-    save({ subtitles_default: next });
-  const handleToggleDirectStream = (next: boolean) =>
-    save({ direct_stream_enabled: next });
   // A pick is one PUT; the mirror shows it meanwhile and is reverted to the
   // stored value if the PUT fails.
   async function handlePickIPFamily(next: YtdlpIPFamily) {
@@ -251,93 +142,6 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
     setIPFamily(next);
     if (!(await save({ ytdlp_ip_family: next }))) setIPFamily(before);
   }
-
-  async function handleCreateToken() {
-    setTokenBusy(true);
-    setTokenError(null);
-    try {
-      const created = await createAPIToken();
-      setFreshToken(created.token);
-      setTokenPresent(true);
-      setTokenCreatedAt(created.created_at);
-      setTokenConfirming(false);
-    } catch (err) {
-      setTokenError(
-        (err as Error).message ?? "Failed to create the API token.",
-      );
-    } finally {
-      setTokenBusy(false);
-    }
-  }
-
-  async function handleCopyToken() {
-    if (!freshToken) return;
-    try {
-      await navigator.clipboard.writeText(freshToken);
-    } catch {
-      // Clipboard access can be denied; the token is selectable on screen.
-    }
-    tokenCopiedTick.show(true);
-  }
-
-  async function handleUpdateYtdlp() {
-    setYtdlpBusy(true);
-    setYtdlpError(null);
-    setYtdlpNote(null);
-    try {
-      const res = await updateYtdlp();
-      // The installed version moved, so whatever the last check concluded about
-      // being behind is now settled — clear it here rather than waiting for the
-      // next scheduled check, or the page would keep offering an update it just
-      // performed. `latest` is left alone: it is still the newest release, and
-      // the note below reads correctly against the new version.
-      // Falling back to a bare report rather than keeping null: the version
-      // fetch failing is precisely when a user presses Update, and dropping
-      // the result would leave the display reading "unknown" straight after a
-      // successful install.
-      setYtdlp((prev) => ({
-        ...prev,
-        version: res.version,
-        update_available: false,
-      }));
-      onStatusChanged?.();
-      if (res.updated && res.previous_version) {
-        setYtdlpNote(
-          `Updated ${formatYtdlpVersion(res.previous_version)} → ${formatYtdlpVersion(res.version)}.`,
-        );
-      } else if (res.updated) {
-        setYtdlpNote(`Installed ${formatYtdlpVersion(res.version)}.`);
-      } else {
-        setYtdlpNote("Already on the latest version.");
-      }
-    } catch (err) {
-      setYtdlpError((err as Error).message ?? "Update failed.");
-    } finally {
-      setYtdlpBusy(false);
-    }
-  }
-
-  if (error && !settings) {
-    return <div className="errline">{error}</div>;
-  }
-  if (!settings) {
-    return (
-      <p
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          color: "var(--color-faint)",
-        }}
-      >
-        <Spinner size="15px" />
-        Loading
-      </p>
-    );
-  }
-
-  const cookieHealthy = settings.cookie_status === "valid";
-  const looksValid = looksLikeNetscapeCookie(cookieText);
 
   async function handleToggleYoutubePause(paused: boolean) {
     try {
@@ -350,468 +154,214 @@ export function Settings({ onStatusChanged }: SettingsProps = {}) {
     }
   }
 
+  if (error && !settings) {
+    return <div className="errline">{error}</div>;
+  }
+  if (!settings) {
+    return (
+      <p className="loadline">
+        <Spinner size="15px" />
+        Loading
+      </p>
+    );
+  }
+
+  const preset = PRESETS.find((p) => p.id === settings.format_preset);
+
   return (
     <div className="settings">
-      <section className="sect">
-        <h2>
-          YouTube activity
-          <span
-            className={`status-line${settings.youtube_paused ? " warn" : ""}`}
-          >
-            <span className="led" />
-            {settings.youtube_paused
-              ? settings.youtube_pause_reason
-                ? `Paused${DOT}auto`
-                : "Paused"
-              : "Active"}
-          </span>
-        </h2>
-        <p className="desc">
-          Pause all downloads, channel scans, and metadata fetches. Nothing
-          leaves Peeq while paused.
-        </p>
-        <label className="channel-toggle">
-          <input
-            type="checkbox"
-            checked={settings.youtube_paused}
-            onChange={(e) => handleToggleYoutubePause(e.target.checked)}
-          />
-          {settings.youtube_paused
-            ? "YouTube activity is paused"
-            : "Pause all YouTube activity"}
-        </label>
-        {settings.youtube_paused && settings.youtube_pause_reason ? (
-          <div className="warnline">
-            <Icon
-              name="warning"
-              size="16px"
-              style={{ color: "var(--color-danger)" }}
-            />
-            <span>{settings.youtube_pause_reason}</span>
-          </div>
-        ) : null}
-        {settings.youtube_paused ? (
-          <div className="field-row" style={{ marginTop: 12 }}>
-            <Button
-              type="button"
-              onClick={() => handleToggleYoutubePause(false)}
-            >
-              Resume
-            </Button>
-          </div>
-        ) : null}
-      </section>
+      <TextTabs
+        className="ruled"
+        label="Settings"
+        tabs={TABS}
+        value={tab}
+        onChange={onTabChange ?? setLocalTab}
+      />
+      {error ? <div className="errline">{error}</div> : null}
 
-      <section className="sect">
-        <h2>
-          YouTube cookie
-          <span className={`status-line${cookieHealthy ? "" : " warn"}`}>
-            <span className="led" />
-            {cookieHealthy ? "Active" : settings.cookie_status}
-            {settings.cookie_updated_at
-              ? `${DOT}updated ${new Date(settings.cookie_updated_at).toLocaleString()}`
-              : ""}
-          </span>
-        </h2>
-        <p className="desc">
-          Paste your browser's YouTube cookies (Netscape format). Peeq keeps
-          yt-dlp's rotated cookie fresh automatically. The pasted text is never
-          shown back to you — only its status is.
-        </p>
-        <form onSubmit={handleSaveCookie}>
-          <textarea
-            className="cookiebox"
-            spellCheck={false}
-            value={cookieText}
-            onChange={(e) => setCookieText(e.target.value)}
-            placeholder={
-              "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t...\tSID\t..."
-            }
-            aria-label="YouTube cookie"
-          />
-          <div className="field-row">
-            <Button
-              type="submit"
-              busy={cookieSaving}
-              disabled={cookieText.trim() === ""}
-            >
-              {cookieSaving ? "Saving" : "Save cookie"}
-            </Button>
-            {cookieText.trim() !== "" ? (
-              <span
-                style={{
-                  ...t.label,
-                  color: looksValid
-                    ? "var(--color-online)"
-                    : "var(--color-danger)",
-                }}
-              >
-                {looksValid
-                  ? "Looks like a valid Netscape cookie file."
-                  : "Doesn't look like a Netscape cookie file yet."}
-              </span>
-            ) : null}
-          </div>
-          {cookieError ? <div className="errline">{cookieError}</div> : null}
-        </form>
-        {cookieHealthy ? null : (
-          <div className="warnline">
-            <Icon
-              name="warning"
-              size="16px"
-              style={{ color: "var(--color-danger)" }}
-            />
-            <span>
-              <b>No cookie, no calls.</b> Peeq never touches YouTube without a
-              valid cookie — it pauses the queue and asks you to re-paste
-              instead.
-            </span>
-          </div>
-        )}
-      </section>
-
-      <section className="sect">
-        <h2>
-          API token
-          {tokenPresent ? (
-            <span className="status-line">
-              <span className="led" />
-              Active
-            </span>
-          ) : (
-            <span className="status-line idle">
-              <span className="led" />
-              Not set up
-            </span>
-          )}
-        </h2>
-        <p className="desc">
-          Lets the Peeq browser extension send your YouTube cookie
-          automatically, so you never paste a cookie by hand. The token can only
-          write the cookie — it cannot read your library.
-        </p>
-
-        {freshToken ? (
-          <div className="reveal">
-            <div className="rhead">
-              <Icon name="warning" size="15px" />
-              Copy this now — it won't be shown again
-            </div>
-            <div className="tokenfield">
-              <code>{freshToken}</code>
-              <div className="acts">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  icon
-                  aria-label={tokenCopied ? "Token copied" : "Copy token"}
-                  title={tokenCopied ? "Copied" : "Copy"}
-                  style={
-                    tokenCopied ? { color: "var(--color-online)" } : undefined
-                  }
-                  onClick={handleCopyToken}
-                >
-                  <Icon name={tokenCopied ? "check" : "copy"} size="16px" />
-                </Button>
-              </div>
-            </div>
-            <p className="rfoot">
-              Peeq stores only a hash of this token, so it can't show it to you
-              again. If you lose it, generate a new one — the old one stops
-              working.
-            </p>
-            <div className="field-row">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setFreshToken(null)}
-              >
-                Done
-              </Button>
-            </div>
-          </div>
-        ) : tokenPresent ? (
-          <>
-            <p className="meta">
-              {tokenCreatedAt
-                ? `Created ${new Date(tokenCreatedAt).toLocaleString()}`
-                : "Token is set up."}
-            </p>
-            <div className="field-row">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={tokenConfirming || tokenBusy}
-                onClick={() => setTokenConfirming(true)}
-              >
-                Generate a new token
-              </Button>
-              <span className="meta">
-                The current token stops working immediately.
-              </span>
-            </div>
-            {tokenConfirming ? (
+      <div hidden={tab !== "youtube"}>
+        <SwitchRow
+          title="Pause all YouTube activity"
+          help="Stops downloads, channel scans and metadata fetches until you turn it off."
+          checked={settings.youtube_paused}
+          onChange={(next) => void handleToggleYoutubePause(next)}
+          wide={
+            settings.youtube_paused && settings.youtube_pause_reason ? (
               <div className="warnline">
-                <Icon
-                  name="warning"
-                  size="16px"
-                  style={{ color: "var(--color-danger)" }}
-                />
-                <span style={{ flex: 1 }}>
-                  Generate a new token? Your extension will stop sending cookies
-                  until you paste the new one.
-                </span>
+                <span style={{ flex: 1 }}>{settings.youtube_pause_reason}</span>
                 <Button
                   type="button"
-                  variant="danger"
                   small
-                  busy={tokenBusy}
-                  onClick={handleCreateToken}
+                  onClick={() => void handleToggleYoutubePause(false)}
                 >
-                  Generate
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  small
-                  onClick={() => setTokenConfirming(false)}
-                >
-                  Cancel
+                  Resume
                 </Button>
               </div>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <div className="empty">No API token yet.</div>
-            <div className="field-row">
-              <Button
-                type="button"
-                busy={tokenBusy}
-                onClick={handleCreateToken}
-              >
-                {tokenBusy ? "Generating" : "Generate token"}
-              </Button>
-              <span className="meta">
-                You'll see the token once, right after it's created.
-              </span>
-            </div>
-          </>
-        )}
-        {tokenError ? <div className="errline">{tokenError}</div> : null}
-      </section>
-
-      <section className="sect">
-        <h2>Download format</h2>
-        <p className="desc">
-          A yt-dlp format selector. Apple AirPlay 1080p picks H.264 / AAC, the
-          only codecs a TV accepts. Apple VP9 4K goes higher, but won&rsquo;t
-          AirPlay.
-        </p>
-        <div className="presets">
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`preset${settings.format_preset === preset.id ? " on" : ""}`}
-              onClick={() => handlePickPreset(preset.id)}
-            >
-              <span className="pn">{preset.label}</span>
-              <code>{preset.format}</code>
-            </button>
-          ))}
-        </div>
-        {settings.format_preset === "custom" ? (
-          <div className="ctrl" style={{ marginTop: 14 }}>
-            <span className="lab">Custom format string</span>
+            ) : null
+          }
+        />
+        <CookieRow
+          settings={settings}
+          onSaved={(s) => {
+            adoptSettings(s);
+            onStatusChanged?.();
+          }}
+        />
+        <ExtensionRow />
+        <SettingRow
+          title="Delay between calls"
+          help="Never less than 20 seconds, whatever you enter."
+        >
+          <label className="setunit">
             <input
-              type="text"
-              value={customFormat}
-              onChange={(e) => setCustomFormat(e.target.value)}
-              onBlur={handleSaveCustomFormat}
-              placeholder="bestvideo+bestaudio/best"
-            />
-          </div>
-        ) : null}
-      </section>
-
-      <section className="sect">
-        <div className="row2">
-          <div className="ctrl">
-            <span className="lab">Download speed limit</span>
-            <input
-              type="text"
-              value={limitRate}
-              onChange={(e) => setLimitRate(e.target.value)}
-              onBlur={handleSaveLimitRate}
-              placeholder="4.5M"
-            />
-            <p className="retain-note">
-              Passed to yt-dlp as <b>--limit-rate</b>. Leave blank for no cap.
-            </p>
-          </div>
-          <div className="ctrl">
-            <span className="lab">
-              Minimum delay between YouTube calls (seconds)
-            </span>
-            <input
+              className={controlClass}
               type="number"
               min={0}
               step={1}
               value={throttleBase}
               onChange={(e) => setThrottleBase(Number(e.target.value))}
-              onBlur={handleSaveThrottleBase}
-              aria-label="Minimum delay between YouTube calls (seconds)"
+              onBlur={() => save({ throttle_base_seconds: throttleBase })}
+              aria-label="Delay between YouTube calls in seconds"
             />
-            <p className="retain-note">
-              The backend enforces a <b>20s hard floor</b> regardless of this
-              value.
-            </p>
-          </div>
-          <div className="ctrl">
-            <span className="lab">
-              Ignore channel videos shorter than (seconds)
-            </span>
+            seconds
+          </label>
+        </SettingRow>
+        <SettingRow
+          title="IP version"
+          help={
+            <>
+              Pick one if YouTube answers every video with &ldquo;This content
+              isn&rsquo;t available&rdquo;. It blocks by address, often only one
+              of the two.
+            </>
+          }
+        >
+          <select
+            className={controlClass}
+            value={ipFamily}
+            onChange={(e) =>
+              void handlePickIPFamily(e.target.value as YtdlpIPFamily)
+            }
+            aria-label="IP version for YouTube"
+          >
+            <option value="">Automatic</option>
+            <option value="4">IPv4 only</option>
+            <option value="6">IPv6 only</option>
+          </select>
+        </SettingRow>
+        <YtdlpRow onUpdated={onStatusChanged} />
+      </div>
+
+      <div hidden={tab !== "downloads"}>
+        <SettingRow
+          title="Format"
+          help="AirPlay 1080p plays on a TV. VP9 4K is sharper, but a TV refuses it."
+          wide={
+            settings.format_preset === "custom" ? (
+              <input
+                className={`${controlClass} setmono`}
+                type="text"
+                value={customFormat}
+                onChange={(e) => setCustomFormat(e.target.value)}
+                onBlur={() =>
+                  save({ format_preset: "custom", format_custom: customFormat })
+                }
+                placeholder="bestvideo+bestaudio/best"
+                aria-label="Custom format string"
+              />
+            ) : null
+          }
+        >
+          <select
+            className={controlClass}
+            value={settings.format_preset}
+            onChange={(e) => void handlePickPreset(e.target.value)}
+            aria-label="Download format"
+            // The yt-dlp selector behind the name, for whoever needs to know
+            // exactly what is asked for.
+            title={preset?.id === "custom" ? undefined : preset?.format}
+          >
+            {PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+        <SettingRow
+          title="Speed limit"
+          help="For example 4.5M. Leave it empty for no limit."
+        >
+          <input
+            className={controlClass}
+            type="text"
+            value={limitRate}
+            onChange={(e) => setLimitRate(e.target.value)}
+            onBlur={() => save({ limit_rate: limitRate })}
+            placeholder="No limit"
+            aria-label="Download speed limit"
+          />
+        </SettingRow>
+        <SettingRow
+          title="Skip short videos"
+          help="Channel scans ignore videos shorter than this. 0 keeps everything."
+        >
+          <label className="setunit">
             <input
+              className={controlClass}
               type="number"
               min={0}
               step={1}
               value={minVideoDuration}
               onChange={(e) => setMinVideoDuration(Number(e.target.value))}
-              onBlur={handleSaveMinVideoDuration}
-              aria-label="Ignore channel videos shorter than (seconds)"
-            />
-            <p className="retain-note">
-              Channel scans skip videos shorter than this (e.g. Shorts).{" "}
-              <b>0</b> disables the filter.
-            </p>
-          </div>
-          <div className="ctrl">
-            <span className="lab">yt-dlp version</span>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              {/* The raw version is the release tag: kept on hover for a bug
-                  report or a search of yt-dlp's releases. */}
-              <span className="mono" style={t.label} title={ytdlp?.version}>
-                {ytdlp?.version ? formatYtdlpVersion(ytdlp.version) : "unknown"}
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                small
-                busy={ytdlpBusy}
-                onClick={handleUpdateYtdlp}
-              >
-                {ytdlpBusy ? "Updating" : "Update"}
-              </Button>
-            </div>
-            <p className="retain-note">{ytdlpCheckNote(ytdlp)}</p>
-            {ytdlpError ? <p className="retain-note">{ytdlpError}</p> : null}
-            {ytdlpNote ? <p className="retain-note">{ytdlpNote}</p> : null}
-          </div>
-          <div className="ctrl">
-            <span className="lab">IP version for YouTube</span>
-            <select
-              className={controlClass}
-              value={ipFamily}
-              onChange={(e) =>
-                void handlePickIPFamily(e.target.value as YtdlpIPFamily)
+              onBlur={() =>
+                save({ min_video_duration_seconds: minVideoDuration })
               }
-              aria-label="IP version for YouTube"
-            >
-              <option value="">Automatic</option>
-              <option value="4">IPv4 only</option>
-              <option value="6">IPv6 only</option>
-            </select>
-            <p className="retain-note">
-              Passed to yt-dlp as <b>--force-ipv4</b> / <b>--force-ipv6</b>. Pin
-              one when YouTube answers every video with &ldquo;This content
-              isn&rsquo;t available&rdquo;: it blocks by address, often only one
-              of the two.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="sect">
-        <h2>Playback</h2>
-        <p className="desc">
-          How videos start when you open them in the player.
-        </p>
-        {/* Each toggle and the note explaining it are one .toggle-field, so the
-            note is tied to its own control rather than floating equidistant
-            between two of them. */}
-        <div className="toggle-field">
-          <label className="channel-toggle">
-            <input
-              type="checkbox"
-              checked={settings.subtitles_default}
-              onChange={(e) => handleToggleSubtitlesDefault(e.target.checked)}
+              aria-label="Skip channel videos shorter than, in seconds"
             />
-            Show subtitles by default
+            seconds
           </label>
-          <p className="retain-note">
-            Videos that have subtitles start with them on. The player&rsquo;s
-            subtitles button still works per video — flipping it there changes
-            this setting too.
-          </p>
-        </div>
-        <div className="toggle-field">
-          <label className="channel-toggle">
+        </SettingRow>
+        {/* What goes and what stays is spelled out because "remove" alone
+            reads as the whole video going away. The cost of a short retention
+            is a re-download, not a lost summary. */}
+        <SettingRow
+          title="Remove watched files"
+          help="Only the video file goes. Summary, transcript and search stay, and you can download it again. Unwatched videos and favorites are never touched."
+        >
+          <label className="setunit wrap">
             <input
-              type="checkbox"
-              checked={settings.direct_stream_enabled}
-              onChange={(e) => handleToggleDirectStream(e.target.checked)}
+              type="range"
+              min={1}
+              max={90}
+              value={retentionDays}
+              onChange={(e) => setRetentionDays(Number(e.target.value))}
+              onMouseUp={commitRetention}
+              onTouchEnd={commitRetention}
+              onKeyUp={commitRetention}
+              aria-label="Retention days"
             />
-            Allow direct playback links (for AirPlay)
+            <span>
+              after {retentionDays} day{retentionDays === 1 ? "" : "s"}
+            </span>
           </label>
-          <p className="retain-note">
-            Your TV opens the video itself and can&rsquo;t sign in as you, so
-            Peeq creates a private link that works without signing in. Links
-            expire after 12 hours, and switching this off kills every one at
-            once. Only Apple AirPlay 1080p downloads play on a TV.
-          </p>
-        </div>
-      </section>
+        </SettingRow>
+      </div>
 
-      <section className="sect">
-        <h2>Automatic cleanup</h2>
-        <p className="desc">
-          Keep the disk from filling up — the video file of a watched video is
-          removed on its own once it is old enough.
-        </p>
-        <div className="slider-row">
-          <span className="lab" style={{ margin: 0 }}>
-            Remove file after
-          </span>
-          <input
-            type="range"
-            min={1}
-            max={90}
-            value={retentionDays}
-            onChange={(e) => setRetentionDays(Number(e.target.value))}
-            onMouseUp={commitRetention}
-            onTouchEnd={commitRetention}
-            onKeyUp={commitRetention}
-            aria-label="Retention days"
-          />
-          <span className="val">{retentionDays} days</span>
-        </div>
-        {/* "Delete" and "expire" both read as "the whole video goes away",
-            which is not what happens: cleanup reclaims the media file and
-            nothing else. Saying so is what makes the setting safe to turn
-            down — the cost of a short retention is a re-download, not a lost
-            summary. */}
-        <p className="retain-note">
-          <b>Only the video file goes.</b> The summary, transcript, chapters and
-          poster stay, the video keeps turning up in search, and you can
-          re-download it whenever you want.
-        </p>
-        <p className="retain-note">
-          <b>Unwatched videos are never touched.</b>{" "}
-          <b>Favorites are kept forever</b>, even after you watch them. Only
-          watched, un-favorited videos expire.
-        </p>
-      </section>
+      <div hidden={tab !== "playback"}>
+        <SwitchRow
+          title="Show subtitles by default"
+          help="The subtitles button in the player changes this too."
+          checked={settings.subtitles_default}
+          onChange={(next) => void save({ subtitles_default: next })}
+        />
+        <SwitchRow
+          title="Direct links for AirPlay"
+          help="Your TV opens the video through a private link that works without signing in for 12 hours. Turning this off ends every link at once. Only AirPlay 1080p downloads play on a TV."
+          checked={settings.direct_stream_enabled}
+          onChange={(next) => void save({ direct_stream_enabled: next })}
+        />
+      </div>
     </div>
   );
 }

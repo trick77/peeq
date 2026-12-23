@@ -285,14 +285,14 @@ structured items loom's confirmation card reads (`items[i]` ↔ the i-th video):
  "structuredContent": {"items": [{"status": "done", "message": "queued"},
    {"status": "skipped", "message": "already queued or downloaded"},
    {"status": "failed", "message": "Paste a single video link, not a playlist"}],
-   "link": {"url": "https://peeq…/up-next", "label": "peeq"}}}
+   "link": {"url": "https://peeq…/activity", "label": "peeq"}}}
 ```
 
 - `status` is `done` (queued), `skipped` (an active download job, or downloaded) or
   `failed` (`message` says why, one line, query strings stripped). A store failure on
   peeq's side is "could not queue; try again", its cause only in peeq's log; downloads
   not set up at all is "downloads are not configured".
-- `link` is peeq's Up next page, where queued downloads show.
+- `link` is peeq's Activity page, where queued downloads show.
 - Every video failing is still a normal result; `isError: true` only for a refused call
   (bad arguments).
 

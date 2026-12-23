@@ -33,7 +33,7 @@ type ActivityWriter interface {
 const (
 	activityDefaultLimit = 40
 	activityMaxLimit     = 100
-	// upcomingCap bounds the future projection: how many scheduled items Up next
+	// upcomingCap bounds the future projection: how many scheduled items Activity
 	// renders, and the ceiling on each per-source query so a large subscription
 	// list can't turn one request into a full table scan per source.
 	upcomingCap = 20
@@ -95,7 +95,7 @@ type upcomingResponse struct {
 // with half its rows missing and no sign that anything was wrong.
 //
 // Pending downloads and summaries used to be projected here too, as ordered
-// (untimed) items. Up next now renders those from the jobs and summaries the
+// (untimed) items. Activity now renders those from the jobs and summaries the
 // client already holds, with live progress the projection never had, so
 // emitting them here would print every waiting download twice. Dropping them
 // also hands the whole cap back to the timed items: ordered ones sorted ahead

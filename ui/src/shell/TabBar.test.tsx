@@ -16,7 +16,7 @@ describe("TabBar", () => {
       expect(screen.getByRole("button", { name: item.label })).toBeTruthy();
     }
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
-    // The five that did not fit are one tap deeper, not on the bar.
+    // What did not fit is one tap deeper, not on the bar.
     expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   });
 
@@ -62,11 +62,11 @@ describe("TabBar", () => {
     expect(screen.getByRole("button", { name: "Library" })).toBeEnabled();
   });
 
-  it("shows no Up next count while nothing is running", () => {
+  it("shows no Activity count while nothing is running", () => {
     // Same rule the rail follows: a number that never falls reads as progress.
-    renderBar({ upNextCount: 2, upNextLive: false });
-    expect(screen.getByRole("button", { name: "Up next" })).toBeTruthy();
-    renderBar({ upNextCount: 2, upNextLive: true });
-    expect(screen.getByRole("button", { name: "Up next, 2" })).toBeTruthy();
+    renderBar({ activityCount: 2, activityLive: false });
+    expect(screen.getByRole("button", { name: "Activity" })).toBeTruthy();
+    renderBar({ activityCount: 2, activityLive: true });
+    expect(screen.getByRole("button", { name: "Activity, 2" })).toBeTruthy();
   });
 });
