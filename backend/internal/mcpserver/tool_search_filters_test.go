@@ -84,7 +84,7 @@ func TestSearch_videoMissTexts(t *testing.T) {
 	if lib.lastQuery != nil {
 		t.Error("searched a video the gate refused")
 	}
-	if !strings.Contains(logs.String(), `msg="mcp: search video miss" video_id=inbox12 reason=not_indexed`) {
+	if !strings.Contains(logs.String(), `msg="search video miss" area=mcp video_id=inbox12 reason=not_indexed`) {
 		t.Errorf("log:\n%s", logs.String())
 	}
 	lib.gateErr = errors.New("disk on fire")

@@ -6,6 +6,7 @@ import (
 
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // classifyOne repairs one video from the classification backlog: a video,
@@ -39,12 +40,12 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 
 	raw, cerr := w.d.Summarizer.Classify(cctx, video.Title, video.Summary, videos.ClassifiableCategories())
-	elapsed := time.Since(started).Milliseconds()
+	elapsed := time.Since(started)
 	if cerr != nil {
 		// Park it for this process so the sweep advances to the next video
 		// rather than retrying this one on every turn.
 		w.classifyFailed[video.ID] = true
-		w.d.Logger.Warn("summarize worker: backlog classify failed", append(ident, "duration_ms", elapsed, "err", cerr)...)
+		w.d.Logger.Warn("backlog classify failed", append(ident, "duration", elapsed, logging.Err(cerr))...)
 		return true, nil
 	}
 	category := videos.NormalizeCategory(raw)
@@ -55,11 +56,11 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 	applied, serr := w.d.Videos.SetCategoryIfUnset(video.ID, category)
 	if serr != nil {
 		w.classifyFailed[video.ID] = true
-		w.d.Logger.Error("summarize worker: backlog set category failed", append(ident, "duration_ms", elapsed, "err", serr)...)
+		w.d.Logger.Error("backlog set category failed", append(ident, "duration", elapsed, logging.Err(serr))...)
 		return true, nil
 	}
 	if !applied {
-		w.d.Logger.Info("summarize worker: backlog video was categorized meanwhile; keeping it", "video_id", video.ID)
+		w.d.Logger.Info("backlog video was categorized meanwhile; keeping it", "video_id", video.ID)
 		return true, nil
 	}
 	if category == videos.UncategorizedCategory {
@@ -67,7 +68,7 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 		// the same prompt every turn would just burn requests.
 		w.classifyFailed[video.ID] = true
 	}
-	attrs := append(ident, "category", category, "duration_ms", elapsed)
-	w.d.Logger.Info("summarize worker: classified backlog video", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	attrs := append(ident, "category", category, "duration", elapsed)
+	w.d.Logger.Info("classified backlog video", append(attrs, totals.Snapshot().LogAttrs()...)...)
 	return true, nil
 }

@@ -405,7 +405,7 @@ func (s *Store) RetrieveWithinFiltered(ctx context.Context, queryEmbedding []flo
 		return nil, fmt.Errorf("retrieve: %w", err)
 	}
 	if elapsed >= slowVectorSearch {
-		slog.Warn("slow vector search", "k", k, "filtered", !f.Empty(), "hits", len(out), "took", elapsed.String())
+		slog.Warn("slow vector search", "k", k, "filtered", !f.Empty(), "hits", len(out), "took", elapsed)
 	}
 	return out, nil
 }

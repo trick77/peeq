@@ -9,7 +9,7 @@
 - Tests fake LLM/embeddings (`llmwiretest` synthetic models, no real ids/levels/rates) and yt-dlp. Real-cookie/AI flows: `docs/manual-verification.md` by hand.
 
 ## Logging
-- `slog`; error key **`err`**, never `error`; short lowercase msgs, `snake_case` attrs. No linter checks this.
+- `slog` → ECS JSON lines (`kit/logging`). Errors → `logging.Err(err)` (key **`err`**, never `error`); short lowercase constant msgs, values + `area` as `snake_case` attrs, durations as `time.Duration`. No linter checks this.
 - 500 → `httpx.ServerError`, 4xx → `httpx.WriteError`, no handler log. A 500 emits two lines on purpose (`request failed` cause + `http_request` access, joined by `request_id`): don't dedupe.
 - Never log a full URL or query: OIDC callback carries a live auth `code`. Token routes: `maskPath`, token = the video. Error text leaving logs (Activity, client) → `logx.RedactErr()`.
 

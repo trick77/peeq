@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/trick77/peeq/internal/subtitles"
+	"github.com/trick77/ship/kit/logging"
 	mcp "github.com/trick77/toolkit/mcpserver"
 )
 
@@ -59,17 +60,17 @@ func runGetTranscript(ctx context.Context, h *handler, raw json.RawMessage) mcp.
 	// No id, no read: the store names the id it is asked in its errors, and
 	// a non-id can be a URL that must not reach a log.
 	if arg.id == "" {
-		slog.Info("mcp: transcript miss", "video_id", logVideoID(arg.id), "reason", "unknown_video")
+		slog.Info("transcript miss", "area", "mcp", "video_id", logVideoID(arg.id), "reason", "unknown_video")
 		return mcp.ErrorResult(unknownVideoText(arg.raw))
 	}
 	id := arg.id
 	t, err := h.lib.Transcript(ctx, id)
 	if errors.Is(err, ErrVideoNotFound) {
-		slog.Info("mcp: transcript miss", "video_id", id, "reason", "unknown_video")
+		slog.Info("transcript miss", "area", "mcp", "video_id", id, "reason", "unknown_video")
 		return mcp.ErrorResult(unknownVideoText(id))
 	}
 	if err != nil {
-		slog.Warn("mcp: get transcript failed", "video_id", id, "err", err)
+		slog.Warn("get transcript failed", "area", "mcp", "video_id", id, logging.Err(err))
 		return mcp.ErrorResult("reading the transcript failed; try again")
 	}
 	if t == nil || len(t.Cues) == 0 {
@@ -77,7 +78,7 @@ func runGetTranscript(ctx context.Context, h *handler, raw json.RawMessage) mcp.
 		if t != nil {
 			status = t.Status
 		}
-		slog.Info("mcp: transcript miss", "video_id", id, "reason", "no_transcript", "status", status)
+		slog.Info("transcript miss", "area", "mcp", "video_id", id, "reason", "no_transcript", "video_status", status)
 		return mcp.ErrorResult(noTranscriptText(id, t))
 	}
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/llm"
+	"github.com/trick77/ship/kit/logging"
 )
 
 const (
@@ -58,14 +59,14 @@ func (w *Worker) subcategorizeVideoOne(ctx context.Context) (bool, error) {
 	ident := []any{"video_id", video.ID, "title", video.Title, "category", video.Category}
 	started := time.Now()
 	subs, applied, err := w.labelVideo(cctx, video)
-	elapsed := time.Since(started).Milliseconds()
+	elapsed := time.Since(started)
 	if err != nil {
 		w.subcatFailed[video.ID] = true
-		w.logLabelFailure(err, append(ident, "duration_ms", elapsed))
+		w.logLabelFailure(err, append(ident, "duration", elapsed))
 		return true, nil
 	}
-	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration_ms", elapsed)
-	w.d.Logger.Info("summarize worker: subcategorized video", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration", elapsed)
+	w.d.Logger.Info("subcategorized video", append(attrs, totals.Snapshot().LogAttrs()...)...)
 	return true, nil
 }
 
@@ -81,7 +82,7 @@ func (w *Worker) subcategorizeChannelOne(ctx context.Context) (bool, error) {
 	titles, err := w.d.Videos.ChannelTitles(ctx, c.ID, channelTitlesForSubcategories)
 	if err != nil {
 		w.channelSubcatFailed[c.ID] = true
-		w.d.Logger.Error("summarize worker: channel titles failed", append(ident, "err", err)...)
+		w.d.Logger.Error("channel titles failed", append(ident, logging.Err(err))...)
 		// true: the backlog is not empty, so this must not start the idle hold.
 		return true, nil
 	}
@@ -89,19 +90,19 @@ func (w *Worker) subcategorizeChannelOne(ctx context.Context) (bool, error) {
 	cctx := llm.WithTotals(llm.WithCall(ctx, llm.CallInfo{Channel: c.Name, Step: "channel-subcategories"}), totals)
 	started := time.Now()
 	subs, err := w.d.Summarizer.ClassifyChannelSubcategories(cctx, cmp.Or(c.Name, c.Handle, c.ID), c.Description, titles)
-	elapsed := time.Since(started).Milliseconds()
+	elapsed := time.Since(started)
 	if err != nil {
 		w.channelSubcatFailed[c.ID] = true
-		w.d.Logger.Warn("summarize worker: channel subcategories failed", append(ident, "duration_ms", elapsed, "err", err)...)
+		w.d.Logger.Warn("channel subcategories failed", append(ident, "duration", elapsed, logging.Err(err))...)
 		return true, nil
 	}
 	applied, err := w.d.Channels.SetSubcategoriesIfAuto(ctx, c.ID, subs, c.Videos)
 	if err != nil {
 		w.channelSubcatFailed[c.ID] = true
-		w.d.Logger.Error("summarize worker: set channel subcategories failed", append(ident, "err", err)...)
+		w.d.Logger.Error("set channel subcategories failed", append(ident, logging.Err(err))...)
 		return true, nil
 	}
-	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration_ms", elapsed)
-	w.d.Logger.Info("summarize worker: subcategorized channel", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration", elapsed)
+	w.d.Logger.Info("subcategorized channel", append(attrs, totals.Snapshot().LogAttrs()...)...)
 	return true, nil
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // understandPromptTTL bounds how stale the offered channel subcategories may
@@ -36,7 +38,7 @@ func (s *server) understandPrompt(ctx context.Context) string {
 	}
 	byChannel, err := s.channels.AllSubcategories(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "understand: channel subcategories unavailable", "err", err)
+		slog.WarnContext(ctx, "channel subcategories unavailable", "area", "understand", logging.Err(err))
 		return understandSystemPrompt
 	}
 	var inUse []string

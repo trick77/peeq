@@ -371,11 +371,11 @@ func TestGetTranscript_missLogsOnlyAnID(t *testing.T) {
 	for _, tc := range []struct{ arg, want string }{
 		{"https://www.youtube.com/watch?v=aaaaaaaaaaa&t=1", "video_id=aaaaaaaaaaa reason=unknown_video"},
 		{"https://www.youtube.com/@veritasium?si=secret", "video_id=invalid reason=unknown_video"},
-		{"https://youtu.be/dQw4w9WgXcQ?si=secret", "video_id=dQw4w9WgXcQ reason=no_transcript status=queued"},
+		{"https://youtu.be/dQw4w9WgXcQ?si=secret", "video_id=dQw4w9WgXcQ reason=no_transcript video_status=queued"},
 	} {
 		out := captureLog(t)
 		callTool(t, lib, "get_transcript", map[string]any{"id": tc.arg})
-		if !strings.Contains(out.String(), `msg="mcp: transcript miss" `+tc.want) {
+		if !strings.Contains(out.String(), `msg="transcript miss" area=mcp `+tc.want) {
 			t.Errorf("%s: log = %q, want %q", tc.arg, out.String(), tc.want)
 		}
 		if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "youtube.com") ||

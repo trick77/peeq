@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -77,6 +78,7 @@ func NewWorker(d Deps) *Worker {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "mediaprobe")
 	return &Worker{d: d}
 }
 
@@ -100,7 +102,7 @@ func (w *Worker) Run(ctx context.Context) {
 func (w *Worker) pass(ctx context.Context) bool {
 	candidates, err := w.d.Videos.UnprobedDownloaded(w.d.BatchSize)
 	if err != nil {
-		w.d.Logger.Error("mediaprobe: list unprobed failed", "err", err)
+		w.d.Logger.Error("list unprobed failed", logging.Err(err))
 		return true
 	}
 	for _, c := range candidates {
@@ -122,7 +124,7 @@ func (w *Worker) pass(ctx context.Context) bool {
 func (w *Worker) probe(ctx context.Context, c videos.ProbeCandidate) {
 	defer func() {
 		if r := recover(); r != nil {
-			w.d.Logger.Error("mediaprobe: recovered from panic", "video_id", c.ID, "panic", r)
+			w.d.Logger.Error("recovered from panic", "video_id", c.ID, "panic", r)
 		}
 	}()
 
@@ -131,11 +133,11 @@ func (w *Worker) probe(ctx context.Context, c videos.ProbeCandidate) {
 
 	info, err := w.d.Prober.Probe(pctx, c.MediaPath)
 	if err != nil {
-		w.d.Logger.Warn("mediaprobe: probe failed", "video_id", c.ID, "path", c.MediaPath, "err", err)
+		w.d.Logger.Warn("probe failed", "video_id", c.ID, "media_path", c.MediaPath, logging.Err(err))
 		info = Info{}
 	}
 	if err := w.d.Videos.SetProbed(c.ID, StoreResult(info)); err != nil {
-		w.d.Logger.Error("mediaprobe: store failed", "video_id", c.ID, "err", err)
+		w.d.Logger.Error("store failed", "video_id", c.ID, logging.Err(err))
 	}
 }
 

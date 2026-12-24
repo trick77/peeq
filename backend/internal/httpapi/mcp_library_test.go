@@ -399,10 +399,10 @@ func TestMCP_transcriptMissEndToEnd(t *testing.T) {
 			t.Errorf("%s: %v %q", id, r.Result["isError"], text)
 		}
 	}
-	if !strings.Contains(logs.String(), `msg="mcp: transcript unparseable" video_id=bikeVideo02`) {
+	if !strings.Contains(logs.String(), `msg="transcript unparseable" area=mcp video_id=bikeVideo02`) {
 		t.Errorf("unparseable transcript not logged:\n%s", logs.String())
 	}
-	if !strings.Contains(logs.String(), "video_id=cookVideo01 reason=no_transcript status=new") {
+	if !strings.Contains(logs.String(), "video_id=cookVideo01 reason=no_transcript video_status=new") {
 		t.Errorf("miss not logged with its status:\n%s", logs.String())
 	}
 }
@@ -583,7 +583,7 @@ func TestMCP_searchableCountsOnlyForTheChannelList(t *testing.T) {
 	if !strings.HasPrefix(text, "Library: 5 videos, 3 searchable") {
 		t.Errorf("totals missing:\n%s", text)
 	}
-	if n := strings.Count(logs.String(), `level=WARN msg="mcp: channel searchable counts unavailable"`); n != 1 {
+	if n := strings.Count(logs.String(), `level=WARN msg="channel searchable counts unavailable" area=mcp`); n != 1 {
 		t.Errorf("warned %d times, want 1:\n%s", n, logs.String())
 	}
 }

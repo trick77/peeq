@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/peeq/internal/scan"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The Activity page lists peeq's own timed housekeeping — the channel scans and
@@ -153,7 +154,7 @@ func (s *server) handleChannelSkipScan(w http.ResponseWriter, r *http.Request) {
 	// the scan itself — worth noting, not worth a second column.
 	if at == "" && sub.ScanRequestedAt != "" {
 		if err := s.channels.ClearScanRequest(id, sub.ScanRequestedAt); err != nil {
-			slog.Warn("skip scan: clear scan request failed", "channel_id", id, "err", err)
+			slog.Warn("clear scan request failed", "area", "skip_scan", "channel_id", id, logging.Err(err))
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, skipResponse{Status: "skipped", At: next, PreviousAt: sub.NextScanAt})

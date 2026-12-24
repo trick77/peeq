@@ -563,7 +563,7 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		// reasoning. Without this the panel renders a header, a source list and
 		// nothing between them, which reads as a broken page rather than as a
 		// call that did not produce an answer.
-		slog.Warn("answer: chat returned no content")
+		slog.Warn("chat returned no content", "area", "answer")
 		send("error", map[string]string{"error": "answer unavailable"})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
 	mcp "github.com/trick77/toolkit/mcpserver"
 )
 
@@ -29,16 +30,16 @@ func runGetVideo(ctx context.Context, h *handler, raw json.RawMessage) mcp.Resul
 	// No id, no read: the store names the id it is asked in its errors, and
 	// a non-id can be a URL that must not reach a log.
 	if arg.id == "" {
-		slog.Info("mcp: video miss", "video_id", logVideoID(arg.id))
+		slog.Info("video miss", "area", "mcp", "video_id", logVideoID(arg.id))
 		return mcp.ErrorResult(unknownVideoText(arg.raw))
 	}
 	v, err := h.lib.Video(ctx, arg.id)
 	if err != nil {
-		slog.Warn("mcp: get video failed", "video_id", arg.id, "err", err)
+		slog.Warn("get video failed", "area", "mcp", "video_id", arg.id, logging.Err(err))
 		return mcp.ErrorResult("reading the video failed; try again")
 	}
 	if v == nil {
-		slog.Info("mcp: video miss", "video_id", arg.id)
+		slog.Info("video miss", "area", "mcp", "video_id", arg.id)
 		return mcp.ErrorResult(unknownVideoText(arg.id))
 	}
 

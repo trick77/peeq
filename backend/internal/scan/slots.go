@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // enqueueAuto seeds a videos row (carrying the per-channel format override on
@@ -61,7 +62,7 @@ func (s *Scheduler) enqueueAuto(e ytdlp.ChannelEntry, sub *channels.Subscription
 func (s *Scheduler) nextScanAt(channelID string) string {
 	rank, count, err := s.d.Channels.SubscriptionRank(channelID)
 	if err != nil {
-		s.d.Logger.Error("scan: subscription rank failed", "channel_id", channelID, "err", err)
+		s.d.Logger.Error("subscription rank failed", "channel_id", channelID, logging.Err(err))
 		return s.d.Now().Add(scanInterval).UTC().Format(store.TimeLayout)
 	}
 	return NextScanAt(s.d.Now(), rank, count)

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // CompactVectors rebuilds vec_chunks when deleted vectors have left it bloated.
@@ -98,7 +100,7 @@ func heartbeat(log *slog.Logger, msg string, attrs func() ([]any, bool)) (stop f
 				return
 			case <-t.C:
 				if a, ok := attrs(); ok {
-					log.Info(msg, append(a, "elapsed", took(start))...)
+					log.Info(msg, append(a, "elapsed", time.Since(start))...)
 				}
 			}
 		}
@@ -229,7 +231,7 @@ func measureVectors(ctx context.Context, db *sql.DB) (c VecCompaction, needed in
 func WarnVectorBloat(ctx context.Context, db *sql.DB, log *slog.Logger, args ...any) {
 	c, needed, err := measureVectors(ctx, db)
 	if err != nil {
-		log.Warn("measuring the vector index failed", append(args, "err", err)...)
+		log.Warn("measuring the vector index failed", append(args, logging.Err(err))...)
 		return
 	}
 	if c.ChunksBefore > 2*needed {
@@ -258,12 +260,12 @@ func CompactVectorsAndLog(ctx context.Context, db *sql.DB, log *slog.Logger, arg
 	c, err := compactVectors(ctx, db, p)
 	stop()
 	if err != nil {
-		log.Warn("compacting the vector index failed", append(args, "err", err)...)
+		log.Warn("compacting the vector index failed", append(args, logging.Err(err))...)
 		return c, false
 	}
 	if c.Compacted {
 		log.Info("vector index compacted", append(args, "rows", c.Rows,
-			"chunks_before", c.ChunksBefore, "chunks_after", c.ChunksAfter, "took", took(start))...)
+			"chunks_before", c.ChunksBefore, "chunks_after", c.ChunksAfter, "took", time.Since(start))...)
 	}
 	return c, true
 }
@@ -291,7 +293,7 @@ func VacuumAndLog(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	start := time.Now()
 	before, err := dbBytes(ctx, db)
 	if err == nil {
-		log.Info("vacuuming the database", "bytes_before", before)
+		log.Info("vacuuming the database", "before_bytes", before)
 		stop := heartbeat(log, "vacuuming the database, still running", func() ([]any, bool) { return nil, true })
 		_, err = db.ExecContext(ctx, `VACUUM`)
 		stop()
@@ -305,10 +307,10 @@ func VacuumAndLog(ctx context.Context, db *sql.DB, log *slog.Logger) {
 		after, err = dbBytes(ctx, db)
 	}
 	if err != nil {
-		log.Warn("vacuuming the database failed", "err", err)
+		log.Warn("vacuuming the database failed", logging.Err(err))
 		return
 	}
-	log.Info("database vacuumed", "bytes_before", before, "bytes_after", after, "took", took(start))
+	log.Info("database vacuumed", "before_bytes", before, "after_bytes", after, "took", time.Since(start))
 }
 
 func dbBytes(ctx context.Context, db *sql.DB) (int64, error) {
@@ -320,10 +322,4 @@ func dbBytes(ctx context.Context, db *sql.DB) (int64, error) {
 		return 0, fmt.Errorf("read page_size: %w", err)
 	}
 	return pages * size, nil
-}
-
-// took renders a duration for a log line. .String(), because the production
-// JSON handler renders a time.Duration as integer nanoseconds.
-func took(start time.Time) string {
-	return time.Since(start).Round(time.Millisecond).String()
 }

@@ -151,7 +151,7 @@ func TestAuthCallback_logsTheFailureAndStillRedirectsGenerically(t *testing.T) {
 
 	// Then: but the operator gets the reason.
 	out := logs.String()
-	if !strings.Contains(out, "oidc callback failed") {
+	if !strings.Contains(out, "OIDC callback failed") {
 		t.Fatalf("callback failure was not logged; got: %s", out)
 	}
 	if !strings.Contains(out, "err=") {

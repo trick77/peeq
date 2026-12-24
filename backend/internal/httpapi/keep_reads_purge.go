@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // handleKeepReadsImpact answers what turning the channel's keep_reads off
@@ -95,7 +96,7 @@ func (s *server) purgeKeptAsync(channelID string) {
 func (s *server) resumeKeptPurges(ctx context.Context) {
 	ids, err := s.channels.KeepReadsOff()
 	if err != nil {
-		slog.Error("keep reads purge: list channels failed", "err", err)
+		slog.Error("list channels failed", "area", "keep_reads_purge", logging.Err(err))
 		return
 	}
 	for _, id := range ids {
@@ -129,7 +130,7 @@ func (s *server) claimPurge(channelID string) bool {
 func (s *server) runPurge(channelID string) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("keep reads purge: recovered from panic", "channel_id", channelID, "panic", r)
+			slog.Error("recovered from panic", "area", "keep_reads_purge", "channel_id", channelID, "panic", r)
 			s.purgeMu.Lock()
 			again := s.purgeRerun[channelID]
 			delete(s.purgeInFlight, channelID)
@@ -177,12 +178,12 @@ func (s *server) purgeOnce(channelID string) {
 	}
 	done, err := s.videos.PurgeKept(channelID, stillOff)
 	if err != nil {
-		slog.Error("keep reads purge failed", "channel_id", channelID,
-			"deleted", done.Deleted, "ignored", done.Ignored, "inbox", done.Inbox, "err", err)
+		slog.Error("purge failed", "area", "keep_reads_purge", "channel_id", channelID,
+			"deleted", done.Deleted, "ignored", done.Ignored, "inbox", done.Inbox, logging.Err(err))
 		return
 	}
 	if done != (videos.KeptCounts{}) {
-		slog.Info("keep reads purge", "channel_id", channelID,
+		slog.Info("purge done", "area", "keep_reads_purge", "channel_id", channelID,
 			"deleted", done.Deleted, "ignored", done.Ignored, "inbox", done.Inbox)
 	}
 }

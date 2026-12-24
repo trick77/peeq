@@ -92,12 +92,12 @@ func TestComplete_logsUsageAndCallIdentity(t *testing.T) {
 		t.Fatalf("totals = %+v, want %+v", tokensOnly, want)
 	}
 
-	done := find(buf.records(t), "llm: request done")
+	done := find(buf.records(t), "request done")
 	if done == nil {
-		t.Fatal("no 'llm: request done' record")
+		t.Fatal("no 'request done' record")
 	}
 	for k, want := range map[string]any{
-		"step": "summary", "video_id": "vid1", "title": "A Title", "channel": "A Channel",
+		"area": "llm", "step": "summary", "video_id": "vid1", "title": "A Title", "channel": "A Channel",
 		"chat_tokens_in": "1.2k", "chat_tokens_cached": "800", "chat_tokens_total": "1.5k",
 	} {
 		if done[k] != want {
@@ -143,9 +143,9 @@ func TestComplete_failureLogsErrKeyAndNoURL(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "chat failed with status 500") {
 		t.Fatalf("err = %v", err)
 	}
-	rec := find(buf.records(t), "llm: request failed")
+	rec := find(buf.records(t), "request failed")
 	if rec == nil {
-		t.Fatal("no 'llm: request failed' record")
+		t.Fatal("no 'request failed' record")
 	}
 	if rec["level"] != "WARN" || rec["video_id"] != "vid1" || rec["err"] == nil {
 		t.Errorf("failure record = %v", rec)

@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/channelvideos"
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // prefetchQueueSize bounds how many newly-pending thumbnails can wait for the
@@ -127,14 +128,14 @@ func (s *Scheduler) queueThumbnail(videoID, url string) {
 	select {
 	case dropped := <-s.thumbs:
 		s.thumbDone(dropped.videoID, 0)
-		s.d.Logger.Info("scan: thumbnail prefetch queue full; dropping the oldest", "video_id", dropped.videoID)
+		s.d.Logger.Info("thumbnail prefetch queue full; dropping the oldest", "video_id", dropped.videoID)
 	default:
 	}
 	select {
 	case s.thumbs <- job:
 	default:
 		s.thumbDone(videoID, 0)
-		s.d.Logger.Info("scan: thumbnail prefetch queue full; dropping it", "video_id", videoID)
+		s.d.Logger.Info("thumbnail prefetch queue full; dropping it", "video_id", videoID)
 	}
 }
 
@@ -199,7 +200,7 @@ func (s *Scheduler) prefetchPendingThumbnail(ctx context.Context, j thumbJob) {
 	}
 	var refused *ytdlp.RefusedError
 	if errors.As(err, &refused) {
-		s.d.Logger.Debug("scan: prefetch pending thumbnail refused", "video_id", j.videoID, "err", err)
+		s.d.Logger.Debug("prefetch pending thumbnail refused", "video_id", j.videoID, logging.Err(err))
 		return
 	}
 	if err != nil {
@@ -209,11 +210,11 @@ func (s *Scheduler) prefetchPendingThumbnail(ctx context.Context, j thumbJob) {
 		if media.IsCDNRefusal(err) {
 			backoff = thumbRetryAfter
 		}
-		s.d.Logger.Warn("scan: prefetch pending thumbnail failed", "video_id", j.videoID, "err", err)
+		s.d.Logger.Warn("prefetch pending thumbnail failed", "video_id", j.videoID, logging.Err(err))
 		return
 	}
 	if err := s.d.Ledger.SetThumbnail(j.videoID, mime, data); err != nil {
-		s.d.Logger.Warn("scan: store pending thumbnail failed", "video_id", j.videoID, "err", err)
+		s.d.Logger.Warn("store pending thumbnail failed", "video_id", j.videoID, logging.Err(err))
 	}
 }
 

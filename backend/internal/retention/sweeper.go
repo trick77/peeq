@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/peeq/internal/settings"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // NowPlayingGuard reports whether a video is currently being streamed, so
@@ -91,6 +92,7 @@ func New(deps Deps) *Sweeper {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
+	deps.Logger = deps.Logger.With("area", "retention")
 	return &Sweeper{deps: deps}
 }
 
@@ -114,7 +116,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 
 func (s *Sweeper) sweepAndLog() {
 	if err := s.SweepOnce(); err != nil {
-		s.deps.Logger.Error("retention sweep failed", "err", err)
+		s.deps.Logger.Error("sweep failed", logging.Err(err))
 	}
 }
 
@@ -138,7 +140,7 @@ func (s *Sweeper) SweepOnce() error {
 	// tombstoned in one pass (unrecoverable). Skip the sweep entirely rather
 	// than delete the whole library.
 	if cfg.RetentionDays < 0 {
-		s.deps.Logger.Warn("retention sweep: skipping, retention_days is negative", "retention_days", cfg.RetentionDays)
+		s.deps.Logger.Warn("sweep skipped, retention_days is negative", "retention_days", cfg.RetentionDays)
 		return nil
 	}
 
@@ -153,7 +155,7 @@ func (s *Sweeper) SweepOnce() error {
 	tombstoned := 0
 	for _, v := range candidates {
 		if s.deps.Guard.IsActive(v.ID) {
-			s.deps.Logger.Info("retention sweep: skipping currently-playing video", "video_id", v.ID)
+			s.deps.Logger.Info("skipping currently-playing video", "video_id", v.ID)
 			continue
 		}
 		// Row first, file second, for the same reason as the manual DELETE
@@ -163,16 +165,16 @@ func (s *Sweeper) SweepOnce() error {
 		// the channel's keep_reads.
 		purged, err := s.deps.Videos.Remove(v)
 		if err != nil {
-			s.deps.Logger.Error("retention sweep: remove failed", "video_id", v.ID, "purged", purged, "err", err)
+			s.deps.Logger.Error("remove failed", "video_id", v.ID, "purged", purged, logging.Err(err))
 			continue
 		}
 		// The path goes in the log because the row no longer holds it: this
 		// line is the only place the orphan can be found from.
 		if err := media.RemoveTombstonedVideoFiles(s.deps.MediaDir, v.MediaPath); err != nil {
-			s.deps.Logger.Warn("retention sweep: media removal failed", "video_id", v.ID, "path", v.MediaPath, "err", err)
+			s.deps.Logger.Warn("media removal failed", "video_id", v.ID, "media_path", v.MediaPath, logging.Err(err))
 			continue
 		}
-		s.deps.Logger.Info("retention sweep: removed video", "video_id", v.ID, "purged", purged, "watched_at", v.WatchedAt)
+		s.deps.Logger.Info("removed video", "video_id", v.ID, "purged", purged, "watched_at", v.WatchedAt)
 		tombstoned++
 	}
 	// Silence rule: only a sweep that actually reclaimed at least one video is

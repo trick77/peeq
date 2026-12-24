@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/peeq/internal/settings"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -232,6 +233,7 @@ func New(deps Deps) *Worker {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
+	deps.Logger = deps.Logger.With("area", "download")
 	if deps.FreeBytes == nil {
 		deps.FreeBytes = freeBytes
 	}
@@ -260,7 +262,7 @@ func defaultBackoff(attempts int) time.Duration {
 // blocked/expired cookie is unresolved.
 func (w *Worker) Run(ctx context.Context) {
 	if err := w.deps.Jobs.ResetOrphans(); err != nil {
-		w.deps.Logger.Error("download worker: reset orphans failed", "err", err)
+		w.deps.Logger.Error("reset orphans failed", logging.Err(err))
 	}
 
 	for {
@@ -301,7 +303,7 @@ func (w *Worker) Run(ctx context.Context) {
 
 		job, err := w.deps.Jobs.ClaimNext()
 		if err != nil {
-			w.deps.Logger.Error("download worker: claim failed", "err", err)
+			w.deps.Logger.Error("claim failed", logging.Err(err))
 			if !w.sleep(ctx, w.deps.PollInterval) {
 				return
 			}
@@ -324,7 +326,7 @@ func (w *Worker) Run(ctx context.Context) {
 func (w *Worker) safely(jobID int64, fn func()) {
 	defer func() {
 		if r := recover(); r != nil {
-			w.deps.Logger.Error("download worker: recovered from panic", "job_id", jobID, "panic", r)
+			w.deps.Logger.Error("recovered from panic", "job_id", jobID, "panic", r)
 		}
 	}()
 	fn()
@@ -359,7 +361,7 @@ func (w *Worker) Cancel(jobID int64) bool {
 	w.mu.Unlock()
 	canceled, err := w.deps.Jobs.Cancel(jobID)
 	if err != nil {
-		w.deps.Logger.Error("download worker: cancel pending job failed", "job_id", jobID, "err", err)
+		w.deps.Logger.Error("cancel pending job failed", "job_id", jobID, logging.Err(err))
 		return false
 	}
 	return canceled
@@ -405,7 +407,7 @@ func (w *Worker) checkDiskSpace(ctx context.Context) bool {
 	}
 	set, err := w.deps.Settings.Get(ctx)
 	if err != nil {
-		w.deps.Logger.Error("download worker: disk check: load settings failed", "err", err)
+		w.deps.Logger.Error("disk check failed, settings unreadable", logging.Err(err))
 		return true
 	}
 	// A non-positive floor disables the guard. Guarding here is defense in
@@ -422,7 +424,7 @@ func (w *Worker) checkDiskSpace(ctx context.Context) bool {
 
 	free, err := w.deps.FreeBytes(w.deps.MediaDir)
 	if err != nil {
-		w.deps.Logger.Error("download worker: disk check: statfs failed", "dir", w.deps.MediaDir, "err", err)
+		w.deps.Logger.Error("disk check failed, free space unreadable", "dir", w.deps.MediaDir, logging.Err(err))
 		return true
 	}
 
@@ -435,9 +437,9 @@ func (w *Worker) checkDiskSpace(ctx context.Context) bool {
 	w.mu.Unlock()
 
 	if low && !wasLow {
-		w.deps.Logger.Warn("download worker: low disk space, pausing claims", "free_bytes", free, "min_free_gb", set.MinFreeGB)
+		w.deps.Logger.Warn("low disk space, pausing claims", "free_bytes", free, "min_free_bytes", minFree)
 	} else if !low && wasLow {
-		w.deps.Logger.Info("download worker: disk space recovered, resuming claims", "free_bytes", free)
+		w.deps.Logger.Info("disk space recovered, resuming claims", "free_bytes", free)
 	}
 	return true
 }

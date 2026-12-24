@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // RagStore is the slice of rag.Store the handlers use — declared here at the
@@ -318,7 +319,7 @@ func (s *server) retrieveFind(ctx context.Context, q string) []rag.Hit {
 		// A malformed expression should be impossible (ParseFTSQuery re-emits
 		// from recognized tokens), so this is a real fault worth logging rather
 		// than a routine miss.
-		slog.Warn("search: find lane failed", "err", err, "match", match)
+		slog.Warn("find lane failed", "area", "search", "match", match, logging.Err(err))
 		return nil
 	}
 	return hits
@@ -451,7 +452,7 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 			if !ok {
 				// Too little left to finish a floor (1.6 s cold on production):
 				// a round-trip that is cut at once is all cost, no rows.
-				slog.Warn("search: keyword floor skipped, no time left", "budget_ms", budget.Milliseconds())
+				slog.Warn("keyword floor skipped, no time left", "area", "search", "budget", budget)
 				diag.ftsTimedOut = true
 				diag.rungs = append(diag.rungs, fmt.Sprintf("w%.1f=skipped/0ms", tier.Weight))
 				break
@@ -460,19 +461,20 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 		}
 		rungStart := time.Now()
 		hits, err := s.rag.SearchFTSFiltered(rungCtx, tier.Match, searchCandidates, filter)
-		rungMs := time.Since(rungStart).Milliseconds()
+		rungTook := time.Since(rungStart)
+		rungMs := rungTook.Milliseconds()
 		timedOut := err != nil && rungCtx.Err() != nil && ctx.Err() == nil
 		cancelRung()
 		if timedOut {
 			// The floor's own budget, not the caller giving up: the rungs above
 			// stand, and the search goes on with them and the vector lane.
-			slog.Warn("search: keyword floor out of time", "rung", tier.Weight, "ms", rungMs)
+			slog.Warn("keyword floor out of time", "area", "search", "rung", tier.Weight, "took", rungTook)
 			diag.ftsTimedOut = true
 			diag.rungs = append(diag.rungs, fmt.Sprintf("w%.1f=timeout/%dms", tier.Weight, rungMs))
 			break
 		}
 		if err != nil {
-			slog.Warn("search: FTS degraded", "err", err, "rung", tier.Weight, "ms", rungMs)
+			slog.Warn("FTS degraded", "area", "search", "rung", tier.Weight, "took", rungTook, logging.Err(err))
 			// Recorded like any other rung that ran. ftsMs below counts the time
 			// this rung burned before failing, so leaving it out of the ladder
 			// prints a total the rungs cannot account for — a rung that errors
@@ -554,7 +556,7 @@ func (s *server) askLanes(ctx context.Context, q, topic string, filter rag.Filte
 			break
 		}
 		diag.semRaw.timedOut = true
-		slog.Warn("search: semantic search out of time", "ms", took, "embedded", !diag.embedLate)
+		slog.Warn("semantic search out of time", "area", "search", "took", millis(took), "embedded", !diag.embedLate)
 	}
 
 	diag.retrievalMs = time.Since(start).Milliseconds()
@@ -704,7 +706,7 @@ func (s *server) semanticLanes(ctx context.Context, q, topic string, filter rag.
 	if r.vectors.err != nil {
 		// Semantic unavailable (endpoint down/misconfigured); fall back to
 		// FTS-only rather than failing the whole search.
-		slog.Warn("search: semantic degraded, using FTS only", "err", r.vectors.err)
+		slog.Warn("semantic degraded, using FTS only", "area", "search", logging.Err(r.vectors.err))
 		return r
 	}
 	if len(r.vectors.vecs) == 0 {
@@ -742,7 +744,7 @@ func (s *server) semanticLane(ctx context.Context, vec []float32, weight float64
 	// rather than 40 nearest overall of which a narrow channel owns none.
 	hits, err := s.rag.RetrieveWithinFiltered(ctx, vec, semanticCandidates, s.searchMaxDistance, filter)
 	if err != nil {
-		slog.Warn("search: semantic retrieve degraded", "err", err)
+		slog.Warn("semantic retrieve degraded", "area", "search", logging.Err(err))
 		d.failed = true
 		return rag.Lane{}, false
 	}
@@ -1072,7 +1074,7 @@ func (d askDiag) log(q string, fused []rag.Hit) {
 		"topic", d.topic,
 		"counting", d.counting,
 		"understand", understand,
-		"understand_ms", d.understandMs,
+		"understand_took", millis(d.understandMs),
 		// What the question asked for structurally and what became of it. A
 		// filter that silently vanished is the failure mode this whole feature
 		// introduces, and these four fields are the only place it is visible.
@@ -1088,8 +1090,10 @@ func (d askDiag) log(q string, fused []rag.Hit) {
 		"semantic_topic", d.semTopic.String(),
 		"fused", fmt.Sprintf("%dh/%dv", len(fused), distinctVideos(fused)),
 		"excerpts", excerpts,
-		"ms", fmt.Sprintf("embed=%d fts=%d vector=%d retrieval=%d", d.embedMs, d.ftsMs, d.vectorMs, d.retrievalMs),
-		"semantic_took_ms", fmt.Sprintf("embed=%d vector=%d", d.embedTookMs, d.vectorTookMs),
+		// The additive spans, then what embedding and KNN really took.
+		"embed", millis(d.embedMs), "fts", millis(d.ftsMs),
+		"vector", millis(d.vectorMs), "retrieval", millis(d.retrievalMs),
+		"embed_took", millis(d.embedTookMs), "vector_took", millis(d.vectorTookMs),
 	)
 	// Which passages, in reading order, for the case where the shape above is not
 	// enough and the excerpts themselves have to be pulled from the database.
@@ -1097,6 +1101,10 @@ func (d askDiag) log(q string, fused []rag.Hit) {
 		slog.Debug("ask excerpts", "q", q, "chunks", strings.Join(d.chosenIDs, " "))
 	}
 }
+
+// millis turns a span the answer trace counts in whole milliseconds back into
+// a duration, which is what a log attr takes.
+func millis(ms int64) time.Duration { return time.Duration(ms) * time.Millisecond }
 
 // orDash keeps an absent value out of the log as "-" rather than as an empty
 // string, so a field that was never set reads differently from one deliberately

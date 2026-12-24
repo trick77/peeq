@@ -74,6 +74,7 @@ func New(d Deps) *Service {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "captionrefetch")
 	if d.Background == nil {
 		d.Background = context.Background()
 	}
@@ -100,7 +101,7 @@ func (s *Service) Start(videoID, rawURL string) bool {
 			// yt-dlp output is external input; contain a panic as every other
 			// background goroutine in peeq does.
 			if r := recover(); r != nil {
-				s.d.Logger.Error("caption refetch: recovered from panic", "video_id", videoID, "panic", r)
+				s.d.Logger.Error("recovered from panic", "video_id", videoID, "panic", r)
 			}
 			s.mu.Lock()
 			delete(s.inFlight, videoID)

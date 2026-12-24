@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/peeq/internal/ytgate"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -98,6 +99,7 @@ func NewWorker(d Deps) *Worker {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "channelmeta")
 	return &Worker{d: d, gate: ytgate.Gate{CookieStatus: d.CookieStatus, AllowAnonymous: d.AllowAnonymous, Paused: d.YoutubePaused}}
 }
 
@@ -146,7 +148,7 @@ func (w *Worker) claim() *channels.Channel {
 
 	due, err := ch.ClaimDueMetadata(now)
 	if err != nil {
-		w.d.Logger.Error("channel metadata: claim due failed", "err", err)
+		w.d.Logger.Error("claim due failed", logging.Err(err))
 		return nil
 	}
 	if due != nil {
@@ -154,7 +156,7 @@ func (w *Worker) claim() *channels.Channel {
 	}
 	unresolved, err := ch.ClaimUnresolved(now)
 	if err != nil {
-		w.d.Logger.Error("channel metadata: claim unresolved failed", "err", err)
+		w.d.Logger.Error("claim unresolved failed", logging.Err(err))
 		return nil
 	}
 	return unresolved
@@ -180,7 +182,7 @@ func (w *Worker) refresh(ctx context.Context, cached *channels.Channel) {
 		// input. An unrecovered panic here would take down the whole process,
 		// so it is contained the way every other peeq worker contains one.
 		if r := recover(); r != nil {
-			w.d.Logger.Error("channel metadata: recovered from panic", "channel_id", channelID, "panic", r)
+			w.d.Logger.Error("recovered from panic", "channel_id", channelID, "panic", r)
 		}
 		if err != nil && ctx.Err() != nil {
 			// Process shutdown mid-resolve: the channel is not rescheduled a
@@ -226,7 +228,7 @@ func (w *Worker) refresh(ctx context.Context, cached *channels.Channel) {
 			w.d.Logger.Warn("channel metadata refresh stalled",
 				"channel_id", channelID, "after", w.d.ResolveTimeout)
 		}
-		w.d.Logger.Warn("channel metadata refresh failed", "channel_id", channelID, "err", err)
+		w.d.Logger.Warn("channel metadata refresh failed", "channel_id", channelID, logging.Err(err))
 		name := cached.Name
 		if name == "" {
 			name = channelID
@@ -259,11 +261,11 @@ func (w *Worker) refresh(ctx context.Context, cached *channels.Channel) {
 func (w *Worker) settle(channelID string) {
 	next := w.nextRefreshAt(channelID)
 	if err := w.d.Refresher.Channels.MarkMetaRefreshed(channelID, next); err != nil {
-		w.d.Logger.Error("channel metadata: reschedule failed", "channel_id", channelID, "err", err)
+		w.d.Logger.Error("reschedule failed", "channel_id", channelID, logging.Err(err))
 	}
 	now := w.d.Now().UTC().Format(store.TimeLayout)
 	if err := w.d.Refresher.Channels.MarkResolveAttemptedIfUnset(channelID, now); err != nil {
-		w.d.Logger.Error("channel metadata: record attempt failed", "channel_id", channelID, "err", err)
+		w.d.Logger.Error("record attempt failed", "channel_id", channelID, logging.Err(err))
 	}
 }
 
@@ -281,7 +283,7 @@ func (w *Worker) settle(channelID string) {
 func (w *Worker) nextRefreshAt(channelID string) string {
 	rank, count, err := w.d.Refresher.Channels.SubscriptionRank(channelID)
 	if err != nil {
-		w.d.Logger.Error("channel metadata: subscription rank failed", "channel_id", channelID, "err", err)
+		w.d.Logger.Error("subscription rank failed", "channel_id", channelID, logging.Err(err))
 		return w.d.Now().Add(refreshInterval).UTC().Format(store.TimeLayout)
 	}
 	return NextRefreshAt(w.d.Now(), rank, count)

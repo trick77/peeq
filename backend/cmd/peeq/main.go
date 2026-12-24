@@ -62,24 +62,30 @@ func main() {
 	// "never log a URL" rule holds for every line rather than only where a
 	// call site remembered to wrap.
 	if err := setupLogging(os.Stderr, os.Getenv("BACKEND_LOG_LEVEL")); err != nil {
-		slog.Error("fatal", "err", err)
+		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
 
-	slog.Info("starting peeq", "version", version.String())
+	slog.Info("starting", "version", version.String())
 	if err := run(); err != nil {
-		slog.Error("fatal", "err", err)
+		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
+	slog.Info("stopped")
 }
 
-// setupLogging installs kit's logger at level, behind peeq's redactor.
+// setupLogging installs kit's ECS logger at level, behind peeq's redactor. The
+// default level goes in first, so the line about a level it refuses has the
+// same shape as every other.
 func setupLogging(w io.Writer, level string) error {
-	l, err := logging.Setup(logging.Options{Level: level, LevelVar: "BACKEND_LOG_LEVEL", Writer: w})
-	if err != nil {
-		return err
+	for _, lvl := range []string{"", level} {
+		l, err := logging.Setup(logging.Options{Level: lvl, LevelVar: "BACKEND_LOG_LEVEL",
+			Format: logging.ECS, Service: "peeq", Writer: w})
+		if err != nil {
+			return err
+		}
+		slog.SetDefault(slog.New(logx.Handler(l.Handler())))
 	}
-	slog.SetDefault(slog.New(logx.Handler(l.Handler())))
 	return nil
 }
 
@@ -151,7 +157,7 @@ func run() error {
 	// that rebuilds vec_chunks, then every video re-embedded — which this does
 	// not do on its own.
 	if builtDim, err := ragStore.BuiltDim(ctx); err != nil {
-		slog.Warn("vector width check: could not read vec_chunks dimension", "err", err)
+		slog.Warn("vector width check skipped, vec_chunks dimension unreadable", logging.Err(err))
 	} else if err := rag.CheckVecWidth(builtDim, embedClient.Model(), embedClient.Dim()); err != nil {
 		return err
 	}
@@ -182,7 +188,7 @@ func run() error {
 	const hostRefusedPauseReason = "Paused: YouTube refuses this server (\"This content isn't available\"). Either its address is blocked, so try another IP version in Settings, or the session is rate-limited for up to an hour. Then resume."
 	failMonitor := failmonitor.New(3, func() {
 		if err := settingsStore.SetYoutubePaused(context.Background(), true, autoPauseReason); err != nil {
-			slog.Error("auto-pause: set youtube_paused failed", "err", err)
+			slog.Error("auto-pause failed, youtube_paused not set", logging.Err(err))
 		}
 	})
 
@@ -217,7 +223,7 @@ func run() error {
 			// Bounded like IPFamilyProvider: this runs under the one turn.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			slog.Error("youtube refused this server; pausing youtube activity", "err", err)
+			slog.Error("YouTube refused this server; pausing YouTube activity", logging.Err(err))
 			// An existing pause keeps its own reason: the user's, or the
 			// fail monitor's, says more than this one would.
 			if paused, _, perr := settingsStore.YoutubePaused(ctx); perr == nil && paused {
@@ -431,7 +437,7 @@ func run() error {
 	// fatal — the SPA still serves; only the unfurl degrades to a bare title.
 	shell, err := web.IndexHTML()
 	if err != nil {
-		slog.Warn("index.html unreadable; share links will not unfurl", "err", err)
+		slog.Warn("index.html unreadable; share links will not unfurl", logging.Err(err))
 	}
 
 	deps := httpapi.Deps{
@@ -489,7 +495,7 @@ func run() error {
 	handler := httpapi.New(deps)
 
 	srv := newServer(cfg.Addr, handler, sseHub)
-	slog.Info("listening", "addr", srv.Addr, "version", version.String())
+	slog.Info("started", "addr", srv.Addr)
 	err = httpx.Serve(ctx, srv, 10*time.Second)
 	// Serve can return either because ctx was cancelled (signal) or because
 	// the listener itself failed to start/serve, in which case ctx is still
@@ -600,9 +606,9 @@ func runYtdlpVersionCheckTicker(
 		if err != nil {
 			installed = ""
 			if boot {
-				slog.Warn("yt-dlp not available at boot; downloads will fail until it is installed", "err", err)
+				slog.Warn("yt-dlp not available at boot; downloads will fail until it is installed", logging.Err(err))
 			} else {
-				slog.Warn("yt-dlp version unreadable", "err", err)
+				slog.Warn("yt-dlp version unreadable", logging.Err(err))
 			}
 		}
 
@@ -614,7 +620,7 @@ func runYtdlpVersionCheckTicker(
 				return
 			}
 			status.SetCheckErr(installed, err.Error())
-			slog.Warn("yt-dlp release check failed", "err", err)
+			slog.Warn("yt-dlp release check failed", logging.Err(err))
 			return
 		}
 		status.SetChecked(installed, latest, time.Now())
@@ -626,12 +632,12 @@ func runYtdlpVersionCheckTicker(
 		got := status.Get()
 		if boot {
 			slog.Info("yt-dlp version checked",
-				"version", installed, "latest", latest, "interval", interval.String())
+				"installed", installed, "latest", latest, "interval", interval)
 		}
 		if !got.UpdateAvailable() {
 			return
 		}
-		slog.Info("yt-dlp update available", "version", installed, "latest", latest)
+		slog.Info("yt-dlp update available", "installed", installed, "latest", latest)
 		if latest == announced {
 			return
 		}
@@ -710,7 +716,7 @@ func logJSRuntime(ctx context.Context, bin string) {
 	v, err := ytdlp.JSRuntime(ctx, bin)
 	if err != nil {
 		slog.Warn("no JavaScript runtime for yt-dlp; YouTube extraction is on the deprecated path and some formats may be missing",
-			"want", bin, "err", err)
+			"want", bin, logging.Err(err))
 		return
 	}
 	slog.Info("yt-dlp JavaScript runtime detected", "runtime", v)

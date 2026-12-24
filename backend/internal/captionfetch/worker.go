@@ -27,6 +27,7 @@ import (
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -135,6 +136,7 @@ func NewWorker(d Deps) *Worker {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "captionfetch")
 	return &Worker{d: d}
 }
 
@@ -155,7 +157,7 @@ func (w *Worker) Run(ctx context.Context) {
 func (w *Worker) pass(ctx context.Context) {
 	c, err := w.d.Ledger.NextCaptionCandidate()
 	if err != nil {
-		w.d.Logger.Error("captionfetch: claim failed", "err", err)
+		w.d.Logger.Error("claim failed", logging.Err(err))
 		return
 	}
 	if c == nil {
@@ -171,7 +173,7 @@ func (w *Worker) pass(ctx context.Context) {
 		delay = Backoff[c.Attempts]
 	}
 	if err := w.d.Ledger.RecordCaptionAttempt(c.VideoID, int(delay.Seconds())); err != nil {
-		w.d.Logger.Error("captionfetch: record attempt failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("record attempt failed", "video_id", c.VideoID, logging.Err(err))
 		return
 	}
 	// From here the attempt is spent, and whatever it writes (last error,
@@ -188,7 +190,7 @@ func (w *Worker) pass(ctx context.Context) {
 	// captions never arrive still has somewhere to record that fact — the
 	// no_transcript status the card reads to stop showing a spinner.
 	if err := w.ensureRow(c); err != nil {
-		w.d.Logger.Error("captionfetch: create video row failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("create video row failed", "video_id", c.VideoID, logging.Err(err))
 		return
 	}
 
@@ -205,14 +207,14 @@ func (w *Worker) pass(ctx context.Context) {
 			// Unchanged only once the rung is back: a failed return leaves it
 			// spent, which the card's caption state does show.
 			if rerr := w.d.Ledger.ReturnCaptionAttempt(c.VideoID); rerr != nil {
-				w.d.Logger.Error("captionfetch: return attempt failed", "video_id", c.VideoID, "err", rerr)
+				w.d.Logger.Error("return attempt failed", "video_id", c.VideoID, logging.Err(rerr))
 			} else {
 				changed = false
 			}
-			w.d.Logger.Debug("captionfetch: gated", "video_id", c.VideoID, "err", err)
+			w.d.Logger.Debug("gated", "video_id", c.VideoID, logging.Err(err))
 			return
 		}
-		w.d.Logger.Warn("captionfetch: fetch failed", "video_id", c.VideoID, "attempt", c.Attempts+1, "err", err)
+		w.d.Logger.Warn("fetch failed", "video_id", c.VideoID, "attempt", c.Attempts+1, logging.Err(err))
 		// The log does not survive a restart and a settled row is never tried
 		// again, so the reason goes on the row. Redacted: the text leaves the
 		// log handler's reach here.
@@ -222,7 +224,7 @@ func (w *Worker) pass(ctx context.Context) {
 			// videos fail every attempt while others go through. Settling would
 			// write them off for good, so the last rung waits a day and repeats.
 			if derr := w.d.Ledger.DeferCaptionAttempt(c.VideoID, int(Backoff[len(Backoff)-1].Seconds())); derr != nil {
-				w.d.Logger.Error("captionfetch: defer attempt failed", "video_id", c.VideoID, "err", derr)
+				w.d.Logger.Error("defer attempt failed", "video_id", c.VideoID, logging.Err(derr))
 			}
 			return
 		}
@@ -238,7 +240,7 @@ func (w *Worker) pass(ctx context.Context) {
 	if relPath == "" {
 		// Info, not Debug: with the failure branch above this is the only trace
 		// of an attempt, and at most five are ever written per video.
-		w.d.Logger.Info("captionfetch: no captions yet", "video_id", c.VideoID, "attempt", c.Attempts+1)
+		w.d.Logger.Info("no captions yet", "video_id", c.VideoID, "attempt", c.Attempts+1)
 		if last {
 			w.settleWithout(c)
 		}
@@ -251,10 +253,10 @@ func (w *Worker) pass(ctx context.Context) {
 	// that window stored the full transcript; a caption read must not replace
 	// it with a truncated one, nor enqueue a second analysis.
 	if taken, err := w.claimedByPipeline(c.VideoID); err != nil {
-		w.d.Logger.Error("captionfetch: re-check video failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("re-check video failed", "video_id", c.VideoID, logging.Err(err))
 		return
 	} else if taken {
-		w.d.Logger.Debug("captionfetch: video entered the pipeline during the fetch; keeping the download's data", "video_id", c.VideoID)
+		w.d.Logger.Debug("video entered the pipeline during the fetch; keeping the download's data", "video_id", c.VideoID)
 		return
 	}
 
@@ -263,7 +265,7 @@ func (w *Worker) pass(ctx context.Context) {
 	// used to say: this video was read to help decide whether to download it, so
 	// the analysis it gets is deliberately truncated.
 	if err := w.storeTranscript(c.VideoID, relPath); err != nil {
-		w.d.Logger.Error("captionfetch: save transcript failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("save transcript failed", "video_id", c.VideoID, logging.Err(err))
 		// The call was clean but the attempt was not: without this the row
 		// would read "no track found" for captions that were found and lost.
 		w.recordOutcome(c.VideoID, logx.RedactErr(err).Error())
@@ -277,20 +279,20 @@ func (w *Worker) pass(ctx context.Context) {
 		lang = w.d.DefaultSubLang
 	}
 	if err := w.d.Videos.SetAudioLanguage(c.VideoID, lang); err != nil {
-		w.d.Logger.Error("captionfetch: save audio language failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("save audio language failed", "video_id", c.VideoID, logging.Err(err))
 		w.recordOutcome(c.VideoID, logx.RedactErr(err).Error())
 		return
 	}
 	if err := w.d.Ledger.MarkCaptionSettled(c.VideoID); err != nil {
-		w.d.Logger.Error("captionfetch: settle failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("settle failed", "video_id", c.VideoID, logging.Err(err))
 		// Not fatal: the summary job below is what matters, and a row that
 		// gets one extra fetch is cheaper than one that never gets summarized.
 	}
 	if _, err := w.d.Summaries.Enqueue(c.VideoID); err != nil {
-		w.d.Logger.Error("captionfetch: enqueue summary failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("enqueue summary failed", "video_id", c.VideoID, logging.Err(err))
 		return
 	}
-	w.d.Logger.Info("captionfetch: queued for summary", "video_id", c.VideoID, "title", c.Title)
+	w.d.Logger.Info("queued for summary", "video_id", c.VideoID, "title", c.Title)
 }
 
 // recordOutcome stores how this attempt ended. Best-effort: the fetch has
@@ -298,7 +300,7 @@ func (w *Worker) pass(ctx context.Context) {
 // happens to the video.
 func (w *Worker) recordOutcome(videoID, msg string) {
 	if err := w.d.Ledger.SetCaptionLastError(videoID, msg); err != nil {
-		w.d.Logger.Error("captionfetch: record outcome failed", "video_id", videoID, "err", err)
+		w.d.Logger.Error("record outcome failed", "video_id", videoID, logging.Err(err))
 	}
 }
 
@@ -353,12 +355,12 @@ func (w *Worker) claimedByPipeline(videoID string) (bool, error) {
 // forever.
 func (w *Worker) settleWithout(c *channelvideos.CaptionCandidate) {
 	if err := w.d.Videos.SetSummaryStatus(c.VideoID, videos.SummaryNoTranscript, ""); err != nil {
-		w.d.Logger.Error("captionfetch: set no_transcript failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("set no_transcript failed", "video_id", c.VideoID, logging.Err(err))
 	}
 	if err := w.d.Ledger.MarkCaptionSettled(c.VideoID); err != nil {
-		w.d.Logger.Error("captionfetch: settle failed", "video_id", c.VideoID, "err", err)
+		w.d.Logger.Error("settle failed", "video_id", c.VideoID, logging.Err(err))
 	}
-	w.d.Logger.Info("captionfetch: no captions after every attempt", "video_id", c.VideoID)
+	w.d.Logger.Info("no captions after every attempt", "video_id", c.VideoID)
 }
 
 // refused reports whether err belongs to a failure family that applies to the

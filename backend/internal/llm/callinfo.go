@@ -185,9 +185,6 @@ func (u Usage) Sub(earlier Usage) Usage {
 	}
 }
 
-// InferenceMillis is the time spent waiting on the endpoint, for a log line.
-func (u Usage) InferenceMillis() int64 { return u.InferenceNanos / int64(time.Millisecond) }
-
 // FormatTokens renders a token count for a log line: thousands as "41.2k",
 // millions as "1.35M", anything under a thousand verbatim. Summarizing one
 // video costs tens of thousands of tokens, and "41.2k" is readable at a glance
@@ -219,10 +216,10 @@ func (u Usage) LogAttrs() []any {
 		attrs = append(attrs, "chat_requests", u.Requests)
 	}
 	if u.InferenceNanos != 0 {
-		attrs = append(attrs, "chat_inference_ms", u.InferenceMillis())
+		attrs = append(attrs, "chat_inference", time.Duration(u.InferenceNanos))
 	}
 	if u.PacedNanos != 0 {
-		attrs = append(attrs, "chat_paced_ms", u.PacedNanos/int64(time.Millisecond))
+		attrs = append(attrs, "chat_paced", time.Duration(u.PacedNanos))
 	}
 	if u.Accounted == 0 {
 		return attrs

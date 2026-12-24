@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // ytdlpVersionResponse is the response shape for the version check: what is
@@ -65,7 +66,7 @@ func (s *server) handleYTDLPVersion(w http.ResponseWriter, r *http.Request) {
 	// an update at a deployment that has nothing installed to update.
 	v, err := s.ytdlp.Version(r.Context())
 	if err != nil {
-		slog.Warn("yt-dlp version unreadable; reporting an empty version", "err", err)
+		slog.Warn("yt-dlp version unreadable; reporting an empty version", logging.Err(err))
 		v = ""
 	}
 	latest, checkedAt, checkErr := s.ytdlp.Latest(r.Context())
@@ -103,7 +104,7 @@ func (s *server) handleYTDLPUpdate(w http.ResponseWriter, r *http.Request) {
 	// logged the same way the boot-time read is in main.go.
 	previous, err := s.ytdlp.Version(r.Context())
 	if err != nil {
-		slog.Warn("yt-dlp version unreadable before update; reporting no previous version", "err", err)
+		slog.Warn("yt-dlp version unreadable before update; reporting no previous version", logging.Err(err))
 		previous = ""
 	}
 

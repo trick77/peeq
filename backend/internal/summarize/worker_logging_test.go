@@ -147,7 +147,7 @@ func TestWorkerBanksTheRunsSpend(t *testing.T) {
 	if _, err := w.processOne(context.Background()); err != nil {
 		t.Fatalf("processOne: %v", err)
 	}
-	if fin := findRec(buf.records(t), "summarize worker: analysis finished"); fin == nil || fin["outcome"] != "done" {
+	if fin := findRec(buf.records(t), "analysis finished"); fin == nil || fin["outcome"] != "done" {
 		t.Fatalf("finished record = %v", fin)
 	}
 	v, err := h.videos.Get("v1")
@@ -175,9 +175,12 @@ func TestWorkerLogsAFailedStepUnderErr(t *testing.T) {
 	}
 
 	recs := buf.records(t)
-	rec := findRec(recs, "summarize worker: keypoints step failed")
+	rec := findRec(recs, "step failed")
 	if rec == nil {
 		t.Fatal("no retry record")
+	}
+	if rec["step"] != "keypoints" || rec["area"] != "summarize" {
+		t.Errorf("record = %v, want step keypoints in area summarize", rec)
 	}
 	if e, _ := rec["err"].(string); !strings.Contains(e, "keypoints boom") {
 		t.Errorf("err = %v, want the cause", rec["err"])

@@ -31,6 +31,7 @@ import (
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/peeq/internal/ytgate"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -144,6 +145,7 @@ func New(d Deps) *Scheduler {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "scan")
 	if d.listSize <= 0 {
 		d.listSize = defaultListSize
 	}
@@ -181,7 +183,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 		nowStr := s.d.Now().UTC().Format(store.TimeLayout)
 		sub, err := s.d.Channels.ClaimDue(nowStr)
 		if err != nil {
-			s.d.Logger.Error("scan: claim due failed", "err", err)
+			s.d.Logger.Error("claim due failed", logging.Err(err))
 			if !s.sleep(ctx, s.d.PollInterval) {
 				return
 			}
@@ -229,12 +231,12 @@ func (s *Scheduler) scanChannel(ctx context.Context, sub *channels.Subscription)
 			return
 		}
 		if err := s.d.Channels.ClearScanRequest(sub.ChannelID, sub.ScanRequestedAt); err != nil {
-			s.d.Logger.Error("scan: clear scan request failed", "channel_id", sub.ChannelID, "err", err)
+			s.d.Logger.Error("clear scan request failed", "channel_id", sub.ChannelID, logging.Err(err))
 		}
 	}()
 	defer func() {
 		if r := recover(); r != nil {
-			s.d.Logger.Error("scan: recovered from panic", "channel_id", sub.ChannelID, "panic", r)
+			s.d.Logger.Error("recovered from panic", "channel_id", sub.ChannelID, "panic", r)
 			// A panic records nothing today, which is right for an automatic pass
 			// (the operator has the ERROR above) but not for a requested one: the
 			// user is watching a "Queued" button and would otherwise wait forever.
@@ -260,12 +262,12 @@ func (s *Scheduler) scanChannel(ctx context.Context, sub *channels.Subscription)
 		switch {
 		case errors.Is(err, ytdlp.ErrBlocked):
 			if serr := s.d.Settings.SetCookie(ctx, "", settings.CookieBlocked); serr != nil {
-				s.d.Logger.Error("scan: set cookie status failed", "status", "blocked", "err", serr)
+				s.d.Logger.Error("set cookie status failed", "cookie_status", "blocked", logging.Err(serr))
 			}
 			s.recordScanFail(sub.ChannelID, requested, "YouTube blocked the request")
 		case errors.Is(err, ytdlp.ErrCookieExpired):
 			if serr := s.d.Settings.SetCookie(ctx, "", settings.CookieStale); serr != nil {
-				s.d.Logger.Error("scan: set cookie status failed", "status", "stale", "err", serr)
+				s.d.Logger.Error("set cookie status failed", "cookie_status", "stale", logging.Err(serr))
 			}
 			s.recordScanFail(sub.ChannelID, requested, "cookie expired")
 		case errors.Is(err, ytdlp.ErrPaused):
@@ -300,7 +302,7 @@ func (s *Scheduler) scanChannel(ctx context.Context, sub *channels.Subscription)
 			}
 			s.recordScanFail(sub.ChannelID, requested, "scan failed")
 		}
-		s.d.Logger.Warn("scan failed; backing off", "channel_id", sub.ChannelID, "err", err)
+		s.d.Logger.Warn("scan failed; backing off", "channel_id", sub.ChannelID, logging.Err(err))
 		s.backoff(sub.ChannelID)
 	}
 }
@@ -334,7 +336,7 @@ func (s *Scheduler) staleUnsubscribe(ctx context.Context, channelID, reason stri
 		// only ever delays a future unsubscribe, never causes a wrong one,
 		// so applying it unconditionally here cannot itself be unsafe.
 		if err := s.d.Channels.ResetDeadScan(channelID); err != nil {
-			s.d.Logger.Error("scan: reset dead scan failed", "channel_id", channelID, "err", err)
+			s.d.Logger.Error("reset dead scan failed", "channel_id", channelID, logging.Err(err))
 		}
 		return
 	}
@@ -354,7 +356,7 @@ func (s *Scheduler) staleUnsubscribe(ctx context.Context, channelID, reason stri
 	}
 	n, err := s.d.Channels.RecordDeadScan(channelID)
 	if err != nil {
-		s.d.Logger.Error("scan: record dead scan failed", "channel_id", channelID, "err", err)
+		s.d.Logger.Error("record dead scan failed", "channel_id", channelID, logging.Err(err))
 		return
 	}
 	if n < channels.DeadScanThreshold {
@@ -362,10 +364,10 @@ func (s *Scheduler) staleUnsubscribe(ctx context.Context, channelID, reason stri
 	}
 	at := s.d.Now().UTC().Format(store.TimeLayout)
 	if err := s.d.Channels.AutoUnsubscribe(channelID, channels.ReasonDeleted, at); err != nil {
-		s.d.Logger.Error("scan: auto unsubscribe failed", "channel_id", channelID, "err", err)
+		s.d.Logger.Error("auto unsubscribe failed", "channel_id", channelID, logging.Err(err))
 		return
 	}
-	s.d.Logger.Info("scan: auto-unsubscribed dead channel", "channel_id", channelID, "reason", channels.ReasonDeleted, "dead_scans", n)
+	s.d.Logger.Info("auto-unsubscribed dead channel", "channel_id", channelID, "reason", channels.ReasonDeleted, "dead_scans", n)
 	activity.Record(s.d.Activity, activity.Event{
 		Kind: activity.KindScan, Outcome: activity.OutcomeWarn,
 		SubjectID: channelID, Subject: s.channelName(channelID),
@@ -427,7 +429,7 @@ func (s *Scheduler) backoff(channelID string) {
 	d := sched.JitteredInterval(scanBackoff, scanBackoffJitter, time.Minute, s.rand)
 	next := s.d.Now().Add(d).UTC().Format(store.TimeLayout)
 	if err := s.d.Channels.Backoff(channelID, next); err != nil {
-		s.d.Logger.Error("scan: backoff failed", "channel_id", channelID, "err", err)
+		s.d.Logger.Error("backoff failed", "channel_id", channelID, logging.Err(err))
 	}
 }
 

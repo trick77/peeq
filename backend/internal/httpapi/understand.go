@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/logx"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Query understanding: the step that separates what a question is ABOUT from
@@ -301,7 +302,8 @@ func (s *server) understandQuery(ctx context.Context, q string) (queryUnderstand
 		{Role: "system", Content: s.understandPrompt(ctx)},
 		{Role: "user", Content: "Today is " + started.Format("2006-01-02") + ".\nQ: " + q},
 	})
-	elapsed := time.Since(started).Milliseconds()
+	took := time.Since(started)
+	elapsed := took.Milliseconds()
 
 	if err != nil {
 		status := understandFailed
@@ -314,7 +316,7 @@ func (s *server) understandQuery(ctx context.Context, q string) (queryUnderstand
 		// The diag carries only the status into the ask trace; the cause is
 		// logged here or it is lost. WARN: the answer degrades to the raw
 		// question and still ships. The question itself is not logged.
-		slog.Warn("understand failed", "status", status, "model", model, "ms", elapsed, "err", logx.RedactErr(err))
+		slog.Warn("understand failed", "area", "understand", "outcome", status, "model", model, "took", took, logging.Err(logx.RedactErr(err)))
 		return queryUnderstanding{}, understandDiag{status: status, ms: elapsed, model: model}
 	}
 
@@ -322,7 +324,7 @@ func (s *server) understandQuery(ctx context.Context, q string) (queryUnderstand
 	if !ok {
 		// Same status as an outage in the trace, so the log is what tells the
 		// two apart. The reply is not logged: it paraphrases the question.
-		slog.Warn("understand failed", "status", understandFailed, "model", model, "ms", elapsed, "reason", "unparseable reply", "reply_len", len(raw))
+		slog.Warn("understand failed", "area", "understand", "outcome", understandFailed, "model", model, "took", took, "reason", "unparseable reply", "reply_bytes", len(raw))
 		return queryUnderstanding{}, understandDiag{status: understandFailed, ms: elapsed, model: model}
 	}
 	// A topic that merely restates the question buys nothing and costs a lane.
@@ -586,7 +588,7 @@ func sanitizeTopic(s string) string {
 		// same event: that one is the ordinary case, and this one is the model
 		// handing back a paraphrase instead of a topic. Silent, it would look like
 		// the step was working and merely finding nothing to do.
-		slog.Warn("understand: topic too long, dropped",
+		slog.Warn("topic too long, dropped", "area", "understand",
 			"runes", len([]rune(s)), "max", understandMaxTopicRunes)
 		return ""
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // handleChannelAvatar and handleChannelBanner serve a channel's stored
@@ -70,7 +71,7 @@ func (s *server) storeChannelArtAsync(channelID, avatarURL, bannerURL string) {
 			// External input (a CDN response) is parsed here; contain a panic
 			// as every other background goroutine in peeq does.
 			if r := recover(); r != nil {
-				slog.Error("channel art: recovered from panic", "channel_id", channelID, "panic", r)
+				slog.Error("recovered from panic", "area", "channel_art", "channel_id", channelID, "panic", r)
 			}
 			s.artMu.Lock()
 			delete(s.artInFlight, channelID)
@@ -94,13 +95,13 @@ func (s *server) storeChannelImage(ctx context.Context, channelID, kind, url str
 	}
 	mime, data, err := s.images(ctx, url)
 	if err != nil {
-		slog.Warn("channel image fetch failed", "channel_id", channelID, "kind", kind, "err", err)
+		slog.Warn("channel image fetch failed", "channel_id", channelID, "kind", kind, logging.Err(err))
 		return
 	}
 	if len(data) == 0 {
 		return
 	}
 	if err := s.channels.SetImage(channelID, kind, mime, data); err != nil {
-		slog.Warn("channel image store failed", "channel_id", channelID, "kind", kind, "err", err)
+		slog.Warn("channel image store failed", "channel_id", channelID, "kind", kind, logging.Err(err))
 	}
 }

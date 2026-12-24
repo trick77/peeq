@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // analysisRun carries the logging state of one video's analysis: who it is,
@@ -65,7 +66,7 @@ func (w *Worker) startRun(ctx context.Context, job *summaryjobs.Job, video *vide
 		job:     job,
 		started: time.Now(),
 	}
-	r.log.Info("summarize worker: analysis started", append(r.ident(),
+	r.log.Info("analysis started", append(r.ident(),
 		"attempt", attemptLabel(job),
 		// A resumed job already has a usable summary and is only redoing the
 		// fragile key-points step.
@@ -85,18 +86,15 @@ func attemptLabel(job *summaryjobs.Job) string {
 // leaves the others numbered where a reader expects them.
 var pipelineStages = []string{"summary", "classify", "indepth", "keypoints", "embedding"}
 
-// stageMessage builds a stage line's message: "stage 2/5 done". A stage that
-// is not in pipelineStages is named instead of numbered — a wrong number would
-// silently renumber its neighbours, and a bare "stage  done" would just look
-// broken.
-func stageMessage(name, verb string) string {
-	for i, s := range pipelineStages {
-		if s == name {
-			return "summarize worker: stage " + strconv.Itoa(i+1) + "/" +
-				strconv.Itoa(len(pipelineStages)) + " " + verb
-		}
+// stageAttrs opens a stage line: the step's name, its "2/5" position and the
+// video. A step that is not in pipelineStages carries no position: a wrong
+// number would silently renumber its neighbours.
+func (r *analysisRun) stageAttrs(name string) []any {
+	attrs := []any{"step", name}
+	if stage := stageOf(name); stage != "" {
+		attrs = append(attrs, "stage", stage)
 	}
-	return "summarize worker: stage " + name + " " + verb
+	return append(attrs, r.ident()...)
 }
 
 // ident is the video identity every line repeats. It returns a fresh slice so
@@ -126,17 +124,16 @@ func (r *analysisRun) step(name string) (context.Context, func(extra ...any)) {
 	// The stage rides on the context too, so the client's "still waiting"
 	// heartbeat says which stage of which video is stuck.
 	sctx := llm.WithStage(llm.WithStep(r.ctx, name), stageOf(name))
-	r.log.Info(stageMessage(name, "started"), append([]any{"step", name}, r.ident()...)...)
+	r.log.Info("stage started", r.stageAttrs(name)...)
 	return sctx, func(extra ...any) {
-		attrs := append([]any{"step", name}, r.ident()...)
-		attrs = append(attrs, "duration_ms", time.Since(started).Milliseconds())
+		attrs := append(r.stageAttrs(name), "duration", time.Since(started))
 		attrs = append(attrs, extra...)
 		attrs = append(attrs, r.totals.Snapshot().Sub(before).LogAttrs()...)
-		r.log.Info(stageMessage(name, "done"), attrs...)
+		r.log.Info("stage done", attrs...)
 	}
 }
 
-// stageOf is the "2/5" the client's heartbeat carries; empty for a stage that
+// stageOf is the "2/5" the stage lines and the client's heartbeat carry; empty for a stage that
 // is not in pipelineStages, since CallInfo omits an empty stage entirely.
 func stageOf(name string) string {
 	for i, s := range pipelineStages {
@@ -147,13 +144,13 @@ func stageOf(name string) string {
 	return ""
 }
 
-// stepElapsedMs is the running step's wall time, for that step's own failure
+// stepElapsed is the running step's wall time, for that step's own failure
 // lines (which have no done closure to read).
-func (r *analysisRun) stepElapsedMs() int64 {
+func (r *analysisRun) stepElapsed() time.Duration {
 	if r == nil {
 		return 0
 	}
-	return time.Since(r.stepStarted).Milliseconds()
+	return time.Since(r.stepStarted)
 }
 
 // skipped records a step a resumed job did not have to redo. Debug, not info:
@@ -162,8 +159,7 @@ func (r *analysisRun) skipped(name, reason string) {
 	if r == nil {
 		return
 	}
-	r.log.Debug(stageMessage(name, "skipped"),
-		append([]any{"step", name}, append(r.ident(), "reason", reason)...)...)
+	r.log.Debug("stage skipped", append(r.stageAttrs(name), "reason", reason)...)
 }
 
 // succeeded reports whether an outcome passed to finished is a success.
@@ -191,22 +187,19 @@ func (r *analysisRun) finished(outcome string) {
 	}
 	total := r.totals.Snapshot()
 	r.bankSpend(total)
-	elapsed := time.Since(r.started).Milliseconds()
+	elapsed := time.Since(r.started)
 	// Everything that was not inference: the pacing gap, embedding, VTT
 	// parsing, SQLite writes. Printed so the numbers on the line add up and a
 	// slow video can be blamed on the right thing. Clamped at zero: inference
 	// is a subset of the run, so a negative here would be an accounting bug,
 	// and a nonsense negative in the log helps nobody.
-	wait := elapsed - total.InferenceMillis()
-	if wait < 0 {
-		wait = 0
-	}
+	wait := max(elapsed-time.Duration(total.InferenceNanos), 0)
 	attrs := append(r.ident(), "outcome", outcome,
-		"duration_ms", elapsed,
-		"wait_ms", wait,
+		"duration", elapsed,
+		"wait", wait,
 		"attempt", attemptLabel(r.job),
 		"will_retry", !succeeded(outcome) && r.job.Attempts < r.job.MaxAttempts)
-	r.log.Info("summarize worker: analysis finished", append(attrs, total.LogAttrs()...)...)
+	r.log.Info("analysis finished", append(attrs, total.LogAttrs()...)...)
 }
 
 // bankSpend records what this run cost against the video row, so the figure
@@ -238,6 +231,6 @@ func (r *analysisRun) bankSpend(total llm.Usage) {
 		CompletionTokens: total.CompletionTokens,
 	})
 	if err != nil {
-		r.log.Warn("summarize worker: recording chat usage failed", append(r.ident(), "err", err)...)
+		r.log.Warn("recording chat usage failed", append(r.ident(), logging.Err(err))...)
 	}
 }

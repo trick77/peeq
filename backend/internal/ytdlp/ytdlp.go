@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/logx"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -564,7 +565,7 @@ func (r *Runner) failed(ctx context.Context, stderr string, runErr error, family
 	r.logFailedStderr(ctx, stderr, runErr, err, family)
 	if errors.Is(err, ErrHostRefused) {
 		if perr := r.cfg.OnHostRefused(err); perr != nil {
-			r.cfg.Logger.Error("youtube pause on host refusal failed", "err", perr)
+			r.cfg.Logger.Error("youtube pause on host refusal failed", logging.Err(perr))
 			return err
 		}
 		return fmt.Errorf("%w: %w", ErrPaused, err)

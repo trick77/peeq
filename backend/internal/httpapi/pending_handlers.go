@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // pendingItem is the JSON shape returned by GET /api/pending: one ledger
@@ -112,7 +113,7 @@ func (s *server) handlePendingList(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.videos != nil && len(ids) > 0 {
 		if subs, err = s.videos.SubcategoriesMany(r.Context(), ids); err != nil {
-			slog.WarnContext(r.Context(), "pending: subcategories unavailable", "err", err)
+			slog.WarnContext(r.Context(), "subcategories unavailable", "area", "pending", logging.Err(err))
 			subs = map[string][]string{}
 		}
 	}
@@ -345,7 +346,7 @@ func (s *server) dropInboxRead(r *http.Request, e *channelvideos.Entry, id strin
 	// prefix.
 	source, serr := s.videos.TranscriptSource(id)
 	if serr != nil {
-		slog.WarnContext(r.Context(), "ignore: read transcript source failed", "video_id", id, "err", serr)
+		slog.WarnContext(r.Context(), "read transcript source failed", "area", "ignore", "video_id", id, logging.Err(serr))
 		return false
 	}
 	if source != "" && source != videos.TranscriptSourceCaption {
@@ -358,14 +359,14 @@ func (s *server) dropInboxRead(r *http.Request, e *channelvideos.Entry, id strin
 	if s.rag != nil {
 		indexed, ierr := s.rag.HasChunks(r.Context(), id)
 		if ierr != nil {
-			slog.WarnContext(r.Context(), "ignore: read chunk presence failed", "video_id", id, "err", ierr)
+			slog.WarnContext(r.Context(), "read chunk presence failed", "area", "ignore", "video_id", id, logging.Err(ierr))
 		} else if indexed {
 			return true
 		}
 	}
 	// Discard takes the row, and the transcript goes with it on the cascade.
 	if err := s.videos.Discard(id); err != nil {
-		slog.WarnContext(r.Context(), "ignore: discard inbox video row failed", "video_id", id, "err", err)
+		slog.WarnContext(r.Context(), "discard inbox video row failed", "area", "ignore", "video_id", id, logging.Err(err))
 	}
 	return false
 }
@@ -383,7 +384,7 @@ func (s *server) removePendingThumbnail(id string) {
 		return
 	}
 	if err := s.ledger.DeleteThumbnail(id); err != nil {
-		slog.Warn("remove pending thumbnail failed", "video_id", id, "err", err)
+		slog.Warn("remove pending thumbnail failed", "video_id", id, logging.Err(err))
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/peeq/internal/ytdlp"
 	"github.com/trick77/peeq/internal/ytgate"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // defaultResolveCap bounds a channel metadata resolve, measured from the
@@ -457,7 +458,7 @@ func (s *server) handleChannelDetail(w http.ResponseWriter, r *http.Request) {
 	// A failed label read costs the page its subcategory row, not the page.
 	keys, manual, err := s.channels.Subcategories(r.Context(), id)
 	if err != nil {
-		slog.WarnContext(r.Context(), "read channel subcategories failed", "channel_id", id, "err", err)
+		slog.WarnContext(r.Context(), "read channel subcategories failed", "channel_id", id, logging.Err(err))
 	}
 	out.Subcategories, out.SubcategoriesManual = toSubcategoryDTOs(keys), manual
 
@@ -544,7 +545,7 @@ func (s *server) maybeResolveChannel(channelID string, cached *channels.Channel)
 			// would take down the whole server, so it is contained the same
 			// way every other background worker in peeq contains one.
 			if r := recover(); r != nil {
-				slog.Error("channel resolve: recovered from panic", "channel_id", channelID, "panic", r)
+				slog.Error("recovered from panic", "area", "channel_resolve", "channel_id", channelID, "panic", r)
 			}
 			// Cleared before the hook, so a test woken by it can visit again.
 			s.artMu.Lock()
@@ -576,7 +577,7 @@ func (s *server) maybeResolveChannel(channelID string, cached *channels.Channel)
 			if stalled {
 				slog.Warn("channel resolve stalled", "channel_id", channelID, "after", s.resolveCap)
 			}
-			slog.Warn("channel resolve failed", "channel_id", channelID, "err", err)
+			slog.Warn("channel resolve failed", "channel_id", channelID, logging.Err(err))
 			return
 		}
 		s.storeChannelArtAsync(channelID, avatarURL, bannerURL)

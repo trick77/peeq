@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/trick77/peeq/internal/config"
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/llmwire"
 )
 
@@ -135,11 +137,36 @@ func TestSetupLogging(t *testing.T) {
 	if err := setupLogging(&buf, "debug"); err != nil {
 		t.Fatal(err)
 	}
-	slog.Debug("fetch failed", "err", errors.New(`Get "https://h/cb?code=SECRET": refused`))
+	slog.Debug("fetch failed", logging.Err(errors.New(`Get "https://h/cb?code=SECRET": refused`)))
 	if out := buf.String(); strings.Contains(out, "SECRET") || !strings.Contains(out, "https://h/cb") {
 		t.Fatalf("log = %q, want the URL without its query", out)
 	}
-	if err := setupLogging(&buf, "verbose"); err == nil || !strings.Contains(err.Error(), "BACKEND_LOG_LEVEL") {
+	if m := ecsLine(t, buf.Bytes()); m["message"] != "fetch failed" || m["log.level"] != "debug" {
+		t.Errorf("line = %v, want the debug message", m)
+	}
+
+	buf.Reset()
+	slog.SetDefault(previous)
+	err := setupLogging(&buf, "verbose")
+	if err == nil || !strings.Contains(err.Error(), "BACKEND_LOG_LEVEL") {
 		t.Fatalf("unknown level err = %v, want one naming BACKEND_LOG_LEVEL", err)
 	}
+	// The line main writes about it has the same shape as every other.
+	slog.Error("fatal", logging.Err(err))
+	if m := ecsLine(t, buf.Bytes()); !strings.Contains(m["error.message"].(string), "verbose") {
+		t.Errorf("line = %v, want the refused level named", m)
+	}
+}
+
+// ecsLine parses a single ECS line of the service.
+func ecsLine(t *testing.T, line []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(line, &m); err != nil {
+		t.Fatalf("log line is not one JSON object: %q", line)
+	}
+	if m["service.name"] != "peeq" {
+		t.Fatalf("service.name = %v, want peeq", m["service.name"])
+	}
+	return m
 }

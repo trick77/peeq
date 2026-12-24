@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/jobs"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // process runs one claimed job end to end: build the request, run the
@@ -63,7 +64,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 		return
 	}
 	if verr != nil {
-		w.deps.Logger.Error("download worker: load video failed", "job_id", job.ID, "err", verr)
+		w.deps.Logger.Error("load video failed", "job_id", job.ID, logging.Err(verr))
 		w.fail(job, video, job.Attempts, "load video: "+verr.Error(), "")
 		return
 	}
@@ -75,12 +76,12 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 		// Requeue without burning an attempt: this is our fault, not the job's.
 		// Spaced by a poll interval so a persistent settings fault does not
 		// spin the loop re-claiming the same job with no wait in between.
-		w.deps.Logger.Error("download worker: load settings failed", "job_id", job.ID, "err", serr)
+		w.deps.Logger.Error("load settings failed", "job_id", job.ID, logging.Err(serr))
 		switch err := w.deps.Jobs.BumpAfter(job.ID, job.Attempts, "load settings: "+serr.Error(), w.deps.PollInterval); {
 		case errors.Is(err, jobs.ErrNotRunning):
 			w.settleCanceled(job, video)
 		case err != nil:
-			w.deps.Logger.Error("download worker: requeue after settings error failed", "job_id", job.ID, "err", err)
+			w.deps.Logger.Error("requeue after settings error failed", "job_id", job.ID, logging.Err(err))
 		}
 		return
 	}
@@ -154,7 +155,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 			// the settings-load requeue above. A transient SQLITE_BUSY under a
 			// concurrent writer must not park the video in 'error' and make the
 			// user re-add it by hand.
-			w.deps.Logger.Error("download worker: save metadata failed", "job_id", job.ID, "err", err)
+			w.deps.Logger.Error("save metadata failed", "job_id", job.ID, logging.Err(err))
 			w.retry(job, video, "save metadata: "+err.Error(), false)
 			return
 		}
@@ -173,8 +174,8 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 				ID:   video.ChannelID,
 				Name: video.ChannelName,
 			}); err != nil {
-				w.deps.Logger.Warn("download worker: cache channel failed",
-					"job_id", job.ID, "channel_id", video.ChannelID, "err", err)
+				w.deps.Logger.Warn("cache channel failed",
+					"job_id", job.ID, "channel_id", video.ChannelID, logging.Err(err))
 			}
 		}
 	}
@@ -216,10 +217,10 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 		source, err := w.deps.Videos.TranscriptSource(video.ID)
 		switch {
 		case err != nil:
-			w.deps.Logger.Warn("download worker: read transcript source failed", "job_id", job.ID, "video_id", video.ID, "err", err)
+			w.deps.Logger.Warn("read transcript source failed", "job_id", job.ID, "video_id", video.ID, logging.Err(err))
 		case source != "":
 			req.SkipSubtitles = true
-			w.deps.Logger.Info("download worker: transcript stored, skipping subtitles",
+			w.deps.Logger.Info("transcript stored, skipping subtitles",
 				"job_id", job.ID, "video_id", video.ID, "transcript_source", source)
 		}
 	}

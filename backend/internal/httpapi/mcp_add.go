@@ -8,6 +8,7 @@ import (
 	"github.com/trick77/peeq/internal/mcpserver"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // mcpAddFailed is what a client hears when queueing failed on peeq's side;
@@ -36,7 +37,7 @@ func (l mcpLibrary) addVideo(ctx context.Context, rawURL string) mcpserver.Added
 	res := mcpserver.AddedVideo{URL: rawURL, Outcome: mcpserver.AddRejected}
 	id, already, err := l.inPipeline(ctx, rawURL)
 	if err != nil {
-		slog.WarnContext(ctx, "mcp: add video check failed", "video_id", id, "err", err)
+		slog.WarnContext(ctx, "add video check failed", "area", "mcp", "video_id", id, logging.Err(err))
 		res.Message = mcpAddFailed
 		return res
 	}
@@ -54,7 +55,7 @@ func (l mcpLibrary) addVideo(ctx context.Context, rawURL string) mcpserver.Added
 		res.Message = logx.RedactText(ee.message)
 	default:
 		// Never the URL in the log (AGENTS.md); the canonical id when known.
-		slog.WarnContext(ctx, "mcp: add video failed", "video_id", id, "status", ee.status, "err", ee.cause)
+		slog.WarnContext(ctx, "add video failed", "area", "mcp", "video_id", id, "status", ee.status, logging.Err(ee.cause))
 		res.Message = mcpAddFailed
 	}
 	return res

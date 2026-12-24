@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/channelvideos"
 	"github.com/trick77/peeq/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // scanOnce lists sub's recent uploads and records each into the ledger. On a
@@ -237,7 +238,7 @@ func (s *Scheduler) scanOnce(ctx context.Context, sub *channels.Subscription) er
 	// auto-unsubscription) and the shared failure streak (Reset() clears the
 	// whole shared streak globally, not just for this channel).
 	if err := s.d.Channels.ResetDeadScan(sub.ChannelID); err != nil {
-		s.d.Logger.Error("scan: reset dead scan failed", "channel_id", sub.ChannelID, "err", err)
+		s.d.Logger.Error("reset dead scan failed", "channel_id", sub.ChannelID, logging.Err(err))
 	}
 	if s.d.FailMonitor != nil {
 		s.d.FailMonitor.Reset()
