@@ -118,6 +118,61 @@ describe("useReadings", () => {
     expect(result.current.get("v1")).toEqual({ video: video("v1") });
   });
 
+  it("stores an error when a reload of a cached empty summary fails", async () => {
+    const { result } = renderHook(() => useReadings());
+    act(() => result.current.load("v1"));
+    await act(async () => {
+      calls[0].resolve(video("v1", "") as Video);
+      await Promise.resolve();
+    });
+    // Make the cached entry a running summary with nothing written yet.
+    expect(result.current.get("v1")?.video?.summary).toBe("");
+
+    act(() => result.current.refresh("v1"));
+    await act(async () => {
+      calls[1].reject(new Error("server down"));
+      await Promise.resolve();
+    });
+    expect(result.current.get("v1")).toEqual({ error: "server down" });
+  });
+
+  it("keeps the cached entry identity when revalidation is equal", async () => {
+    const { result } = renderHook(() => useReadings());
+    act(() => result.current.load("v1"));
+    await act(async () => {
+      calls[0].resolve(video("v1"));
+      await Promise.resolve();
+    });
+    const first = result.current.get("v1");
+    act(() => result.current.refresh("v1"));
+    await act(async () => {
+      calls[1].resolve(video("v1"));
+      await Promise.resolve();
+    });
+    expect(result.current.get("v1")).toBe(first);
+  });
+
+  it("refetches after an in-flight request when a refresh arrives", async () => {
+    const { result } = renderHook(() => useReadings());
+    act(() => result.current.load("v1"));
+    act(() => result.current.refresh("v1"));
+    // The plain load's in-flight request is left to settle once.
+    expect(getVideo).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      calls[0].resolve(video("v1", "Old text."));
+      await Promise.resolve();
+    });
+    expect(getVideo).toHaveBeenCalledTimes(2);
+    expect(result.current.get("v1")?.video?.summary).toBe("Old text.");
+
+    await act(async () => {
+      calls[1].resolve(video("v1", "New text."));
+      await Promise.resolve();
+    });
+    expect(result.current.get("v1")?.video?.summary).toBe("New text.");
+  });
+
   it("drops a response for an id forgotten meanwhile, and keeps the latest", async () => {
     const { result } = renderHook(() => useReadings());
     act(() => result.current.load("v1"));
