@@ -1440,6 +1440,14 @@ body:has(.nowdock) {
     transparent 10px 26px
   );
 }
+.ibpanel .skel.is-line {
+  height: calc(16px * 1.65);
+  background: linear-gradient(
+    to bottom,
+    var(--color-border-soft) 10px,
+    transparent 10px
+  );
+}
 .is-hover-locked .ibacts .ui-btn--primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-accent-strong) 12%, transparent);
   border-color: var(--color-accent-dim);

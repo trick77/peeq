@@ -21,6 +21,10 @@ const CARDS_QUERY = "(min-width: 960px)";
 // A 40-video download is not a click to fire by accident.
 const CONFIRM_ABOVE = 10;
 
+// How long the pointer rests on a card before its text is fetched. Crossing or
+// scrolling the grid must not ask for every card on the way.
+const DWELL_MS = 80;
+
 // Inbox — new uploads awaiting a keep/ignore call, on the Library's grid. The
 // call is made from poster, title, channel and length, so every card carries
 // it; what peeq read of a video opens under its row, for the doubtful ones. The
@@ -132,6 +136,26 @@ export function Inbox({
     pickedRef.current = picked;
   });
 
+  // A page read before its summary was written is not that card's text any
+  // more: shown as such, the panel would shrink to its one line and grow again.
+  const dropOutdated = (item: PendingItem) => {
+    const status = getReading(item.video_id)?.video?.summary_status;
+    if (status && status !== "done" && status !== item.summary_status)
+      forgetReading(item.video_id);
+  };
+  const peek = useStableCallback((item: PendingItem) => {
+    if (!hasPage(item)) return;
+    // The open card's page is refreshed where it stands.
+    if (item !== current) dropOutdated(item);
+    prefetchReading(item.video_id);
+  });
+  const dwell = useRef<number | undefined>(undefined);
+  const point = useStableCallback((item: PendingItem | null) => {
+    window.clearTimeout(dwell.current);
+    if (item) dwell.current = window.setTimeout(() => peek(item), DWELL_MS);
+  });
+  useEffect(() => () => window.clearTimeout(dwell.current), []);
+
   // Picking a card asks for its text and quietly prefetches its J/K neighbours
   // in the same step. load refetches a cached entry behind the shown text.
   const pick = useStableCallback(
@@ -139,10 +163,13 @@ export function Inbox({
       if (id) {
         const at = list.findIndex((i) => i.video_id === id);
         const selected = at >= 0 ? list[at] : undefined;
-        if (selected && hasPage(selected)) loadReading(id);
+        if (selected && hasPage(selected)) {
+          dropOutdated(selected);
+          loadReading(id);
+        }
         if (at >= 0) {
           for (const n of [list[at - 1], list[at + 1]]) {
-            if (n && hasPage(n)) prefetchReading(n.video_id);
+            if (n) peek(n);
           }
         }
       }
@@ -317,6 +344,8 @@ export function Inbox({
         open={item === current}
         busy={bulkBusy || busyId !== null}
         onSelect={select}
+        onPeek={peek}
+        onPoint={point}
         onDecide={decide}
         onOpenChannel={onOpenChannel}
       />,
