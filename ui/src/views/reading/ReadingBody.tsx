@@ -9,6 +9,35 @@ import { formatDuration } from "../../format";
 import { transcriptFilenameBase } from "../../vtt";
 import type { Video } from "../../api/types";
 
+// sentenceSegments splits with the platform's own rules where they exist. No
+// Segmenter means no lead highlight, never a naive punctuation guess.
+function sentenceSegments(text: string): string[] {
+  if (typeof Intl.Segmenter !== "function") return [];
+  const segmenter = new Intl.Segmenter(undefined, {
+    granularity: "sentence",
+  });
+  return Array.from(segmenter.segment(text), (s) => s.segment).filter((s) =>
+    s.trim(),
+  );
+}
+
+// leadParagraphs marks the first sentence of the first paragraph, unless the
+// whole summary is only one sentence: highlighting all of it says nothing.
+function leadParagraphs(paragraphs: string[]): ReactNode[] {
+  const total = paragraphs.reduce((n, p) => n + sentenceSegments(p).length, 0);
+  return paragraphs.map((p, i) => {
+    if (i !== 0 || total <= 1) return <p key={i}>{p}</p>;
+    const first = sentenceSegments(p)[0];
+    if (!first) return <p key={i}>{p}</p>;
+    return (
+      <p key={i}>
+        <span className="lead">{first}</span>
+        {p.slice(first.length)}
+      </p>
+    );
+  });
+}
+
 // ReadingBody is what peeq read of a video it has not downloaded: the summary,
 // the highlights, the longer text and the transcript, or why there is none.
 // Shared by the Inbox's summary panel and the page of its own such a video has.
@@ -22,6 +51,7 @@ export function ReadingBody({
   gaveUp = false,
   onChanged,
   links,
+  chips,
 }: {
   video: Video;
   /** Every summary attempt is spent. The status alone cannot say it. */
@@ -29,10 +59,12 @@ export function ReadingBody({
   /** Try again put the video back in line, so lists showing it are stale. */
   onChanged?: () => void;
   /**
-   * Set by the Inbox: these share one quiet line with the in-depth text and the
-   * transcript, which then opens beneath it instead of in a card.
+   * Set by the Inbox: these sit in the panel's rail, with the in-depth text
+   * opening in the text column and the transcript across the panel.
    */
   links?: ReactNode;
+  /** The panel's category chips: the category label first, then its subcategories. */
+  chips?: string[];
 }) {
   const [deepOpen, setDeepOpen] = useState(false);
   // The summarizer separates paragraphs with a blank line.
@@ -64,6 +96,82 @@ export function ReadingBody({
       </Button>
     ) : null;
 
+  const transcriptButton = video.has_subtitles ? (
+    <Button
+      type="button"
+      variant="ghost"
+      small
+      aria-expanded={transcriptOpen}
+      onClick={() => setTranscriptChoice(!transcriptOpen)}
+    >
+      <Icon name="captions" size="15px" />
+      {transcriptOpen ? "Hide transcript" : "Transcript"}
+    </Button>
+  ) : null;
+
+  if (compact) {
+    const labels = chips ?? [];
+    return (
+      <div className="readbody">
+        <div className="split">
+          <div className="textcol">
+            {paragraphs.length > 0 ? (
+              <>
+                <div className="prose">{leadParagraphs(paragraphs)}</div>
+                {video.in_depth && deepOpen ? (
+                  <div className="prose">
+                    <InDepthBody text={video.in_depth} />
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <NoSummary video={video} gaveUp={gaveUp} onChanged={onChanged} />
+            )}
+          </div>
+          <aside className="siderail">
+            {points.length > 0 ? (
+              <>
+                <h3>Highlights</h3>
+                <ul className="sidehl" aria-label="Highlights">
+                  {points.map((k, i) => (
+                    <li key={i}>
+                      <span className="ts">{formatDuration(k.ts)}</span>
+                      <span>{k.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {labels.length > 0 ? (
+              <div className="cats" aria-label="Category">
+                {labels.map((label, i) => (
+                  <span key={i} className={i === 0 ? "cat main" : "cat"}>
+                    {label}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="raillinks">
+              {deepButton}
+              {transcriptButton}
+              {links}
+            </div>
+          </aside>
+        </div>
+        {video.has_subtitles && transcriptOpen ? (
+          <div className="readtranscript">
+            <TranscriptCard
+              vttUrl={subtitlesUrl(video.id)}
+              filenameBase={transcriptFilenameBase(video.title)}
+              defaultOpen={noSummary}
+              bare
+            />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="readbody">
       {paragraphs.length > 0 ? (
@@ -85,7 +193,7 @@ export function ReadingBody({
           ) : null}
           {video.in_depth ? (
             <>
-              {compact ? null : deepButton}
+              {deepButton}
               {deepOpen ? (
                 <div className="prose">
                   <InDepthBody text={video.in_depth} />
@@ -98,35 +206,15 @@ export function ReadingBody({
         <NoSummary video={video} gaveUp={gaveUp} onChanged={onChanged} />
       )}
 
-      {compact ? (
-        <div className="readlinks">
-          {deepButton}
-          {video.has_subtitles ? (
-            <Button
-              type="button"
-              variant="ghost"
-              small
-              aria-expanded={transcriptOpen}
-              onClick={() => setTranscriptChoice(!transcriptOpen)}
-            >
-              <Icon name="captions" size="15px" />
-              {transcriptOpen ? "Hide transcript" : "Transcript"}
-            </Button>
-          ) : null}
-          {links}
-        </div>
-      ) : null}
-
       {/* The captions are already on disk, so this costs no model call.
           Skimming for one term often settles what the summary left open. Open
           at once where no summary is coming: it is then the whole content. */}
-      {video.has_subtitles && (!compact || transcriptOpen) ? (
+      {video.has_subtitles ? (
         <div className="readtranscript">
           <TranscriptCard
             vttUrl={subtitlesUrl(video.id)}
             filenameBase={transcriptFilenameBase(video.title)}
             defaultOpen={noSummary}
-            bare={compact}
           />
         </div>
       ) : null}

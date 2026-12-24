@@ -1250,6 +1250,7 @@ body:has(.nowdock) {
 }
 /* The open card's summary, across the grid. */
 .ibpanel {
+  position: relative;
   grid-column: 1 / -1;
   min-width: 0;
   margin-top: -12px;
@@ -1258,65 +1259,188 @@ body:has(.nowdock) {
   border-radius: var(--radius-ui-lg);
   background: var(--color-rail-sel);
 }
+/* The caret that ties the panel to the card above it. */
+.ibpanel .notch {
+  position: absolute;
+  top: -7px;
+  left: var(--notch-x, 80px);
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  transform: rotate(45deg);
+  background: var(--color-rail-sel);
+  border-left: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border);
+  border-top-left-radius: 3px;
+  transition: left 160ms ease-out;
+}
+/* Height animates on the clip, so the caret above the border is never clipped. */
+.ibpanel .clip {
+  container-type: inline-size;
+  container-name: panel;
+}
+/* Going stale eases in; the swap back is one frame. */
+.ibpanel.is-stale .panel-body {
+  opacity: 0.45;
+  transition: opacity 80ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ibpanel .notch,
+  .ibpanel.is-stale .panel-body {
+    transition: none;
+  }
+}
 .ibpanel .readbody {
   margin-top: 0;
 }
-/* Two short columns instead of one wall. The cap keeps a line readable. */
-.ibpanel .prose,
-.ibpanel .readpoints {
-  max-width: 1200px;
-  columns: 2 380px;
-  column-gap: 48px;
+/* One text column and a rail in the room beside it. */
+.ibpanel .split {
+  display: grid;
+  grid-template-columns: minmax(0, 68ch) minmax(240px, 340px);
+  justify-content: start;
+  align-items: start;
+  gap: 24px 56px;
+  font-size: 16px;
+}
+.ibpanel .textcol {
+  min-width: 0;
+  max-width: 68ch;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--color-ink-dim);
+}
+.ibpanel .prose {
+  max-width: 68ch;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--color-ink-dim);
 }
 .ibpanel .prose p {
   max-width: none;
-  font-family: var(--font-sans);
-  font-size: var(--text-ui);
-  line-height: 1.6;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
   orphans: 3;
   widows: 3;
+}
+.ibpanel .prose .lead {
+  color: var(--color-ink);
+  font-weight: 500;
 }
 .ibpanel .prose h2 {
   break-after: avoid;
 }
-.ibpanel .readpoints {
-  margin-top: 18px;
-  border-top: 0;
-}
-.ibpanel .readpoints li {
-  break-inside: avoid;
-}
-.ibpanel .readbody > .prose + .prose {
+.ibpanel .textcol > .prose + .prose {
   margin-top: 20px;
 }
-.readlinks {
+.ibpanel .siderail {
+  min-width: 0;
+  border-left: 1px solid var(--color-border-soft);
+  padding-left: 28px;
+  font-size: var(--text-label);
+}
+.ibpanel .siderail h3 {
+  margin: 2px 0 4px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.ibpanel .siderail > :first-child {
+  margin-top: 0;
+}
+.ibpanel .sidehl {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ibpanel .sidehl li {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+  line-height: 1.45;
+  color: var(--color-ink-dim);
+}
+.ibpanel .sidehl .ts {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.57;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ibpanel .cats {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+.ibpanel .cat {
+  display: inline-flex;
   align-items: center;
-  gap: 4px 20px;
-  margin-top: 12px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-panel);
+  color: var(--color-muted);
+}
+.ibpanel .cat.main {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent-strong);
+  border-color: var(--color-accent-dim);
+}
+.ibpanel .raillinks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 10px;
   font-size: var(--text-label);
   color: var(--color-muted);
 }
-.readlinks .ui-btn {
+.ibpanel .raillinks .ui-btn {
   margin: 0;
   padding: 0;
   font-weight: 400;
 }
-.readlinks .ui-btn:hover:not(:disabled) {
+.ibpanel .raillinks .ui-btn:hover:not(:disabled) {
   background: none;
 }
-.readlinks a {
+.ibpanel .raillinks a {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
+  color: inherit;
 }
-.readlinks a:hover {
+.ibpanel .raillinks a:hover {
   color: var(--color-ink);
 }
-/* The category is no link, so it stands apart from them. */
-.readlinks > span {
-  margin-left: auto;
+.ibpanel .readtranscript {
+  grid-column: 1 / -1;
+}
+@container gridwrap (width < 940px) {
+  .ibpanel .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ibpanel .siderail {
+    border-left: 0;
+    padding-left: 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--color-border-soft);
+  }
+}
+/* First open with nothing to show yet: room for eight lines of the text
+   column, never a spinner or a one-line collapse. */
+.ibpanel .skel {
+  height: calc(8 * 16px * 1.65);
+  border-radius: 5px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--color-border-soft) 0 10px,
+    transparent 10px 26px
+  );
 }
 .is-hover-locked .ibacts .ui-btn--primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-accent-strong) 12%, transparent);
