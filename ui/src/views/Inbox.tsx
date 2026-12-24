@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SearchField } from "../components/SearchField";
 import { Icon } from "../icons";
 import { Button, Spinner, controlClass } from "../ui";
@@ -12,6 +12,7 @@ import { InboxRow } from "./inbox/InboxRow";
 import { SummaryPanel, type SummaryEvent } from "./inbox/SummaryPanel";
 import { hasPage } from "./inbox/state";
 import { useInboxItems } from "./inbox/useInboxItems";
+import { useReadings } from "./inbox/useReadings";
 
 // Room for two cards beside the open rail. Below it the uploads are rows, and
 // one opens the reading page.
@@ -87,6 +88,13 @@ export function Inbox({
 
   const inbox = useInboxItems({ onCountChange, onQueued, liveTick });
   const { items, loaded, error, bulkBusy, busyId } = inbox;
+  const {
+    get: getReading,
+    load: loadReading,
+    prefetch: prefetchReading,
+    forget: forgetReading,
+    prune: pruneReadings,
+  } = useReadings();
 
   const channels = useMemo(() => channelsOf(items), [items]);
   // The channel falls back to all once its last item is gone. Derived, so no
@@ -118,8 +126,31 @@ export function Inbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey]);
 
+  const pickedRef = useRef(picked);
+  useEffect(() => {
+    pickedRef.current = picked;
+  });
+
+  // Picking a card asks for its text and quietly prefetches its J/K neighbours
+  // in the same step. load refetches a cached entry behind the shown text.
+  const pick = useStableCallback(
+    (id: string | null, list: PendingItem[] = visible) => {
+      if (id) {
+        const at = list.findIndex((i) => i.video_id === id);
+        const selected = at >= 0 ? list[at] : undefined;
+        if (selected && hasPage(selected)) loadReading(id);
+        if (at >= 0) {
+          for (const n of [list[at - 1], list[at + 1]]) {
+            if (n && hasPage(n)) prefetchReading(n.video_id);
+          }
+        }
+      }
+      setPicked(id);
+    },
+  );
+
   const select = useStableCallback((item: PendingItem) => {
-    if (cards) setPicked(item === current ? null : item.video_id);
+    if (cards) pick(item === current ? null : item.video_id);
     else if (hasPage(item)) onOpen?.(item.video_id);
   });
   const decide = useStableCallback(
@@ -131,9 +162,12 @@ export function Inbox({
       // while the request was out.
       const at = visible.indexOf(item);
       const next = visible[at + 1] ?? visible[at - 1];
+      const remaining = visible.filter((i) => i.video_id !== item.video_id);
       void inbox.decide(item, kind, () => {
+        forgetReading(item.video_id);
         setHoverLocked(true);
-        setPicked((p) => (p === item.video_id ? (next?.video_id ?? null) : p));
+        if (pickedRef.current !== item.video_id) return;
+        pick(next?.video_id ?? null, remaining);
       });
     },
   );
@@ -157,7 +191,7 @@ export function Inbox({
       // With nothing open, J opens the first.
       const at = current ? visible.indexOf(current) : -1;
       const next = visible[at + (key === "j" ? 1 : -1)];
-      if (next) setPicked(next.video_id);
+      if (next) pick(next.video_id);
     } else if (current && !e.repeat && (key === "d" || key === "i")) {
       // The open card scrolls away with the page. A key must not decide a video
       // nobody is looking at: not from another card's buttons, and from off
@@ -180,6 +214,36 @@ export function Inbox({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [handleKey]);
+
+  // The open video's page moves on when its list entry does, or when any of
+  // its done events arrives (the second one carries the in-depth text).
+  const currentId = current?.video_id ?? null;
+  const currentPage = current ? hasPage(current) : false;
+  const currentStatus = current?.summary_status;
+  const currentSubtitles = current?.has_subtitles;
+  const doneEvent =
+    current &&
+    summaryEvent?.videoId === currentId &&
+    summaryEvent.status === "done"
+      ? summaryEvent
+      : null;
+  useEffect(() => {
+    if (!currentId || !currentPage) return;
+    loadReading(currentId);
+  }, [
+    currentId,
+    currentPage,
+    currentStatus,
+    currentSubtitles,
+    doneEvent,
+    loadReading,
+  ]);
+
+  // Entries of videos gone from the inbox are dropped, including answers
+  // still in flight for them.
+  useEffect(() => {
+    pruneReadings(new Set(items.map((i) => i.video_id)));
+  }, [items, pruneReadings]);
 
   function handleDownloadAll() {
     if (visible.length > CONFIRM_ABOVE && !confirmBulk) {
@@ -207,6 +271,32 @@ export function Inbox({
         <p>New uploads from your channels appear here after the next scan.</p>
       </div>
     );
+  }
+
+  const rows: ReactNode[] = [];
+  for (const item of visible) {
+    rows.push(
+      <InboxRow
+        key={item.video_id}
+        item={item}
+        cards={cards}
+        open={item === current}
+        busy={bulkBusy || busyId !== null}
+        onSelect={select}
+        onDecide={decide}
+        onOpenChannel={onOpenChannel}
+      />,
+    );
+    if (item === current) {
+      rows.push(
+        <SummaryPanel
+          key="panel"
+          item={item}
+          reading={getReading(item.video_id)}
+          onChanged={inbox.refresh}
+        />,
+      );
+    }
   }
 
   return (
@@ -292,26 +382,7 @@ export function Inbox({
               hoverLocked ? () => setHoverLocked(false) : undefined
             }
           >
-            {visible.map((item) => (
-              <Fragment key={item.video_id}>
-                <InboxRow
-                  item={item}
-                  cards={cards}
-                  open={item === current}
-                  busy={bulkBusy || busyId !== null}
-                  onSelect={select}
-                  onDecide={decide}
-                  onOpenChannel={onOpenChannel}
-                />
-                {item === current ? (
-                  <SummaryPanel
-                    item={item}
-                    onChanged={inbox.refresh}
-                    summaryEvent={summaryEvent}
-                  />
-                ) : null}
-              </Fragment>
-            ))}
+            {rows}
           </ul>
         )}
       </section>

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -186,7 +187,8 @@ describe("Inbox cards", () => {
     expect(await p.findByText("Another one.")).toBeInTheDocument();
     expect(p.getByText("The hull is angled.")).toBeInTheDocument();
     expect(p.getByText("1:15")).toBeInTheDocument();
-    expect(p.getByText("Sports: Cycling")).toBeInTheDocument();
+    expect(p.getByText("Sports")).toBeInTheDocument();
+    expect(p.getByText("Cycling")).toBeInTheDocument();
     expect(p.getByRole("link", { name: "Watch on YouTube" })).toHaveAttribute(
       "href",
       "https://youtube.com/watch?v=v1",
@@ -518,6 +520,229 @@ describe("Inbox cards", () => {
     ]);
     render(<Inbox />);
     expect((await row("First pending video")).textContent).not.toContain("ago");
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+// Holds every getVideo answer back until the test releases it.
+function queueVideos() {
+  type Pending = ReturnType<typeof deferred<Video>>;
+  const pending = new Map<string, Pending[]>();
+  vi.mocked(getVideo)
+    .mockReset()
+    .mockImplementation((id) => {
+      const d = deferred<Video>();
+      const q = pending.get(id) ?? [];
+      q.push(d);
+      pending.set(id, q);
+      return d.promise;
+    });
+  async function settle(id: string, run: (d: Pending) => void): Promise<void> {
+    const q = pending.get(id);
+    if (!q?.length) throw new Error(`no pending getVideo for ${id}`);
+    await act(async () => {
+      run(q.shift()!);
+      await Promise.resolve();
+    });
+  }
+  return {
+    calls: (id: string) =>
+      vi.mocked(getVideo).mock.calls.filter(([x]) => x === id).length,
+    answer: (id: string, video: Video) => settle(id, (d) => d.resolve(video)),
+    reject: (id: string, error: Error) => settle(id, (d) => d.reject(error)),
+  };
+}
+
+describe("Inbox summary panel", () => {
+  it("keeps one panel and dims the old text while the next card loads", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    const li = document.querySelector("li.ibpanel") as HTMLElement;
+    expect(li).not.toBeNull();
+    await videos.answer("v1", detail());
+    expect(await screen.findByText("Read summary of v1.")).toBeInTheDocument();
+    // The J neighbour was prefetched as soon as the first card was picked.
+    expect(videos.calls("v2")).toBe(1);
+
+    await toggle("Second pending video");
+    expect(opened()).toBe("Second pending video");
+    expect(document.querySelector("li.ibpanel")).toBe(li);
+    const p = await panel();
+    expect(p).toHaveTextContent("Read summary of v1.");
+    expect(screen.queryByText(/Loading/)).toBeNull();
+    expect(li).toHaveClass("is-stale");
+    expect(li).toHaveAttribute("aria-busy", "true");
+    expect(p).toHaveAttribute("inert");
+
+    await videos.answer(
+      "v2",
+      detail({ id: "v2", summary: "Read summary of v2." }),
+    );
+    await waitFor(() => expect(p).toHaveTextContent("Read summary of v2."));
+    expect(p).not.toHaveTextContent("Read summary of v1.");
+    expect(li).not.toHaveClass("is-stale");
+    expect(li).not.toHaveAttribute("aria-busy");
+    expect(p).not.toHaveAttribute("inert");
+  });
+
+  it("dims on the next card when the open one is decided by key", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    const li = document.querySelector("li.ibpanel") as HTMLElement;
+    await videos.answer("v1", detail());
+    expect(await screen.findByText("Read summary of v1.")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "d" });
+    await waitFor(() => expect(opened()).toBe("Second pending video"));
+    expect(document.querySelector("li.ibpanel")).toBe(li);
+    const p = await panel();
+    expect(p).toHaveTextContent("Read summary of v1.");
+    expect(p).toHaveAttribute("inert");
+    expect(li).toHaveClass("is-stale");
+    expect(screen.queryByText(/Loading/)).toBeNull();
+
+    await videos.answer(
+      "v2",
+      detail({ id: "v2", summary: "Read summary of v2." }),
+    );
+    await waitFor(() => expect(p).toHaveTextContent("Read summary of v2."));
+    expect(li).not.toHaveClass("is-stale");
+    expect(p).not.toHaveAttribute("inert");
+  });
+
+  it("shows a reopened video at once without dimming", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    await videos.answer("v1", detail());
+    expect(await screen.findByText("Read summary of v1.")).toBeInTheDocument();
+    await toggle("First pending video");
+    expect(screen.queryByRole("region", { name: /^Summary of/ })).toBeNull();
+
+    await toggle("First pending video");
+    const li = document.querySelector("li.ibpanel") as HTMLElement;
+    const p = await panel();
+    expect(p).toHaveTextContent("Read summary of v1.");
+    expect(li).not.toHaveClass("is-stale");
+    expect(li).not.toHaveAttribute("aria-busy");
+    expect(p).not.toHaveAttribute("inert");
+    // A fresh request is out behind the cached text.
+    expect(videos.calls("v1")).toBe(2);
+
+    await videos.answer("v1", detail({ summary: "Changed while away." }));
+    expect(await screen.findByText("Changed while away.")).toBeInTheDocument();
+    expect(li).not.toHaveClass("is-stale");
+  });
+
+  it("shows J and K neighbours from the prefetch without dimming", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    await videos.answer("v1", detail());
+    expect(await screen.findByText("Read summary of v1.")).toBeInTheDocument();
+    expect(videos.calls("v2")).toBe(1);
+    await videos.answer(
+      "v2",
+      detail({ id: "v2", summary: "Read summary of v2." }),
+    );
+
+    fireEvent.keyDown(document.body, { key: "j" });
+    const li = document.querySelector("li.ibpanel") as HTMLElement;
+    const p = await panel();
+    expect(p).toHaveTextContent("Read summary of v2.");
+    expect(li).not.toHaveClass("is-stale");
+    expect(li).not.toHaveAttribute("aria-busy");
+    expect(p).not.toHaveAttribute("inert");
+    // Selecting it silently revalidates behind the cached text.
+    expect(videos.calls("v2")).toBe(2);
+
+    fireEvent.keyDown(document.body, { key: "k" });
+    const back = await panel();
+    expect(back).toHaveTextContent("Read summary of v1.");
+    expect(document.querySelector("li.ibpanel")).toBe(li);
+    expect(li).not.toHaveClass("is-stale");
+    expect(back).not.toHaveAttribute("inert");
+  });
+
+  it("never shows a response for any card but the chosen one", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    await toggle("Second pending video");
+    await toggle("Third pending video");
+    const p = await panel();
+
+    await videos.answer(
+      "v3",
+      detail({ id: "v3", summary: "Read summary of v3." }),
+    );
+    await waitFor(() => expect(p).toHaveTextContent("Read summary of v3."));
+    await videos.answer(
+      "v2",
+      detail({ id: "v2", summary: "Read summary of v2." }),
+    );
+    expect(p).toHaveTextContent("Read summary of v3.");
+    expect(screen.queryByText("Read summary of v2.")).toBeNull();
+    await videos.answer(
+      "v1",
+      detail({ id: "v1", summary: "Read summary of v1." }),
+    );
+    expect(p).toHaveTextContent("Read summary of v3.");
+    expect(screen.queryByText("Read summary of v1.")).toBeNull();
+    expect(screen.queryByText("Read summary of v2.")).toBeNull();
+  });
+
+  it("shows the list note at once and requests nothing", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "", auto_summary: true }),
+    ]);
+    const videos = queueVideos();
+    render(<Inbox />);
+    await toggle("First pending video");
+    const p = await panel();
+    expect(within(p).getByText(/Waiting for YouTube/)).toBeInTheDocument();
+    expect(getVideo).not.toHaveBeenCalled();
+    expect(videos.calls("v1")).toBe(0);
+    expect(document.querySelector("li.ibpanel")).not.toHaveClass("is-stale");
+  });
+
+  it("shows the error line, and asks again when the card is reselected", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    await list();
+    await toggle("First pending video");
+    await videos.reject("v1", new Error("video is gone"));
+    const p = await panel();
+    expect(within(p).getByText("video is gone")).toHaveClass("errline");
+    expect(
+      within(p).getByRole("link", { name: "Watch on YouTube" }),
+    ).toBeInTheDocument();
+    expect(document.querySelector("li.ibpanel")).not.toHaveClass("is-stale");
+
+    await toggle("First pending video");
+    await toggle("First pending video");
+    expect(videos.calls("v1")).toBe(2);
+    expect(screen.queryByText("video is gone")).toBeNull();
+    expect(await panel()).not.toHaveTextContent("video is gone");
+
+    await videos.answer("v1", detail({ summary: "Back again." }));
+    expect(await screen.findByText("Back again.")).toBeInTheDocument();
   });
 });
 
