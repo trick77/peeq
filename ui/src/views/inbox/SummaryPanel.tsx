@@ -86,6 +86,12 @@ function placeNotch(panel: HTMLElement | null) {
   );
 }
 
+// Fractional on purpose: a glide that starts from a rounded height moves the
+// cards below by a pixel against its own direction.
+function heightOf(el: HTMLElement): number {
+  return el.getBoundingClientRect().height;
+}
+
 type RunningAnimation = { panel: Animation; clip: Animation };
 
 // SummaryPanel is what peeq read of the open card, across the full width under
@@ -161,6 +167,12 @@ export function SummaryPanel({
   const lastClipH = useRef(0);
   const anim = useRef<RunningAnimation | null>(null);
   const animToken = useRef(0);
+  // In a higher row the panel pushes the cards between the two rows down by its
+  // whole height, and any shrinking after that takes them back up. So there,
+  // and after a placeholder, it holds its height until the next choice.
+  const measuredFor = useRef(item.video_id);
+  const lastTop = useRef(0);
+  const heldFor = useRef<string | null>(null);
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const clip = clipRef.current;
@@ -169,35 +181,55 @@ export function SummaryPanel({
     const first = lastShape.current === undefined;
     const shapeChanged = !first && shape !== lastShape.current;
     lastShape.current = shape;
-    if (first) {
-      lastPanelH.current = panel.offsetHeight;
-      lastClipH.current = clip.offsetHeight;
-      return;
-    }
-    if (!shapeChanged) {
-      if (!anim.current) {
-        lastPanelH.current = panel.offsetHeight;
-        lastClipH.current = clip.offsetHeight;
-      }
-      return;
-    }
+    const moved = measuredFor.current !== item.video_id;
+    measuredFor.current = item.video_id;
+    const higher = moved && panel.offsetTop < lastTop.current - 1;
+    lastTop.current = panel.offsetTop;
+    const remember = () => {
+      lastPanelH.current = heightOf(panel);
+      lastClipH.current = heightOf(clip);
+    };
+    const hold = (height: number | null) => {
+      heldFor.current = height === null ? null : item.video_id;
+      panel.style.minHeight = height === null ? "" : `${height}px`;
+    };
     const running = anim.current;
-    const startPanelH = running
-      ? panel.getBoundingClientRect().height
-      : lastPanelH.current;
-    const startClipH = running
-      ? clip.getBoundingClientRect().height
-      : lastClipH.current;
-    if (running) {
+    const stop = () => {
+      if (!running) return;
       animToken.current++;
       anim.current = null;
       running.panel.cancel();
       running.clip.cancel();
       clip.style.overflow = "";
+    };
+    if (first) {
+      if (placeholder) hold(heightOf(panel));
+      remember();
+      return;
     }
+    const startPanelH = running ? heightOf(panel) : lastPanelH.current;
+    const startClipH = running ? heightOf(clip) : lastClipH.current;
+    if (higher || (moved && placeholder)) {
+      stop();
+      hold(null);
+      // Cut short while growing, the content is already taller than it looked.
+      if (busy) hold(Math.max(startPanelH, heightOf(panel)));
+      remember();
+      return;
+    }
+    const released =
+      settled && heldFor.current !== null && heldFor.current !== item.video_id;
+    if (released) hold(null);
+    if (!shapeChanged && !released) {
+      // Its summary may be done meanwhile, and the placeholder taller.
+      if (placeholder) hold(heightOf(panel));
+      if (!running) remember();
+      return;
+    }
+    stop();
     // Natural target, with any previous animation cancelled.
-    const targetPanelH = panel.offsetHeight;
-    const targetClipH = clip.offsetHeight;
+    const targetPanelH = heightOf(panel);
+    const targetClipH = heightOf(clip);
     const naturalChanged = Math.abs(targetPanelH - lastPanelH.current) >= 0.5;
     const visualChanged = Math.abs(targetPanelH - startPanelH) >= 1;
     let started = false;
@@ -258,21 +290,34 @@ export function SummaryPanel({
       placeNotch(panelRef.current);
       const el = panelRef.current;
       const clip = clipRef.current;
+      if (el) lastTop.current = el.offsetTop;
       if (el && clip && !anim.current) {
-        lastPanelH.current = el.offsetHeight;
-        lastClipH.current = clip.offsetHeight;
+        lastPanelH.current = heightOf(el);
+        lastClipH.current = heightOf(clip);
       }
     };
+    // A new width lays every card out again: a height held from the old one
+    // says nothing any more. The window's height alone changes with every
+    // toolbar or keyboard that slides in.
+    let width = window.innerWidth;
+    const onResize = () => {
+      if (window.innerWidth !== width) {
+        width = window.innerWidth;
+        heldFor.current = null;
+        if (panelRef.current) panelRef.current.style.minHeight = "";
+      }
+      sync();
+    };
     sync();
-    window.addEventListener("resize", sync);
+    window.addEventListener("resize", onResize);
     if (typeof ResizeObserver === "undefined") {
-      return () => window.removeEventListener("resize", sync);
+      return () => window.removeEventListener("resize", onResize);
     }
     const observer = new ResizeObserver(sync);
     observer.observe(panel);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", sync);
+      window.removeEventListener("resize", onResize);
     };
   }, [item.video_id]);
 
@@ -313,7 +358,26 @@ export function SummaryPanel({
 
   let content: ReactNode;
   if (!display) {
-    content = <div className="skel" aria-hidden="true" />;
+    // The list already knows whether there is a text to make room for. Without
+    // one the answer is a line beside the same rail.
+    content =
+      readState(item) === "summary" ? (
+        <div className="skel" aria-hidden="true" />
+      ) : (
+        <div className="readbody">
+          <div className="split">
+            <div className="textcol">
+              <div className="skel is-line" aria-hidden="true" />
+            </div>
+            <aside className="siderail">
+              <Chips labels={chipLabels(item)} />
+              <div className="raillinks">
+                <WatchLink item={item} />
+              </div>
+            </aside>
+          </div>
+        </div>
+      );
   } else if (display.kind === "video") {
     content = (
       <ReadingBody

@@ -457,55 +457,19 @@ describe("Inbox cards", () => {
     vi.mocked(getVideo).mockResolvedValue(
       detail({ summary: "", summary_status: "running" }),
     );
-    const heights = vi
-      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        const text = this.textContent ?? "";
-        if (text.includes("Now written.")) return 500;
-        if (text.includes("Summarizing this video.")) return 300;
-        if (
-          this.classList.contains("ibpanel") ||
-          this.classList.contains("clip")
-        )
-          return 250;
-        return 0;
-      });
-    type FakeAnim = {
-      cancel: () => void;
-      onfinish: (() => void) | null;
-      oncancel: (() => void) | null;
-    };
-    const anims: FakeAnim[] = [];
-    const animate = vi.fn(
-      (
-        _keyframes: Keyframe[] | PropertyIndexedKeyframes,
-        _options?: number | KeyframeAnimationOptions,
-      ) => {
-        const a: FakeAnim = {
-          cancel() {},
-          onfinish: null,
-          oncancel: null,
-        };
-        anims.push(a);
-        return a;
-      },
-    );
-    const hadAnimate = "animate" in HTMLElement.prototype;
-    const prevAnimate = HTMLElement.prototype.animate;
-    HTMLElement.prototype.animate =
-      animate as unknown as typeof HTMLElement.prototype.animate;
+    const layout = stubLayout((text) => {
+      if (text.includes("Now written.")) return 500;
+      if (text.includes("Summarizing this video.")) return 300;
+      return 250;
+    });
     try {
       const { rerender } = render(<Inbox liveTick={0} />);
       await toggle("First pending video");
       expect(
         await screen.findByText("Summarizing this video."),
       ).toBeInTheDocument();
-      await waitFor(() => expect(anims.length).toBeGreaterThan(0));
-      act(() => {
-        for (const a of anims) a.onfinish?.();
-      });
-      anims.length = 0;
-      animate.mockClear();
+      expect(layout.animate).toHaveBeenCalled();
+      layout.finish();
 
       vi.mocked(listPending).mockResolvedValue([baseItem()]);
       vi.mocked(getVideo).mockResolvedValue(
@@ -513,18 +477,17 @@ describe("Inbox cards", () => {
       );
       rerender(<Inbox liveTick={1} />);
       expect(await screen.findByText("Now written.")).toBeInTheDocument();
-      expect(animate).toHaveBeenCalled();
-      const options = animate.mock.calls[0]?.[1] as KeyframeAnimationOptions;
+      expect(layout.animate).toHaveBeenCalled();
+      const options = layout.animate.mock
+        .calls[0]?.[1] as KeyframeAnimationOptions;
       expect(options.duration).toBe(160);
       expect(options.easing).toBe("ease-out");
-      expect(animate.mock.calls[0]?.[0]).toEqual([
+      expect(layout.animate.mock.calls[0]?.[0]).toEqual([
         { height: "300px" },
         { height: "500px" },
       ]);
     } finally {
-      heights.mockRestore();
-      if (hadAnimate) HTMLElement.prototype.animate = prevAnimate;
-      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      layout.restore();
     }
   });
 
@@ -630,6 +593,70 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+// jsdom lays nothing out. This gives the panel and its clip the height of the
+// text they hold, never below the panel's own min-height, and puts every card
+// in a row of its own, 100 px apart. Animations end when the test says so.
+function stubLayout(heightOf: (text: string) => number) {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const sized =
+        this.classList.contains("ibpanel") || this.classList.contains("clip");
+      const height = sized
+        ? Math.max(
+            heightOf(this.textContent ?? ""),
+            parseFloat(this.style.minHeight) || 0,
+          )
+        : 0;
+      return new DOMRect(0, 0, 0, height);
+    });
+  const top = vi
+    .spyOn(HTMLElement.prototype, "offsetTop", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      const rows = Array.from(document.querySelectorAll(".ibrow"));
+      const card = this.classList.contains("ibpanel")
+        ? this.previousElementSibling
+        : this;
+      return 100 * rows.indexOf(card as Element);
+    });
+  type FakeAnim = {
+    cancel: () => void;
+    onfinish: (() => void) | null;
+    oncancel: (() => void) | null;
+  };
+  let anims: FakeAnim[] = [];
+  const animate = vi.fn(
+    (
+      _keyframes: Keyframe[] | PropertyIndexedKeyframes,
+      _options?: number | KeyframeAnimationOptions,
+    ) => {
+      const a: FakeAnim = { cancel() {}, onfinish: null, oncancel: null };
+      anims.push(a);
+      return a;
+    },
+  );
+  const hadAnimate = "animate" in HTMLElement.prototype;
+  const prevAnimate = HTMLElement.prototype.animate;
+  HTMLElement.prototype.animate =
+    animate as unknown as typeof HTMLElement.prototype.animate;
+  return {
+    animate,
+    finish() {
+      act(() => {
+        for (const a of anims) a.onfinish?.();
+      });
+      anims = [];
+      animate.mockClear();
+    },
+    restore() {
+      rect.mockRestore();
+      top.mockRestore();
+      if (hadAnimate) HTMLElement.prototype.animate = prevAnimate;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    },
+  };
 }
 
 // Holds every getVideo answer back until the test releases it.
@@ -842,6 +869,196 @@ describe("Inbox summary panel", () => {
 
     await videos.answer("v1", detail({ summary: "Back again." }));
     expect(await screen.findByText("Back again.")).toBeInTheDocument();
+  });
+});
+
+describe("Inbox summary panel height", () => {
+  const items = [1, 2, 3, 4, 5].map((n) =>
+    baseItem({ video_id: `v${n}`, title: `Video ${n}` }),
+  );
+  const heights: Record<string, number> = {
+    "Text 1.": 200,
+    "Text 2.": 300,
+    "Text 4.": 250,
+    "Text 5.": 600,
+  };
+  const text = (n: number) => detail({ id: `v${n}`, summary: `Text ${n}.` });
+  const li = () => document.querySelector("li.ibpanel") as HTMLElement;
+  let layout: ReturnType<typeof stubLayout>;
+  let videos: ReturnType<typeof queueVideos>;
+  beforeEach(() => {
+    vi.mocked(listPending).mockResolvedValue(items);
+    videos = queueVideos();
+    layout = stubLayout(
+      (t) =>
+        Object.entries(heights).find(([k]) => t.includes(k))?.[1] ??
+        (t.includes("Watch on YouTube") ? 120 : 260),
+    );
+  });
+  afterEach(() => layout.restore());
+
+  // Opens the last card with its 600 px text, all at rest.
+  async function openLast() {
+    render(<Inbox />);
+    await toggle("Video 5");
+    await videos.answer("v5", text(5));
+    layout.finish();
+  }
+
+  it("holds its height in a higher row until the next choice", async () => {
+    await openLast();
+    await toggle("Video 1");
+    expect(li()).toHaveClass("is-stale");
+    expect(li().style.minHeight).toBe("600px");
+    await videos.answer("v1", text(1));
+    expect(await panel()).toHaveTextContent("Text 1.");
+    expect(li().style.minHeight).toBe("600px");
+    expect(layout.animate).not.toHaveBeenCalled();
+
+    // A lower row: the room goes once that card's text is in, gliding.
+    await toggle("Video 4");
+    expect(li()).toHaveClass("is-stale");
+    expect(li().style.minHeight).toBe("600px");
+    await videos.answer("v4", text(4));
+    expect(li().style.minHeight).toBe("");
+    expect(layout.animate.mock.calls[0]?.[0]).toEqual([
+      { height: "600px" },
+      { height: "250px" },
+    ]);
+  });
+
+  it("takes a known text's height at once in a higher row", async () => {
+    render(<Inbox />);
+    await toggle("Video 1");
+    await videos.answer("v1", text(1));
+    await toggle("Video 5");
+    await videos.answer("v5", text(5));
+    layout.finish();
+
+    await toggle("Video 1");
+    expect(await panel()).toHaveTextContent("Text 1.");
+    expect(li().style.minHeight).toBe("");
+    expect(layout.animate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the room of the first placeholder under a shorter text", async () => {
+    render(<Inbox />);
+    await toggle("Video 1");
+    expect(li()).toHaveClass("is-skel");
+    await videos.answer("v1", text(1));
+    expect(await panel()).toHaveTextContent("Text 1.");
+    expect(li().style.minHeight).toBe("260px");
+    expect(layout.animate).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the held height when the window is resized", async () => {
+    await openLast();
+    await toggle("Video 1");
+    expect(li().style.minHeight).toBe("600px");
+    // A toolbar or a keyboard sliding in changes the height alone.
+    fireEvent(window, new Event("resize"));
+    expect(li().style.minHeight).toBe("600px");
+    vi.stubGlobal("innerWidth", window.innerWidth - 200);
+    fireEvent(window, new Event("resize"));
+    expect(li().style.minHeight).toBe("");
+  });
+
+  it("holds the taller placeholder when the summary is done meanwhile", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "running" }),
+    ]);
+    const { rerender } = render(<Inbox liveTick={0} />);
+    await toggle("First pending video");
+    expect(li().style.minHeight).toBe("120px");
+    vi.mocked(listPending).mockResolvedValue([baseItem()]);
+    rerender(<Inbox liveTick={1} />);
+    await waitFor(() => expect(li().style.minHeight).toBe("260px"));
+  });
+
+  it("does not take an outdated page for the text of a higher card", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ video_id: "v1", title: "Video 1", summary_status: "running" }),
+      ...items.slice(1),
+    ]);
+    const { rerender } = render(<Inbox liveTick={0} />);
+    fireEvent.focus(await button("Video 1", /Video 1/));
+    await videos.answer(
+      "v1",
+      detail({ id: "v1", summary: "", summary_status: "running" }),
+    );
+    await toggle("Video 5");
+    await videos.answer("v5", text(5));
+    layout.finish();
+    vi.mocked(listPending).mockResolvedValue(items);
+    rerender(<Inbox liveTick={1} />);
+    await waitFor(() => expect(screen.queryByText("Summarizing")).toBeNull());
+
+    await toggle("Video 1");
+    expect(li()).toHaveClass("is-stale");
+    expect(li().style.minHeight).toBe("600px");
+    await videos.answer("v1", text(1));
+    expect(await panel()).toHaveTextContent("Text 1.");
+  });
+
+  it("holds one line and the rail where no summary is written yet", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "running", category: "tech" }),
+      itemB,
+    ]);
+    render(<Inbox />);
+    await toggle("First pending video");
+    const p = await panel();
+    expect(p.querySelector(".skel")).toHaveClass("is-line");
+    expect(within(p).getByLabelText("Category")).toBeInTheDocument();
+    expect(within(p).getByText("Watch on YouTube")).toBeInTheDocument();
+
+    await toggle("Second pending video");
+    expect(p.querySelector(".skel")).not.toHaveClass("is-line");
+    expect(li().style.minHeight).toBe("260px");
+    expect(within(p).queryByText("Watch on YouTube")).toBeNull();
+  });
+});
+
+describe("Inbox prefetch on pointing at a card", () => {
+  it("asks once per video, by pointer or focus", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    const third = await button("Third pending video", /Third/);
+    fireEvent.pointerEnter(third);
+    await waitFor(() => expect(videos.calls("v3")).toBe(1));
+    fireEvent.focus(third);
+    fireEvent.click(third);
+    expect(videos.calls("v3")).toBe(1);
+    fireEvent.focus(await button("First pending video", /First/));
+    expect(videos.calls("v1")).toBe(1);
+  });
+
+  it("asks for nothing when the pointer only passes", async () => {
+    const videos = queueVideos();
+    render(<Inbox />);
+    const first = await button("First pending video", /First/);
+    const third = await button("Third pending video", /Third/);
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(first);
+      fireEvent.pointerLeave(first);
+      fireEvent.pointerEnter(third);
+      vi.runAllTimers();
+      expect(videos.calls("v1")).toBe(0);
+      expect(videos.calls("v3")).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks for nothing where there is no page", async () => {
+    const videos = queueVideos();
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "", has_subtitles: false }),
+    ]);
+    render(<Inbox />);
+    fireEvent.focus(await button("First pending video", /First/));
+    expect(videos.calls("v1")).toBe(0);
   });
 });
 

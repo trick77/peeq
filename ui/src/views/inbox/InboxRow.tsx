@@ -18,6 +18,8 @@ export const InboxRow = memo(function InboxRow({
   open,
   busy,
   onSelect,
+  onPeek,
+  onPoint,
   onDecide,
   onOpenChannel,
 }: {
@@ -27,6 +29,10 @@ export const InboxRow = memo(function InboxRow({
   open: boolean;
   busy: boolean;
   onSelect: (item: PendingItem) => void;
+  /** Focused, so its summary is likely wanted next. */
+  onPeek: (item: PendingItem) => void;
+  /** The pointer came onto it, or left (null). */
+  onPoint: (item: PendingItem | null) => void;
   onDecide: (item: PendingItem, kind: "download" | "ignore") => void;
   onOpenChannel?: (id: string) => void;
 }) {
@@ -80,6 +86,9 @@ export const InboxRow = memo(function InboxRow({
             className="ibpick"
             aria-expanded={open}
             onClick={() => onSelect(item)}
+            onPointerEnter={() => onPoint(item)}
+            onPointerLeave={() => onPoint(null)}
+            onFocus={() => onPeek(item)}
           >
             {thumb}
             {title}
