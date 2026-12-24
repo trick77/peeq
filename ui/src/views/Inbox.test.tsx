@@ -429,6 +429,27 @@ describe("Inbox cards", () => {
     expect(await screen.findByText("Now written.")).toBeInTheDocument();
   });
 
+  it("refetches a done event that arrives while the reading request is in flight", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "running" }),
+    ]);
+    const videos = queueVideos();
+    const { rerender } = render(<Inbox summaryEvent={null} />);
+    await toggle("First pending video");
+    expect(videos.calls("v1")).toBe(1);
+
+    rerender(<Inbox summaryEvent={{ videoId: "v1", status: "done" }} />);
+    expect(videos.calls("v1")).toBe(1);
+    await videos.answer(
+      "v1",
+      detail({ summary: "", summary_status: "running" }),
+    );
+    expect(videos.calls("v1")).toBe(2);
+
+    await videos.answer("v1", detail({ summary: "Now written." }));
+    expect(await screen.findByText("Now written.")).toBeInTheDocument();
+  });
+
   // The in-depth text is stored after the summary, with no change of status.
   it("picks up the in-depth text on the second done event", async () => {
     const { rerender } = render(<Inbox />);

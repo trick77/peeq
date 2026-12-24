@@ -91,6 +91,7 @@ export function Inbox({
   const {
     get: getReading,
     load: loadReading,
+    refresh: refreshReading,
     prefetch: prefetchReading,
     forget: forgetReading,
     prune: pruneReadings,
@@ -227,9 +228,41 @@ export function Inbox({
     summaryEvent.status === "done"
       ? summaryEvent
       : null;
+  const lastOpen = useRef<{
+    id: string | null;
+    page: boolean;
+    status: string | undefined;
+    subs: boolean | undefined;
+    done: SummaryEvent | null;
+  }>({
+    id: null,
+    page: false,
+    status: undefined,
+    subs: undefined,
+    done: null,
+  });
   useEffect(() => {
+    const prev = lastOpen.current;
+    lastOpen.current = {
+      id: currentId,
+      page: currentPage,
+      status: currentStatus,
+      subs: currentSubtitles,
+      done: doneEvent,
+    };
     if (!currentId || !currentPage) return;
-    loadReading(currentId);
+    if (prev.id !== currentId) {
+      loadReading(currentId);
+      return;
+    }
+    if (
+      prev.page !== currentPage ||
+      prev.status !== currentStatus ||
+      prev.subs !== currentSubtitles ||
+      prev.done !== doneEvent
+    ) {
+      refreshReading(currentId);
+    }
   }, [
     currentId,
     currentPage,
@@ -237,6 +270,7 @@ export function Inbox({
     currentSubtitles,
     doneEvent,
     loadReading,
+    refreshReading,
   ]);
 
   // Entries of videos gone from the inbox are dropped, including answers

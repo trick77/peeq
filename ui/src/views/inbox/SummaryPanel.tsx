@@ -21,6 +21,14 @@ type Shown =
   | { kind: "note"; item: PendingItem }
   | { kind: "error"; item: PendingItem; message: string };
 
+// shapeKey names what kind of content is shown, not the object holding it: a
+// list refresh re-creates every item object, and that must not animate.
+function shapeKey(display: Shown | null): string {
+  if (!display) return "placeholder";
+  if (display.kind === "video") return `video:${display.video.id}`;
+  return display.kind;
+}
+
 function chipLabels(item: PendingItem): string[] {
   const cat = categoryMeta(item.category);
   if (!cat) return [];
@@ -74,6 +82,8 @@ function placeNotch(panel: HTMLElement | null) {
   );
 }
 
+type RunningAnimation = { panel: Animation; clip: Animation };
+
 // SummaryPanel is what peeq read of the open card, across the full width under
 // the card's row. Title, length and the decision stay on the card.
 //
@@ -115,27 +125,79 @@ export function SummaryPanel({
   const busy = stale || placeholder;
   const settled = candidate !== null;
 
-  // Layout: remember what was actually shown, and grow or shrink from the last
-  // height to the new one in 160 ms. The panel and the clip both animate so the
-  // caret above the border is not clipped.
-  const lastDisplay = useRef<Shown | null | undefined>(undefined);
+  // Scroll state per selection. The second reveal waits for the height
+  // animation when one is running, so it sees the final height.
+  const lastSelected = useRef<string | null>(null);
+  const newSelection = useRef(false);
+  const openedAt = useRef(0);
+  const extraReveal = useRef(false);
+  const deferredFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (lastSelected.current !== item.video_id) {
+      lastSelected.current = item.video_id;
+      newSelection.current = true;
+      deferredFor.current = null;
+    }
+  });
+
+  function finishPendingReveal() {
+    const id = deferredFor.current;
+    if (!id || id !== lastSelected.current) return;
+    deferredFor.current = null;
+    if (window.scrollY === openedAt.current) reveal(panelRef.current);
+  }
+
+  // Layout: remember the natural height of what is on screen, and grow or
+  // shrink from the current visual height to the new one in 160 ms. Only a
+  // change of shown content animates; a revalidation or list refresh with the
+  // same shape never does. The panel and the clip both animate so the caret
+  // above the border is not clipped.
+  const lastShape = useRef<string | undefined>(undefined);
   const lastPanelH = useRef(0);
   const lastClipH = useRef(0);
-  const anim = useRef<Animation | null>(null);
+  const anim = useRef<RunningAnimation | null>(null);
   const animToken = useRef(0);
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const clip = clipRef.current;
     if (!panel || !clip) return;
-    const panelH = panel.offsetHeight;
-    const clipH = clip.offsetHeight;
-    const changed =
-      lastDisplay.current !== undefined && display !== lastDisplay.current;
-    if (
-      changed &&
-      lastPanelH.current > 0 &&
-      Math.abs(panelH - lastPanelH.current) >= 1
-    ) {
+    const shape = shapeKey(display);
+    const first = lastShape.current === undefined;
+    const shapeChanged = !first && shape !== lastShape.current;
+    lastShape.current = shape;
+    if (first) {
+      lastPanelH.current = panel.offsetHeight;
+      lastClipH.current = clip.offsetHeight;
+      return;
+    }
+    if (!shapeChanged) {
+      if (!anim.current) {
+        lastPanelH.current = panel.offsetHeight;
+        lastClipH.current = clip.offsetHeight;
+      }
+      return;
+    }
+    const running = anim.current;
+    const startPanelH = running
+      ? panel.getBoundingClientRect().height
+      : lastPanelH.current;
+    const startClipH = running
+      ? clip.getBoundingClientRect().height
+      : lastClipH.current;
+    if (running) {
+      animToken.current++;
+      anim.current = null;
+      running.panel.cancel();
+      running.clip.cancel();
+      clip.style.overflow = "";
+    }
+    // Natural target, with any previous animation cancelled.
+    const targetPanelH = panel.offsetHeight;
+    const targetClipH = clip.offsetHeight;
+    const naturalChanged = Math.abs(targetPanelH - lastPanelH.current) >= 0.5;
+    const visualChanged = Math.abs(targetPanelH - startPanelH) >= 1;
+    let started = false;
+    if (naturalChanged && visualChanged && startPanelH > 0) {
       const reduced =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -145,25 +207,28 @@ export function SummaryPanel({
         typeof clip.animate === "function"
       ) {
         const token = ++animToken.current;
-        anim.current?.cancel();
         clip.style.overflow = "hidden";
         const options: KeyframeAnimationOptions = {
           duration: 160,
           easing: "ease-out",
         };
         const panelAnim = panel.animate(
-          [{ height: `${lastPanelH.current}px` }, { height: `${panelH}px` }],
+          [{ height: `${startPanelH}px` }, { height: `${targetPanelH}px` }],
           options,
         );
         const clipAnim = clip.animate(
-          [{ height: `${lastClipH.current}px` }, { height: `${clipH}px` }],
+          [{ height: `${startClipH}px` }, { height: `${targetClipH}px` }],
           options,
         );
-        anim.current = panelAnim;
+        anim.current = { panel: panelAnim, clip: clipAnim };
+        started = true;
         const done = () => {
           if (animToken.current !== token) return;
           anim.current = null;
           clip.style.overflow = "";
+          lastPanelH.current = targetPanelH;
+          lastClipH.current = targetClipH;
+          finishPendingReveal();
         };
         panelAnim.onfinish = done;
         panelAnim.oncancel = done;
@@ -171,54 +236,71 @@ export function SummaryPanel({
         clipAnim.oncancel = done;
       }
     }
-    if (lastDisplay.current === undefined || changed || !anim.current) {
-      lastPanelH.current = panelH;
-      lastClipH.current = clipH;
-    }
-    lastDisplay.current = display;
+    lastPanelH.current = targetPanelH;
+    lastClipH.current = targetClipH;
+    if (!started) finishPendingReveal();
   });
 
-  // The caret follows the open card, on selection and on any resize.
+  // The caret follows the selected card at once, and the natural heights stay
+  // current when a child ("Read in depth", transcript, resize) changes them
+  // without SummaryPanel rendering.
   useLayoutEffect(() => {
     placeNotch(panelRef.current);
   });
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
-    const place = () => placeNotch(panelRef.current);
-    place();
-    window.addEventListener("resize", place);
+    const sync = () => {
+      placeNotch(panelRef.current);
+      const el = panelRef.current;
+      const clip = clipRef.current;
+      if (el && clip && !anim.current) {
+        lastPanelH.current = el.offsetHeight;
+        lastClipH.current = clip.offsetHeight;
+      }
+    };
+    sync();
+    window.addEventListener("resize", sync);
     if (typeof ResizeObserver === "undefined") {
-      return () => window.removeEventListener("resize", place);
+      return () => window.removeEventListener("resize", sync);
     }
-    const observer = new ResizeObserver(place);
+    const observer = new ResizeObserver(sync);
     observer.observe(panel);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", sync);
     };
   }, [item.video_id]);
 
   // Opened under the last row on screen, the text would be out of sight: once
   // on picking the card, and once more when that selection's text is in and
-  // the reader has not scrolled since. Never after that. A summary arriving
-  // later must not move the page under a pointer aimed at another card's
-  // button.
-  const lastSelected = useRef<string | null>(null);
-  const openedAt = useRef(0);
-  const extraReveal = useRef(false);
-  useEffect(() => {
+  // the reader has not scrolled since. With a running height animation that
+  // second reveal happens at the animation's end, from the final height.
+  // Never after that: a summary arriving later must not move the page under a
+  // pointer aimed at another card's button.
+  useLayoutEffect(() => {
     const id = item.video_id;
-    if (lastSelected.current !== id) {
-      lastSelected.current = id;
+    if (newSelection.current) {
+      newSelection.current = false;
+      extraReveal.current = settled;
+      if (anim.current) {
+        openedAt.current = window.scrollY;
+        deferredFor.current = id;
+        return;
+      }
       reveal(panelRef.current);
       openedAt.current = window.scrollY;
-      extraReveal.current = settled;
       return;
     }
     if (settled && !extraReveal.current) {
       extraReveal.current = true;
-      if (window.scrollY === openedAt.current) reveal(panelRef.current);
+      if (window.scrollY === openedAt.current) {
+        if (anim.current) {
+          deferredFor.current = id;
+        } else {
+          reveal(panelRef.current);
+        }
+      }
     }
   }, [item.video_id, settled]);
 

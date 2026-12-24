@@ -1272,7 +1272,6 @@ body:has(.nowdock) {
   border-left: 1px solid var(--color-border);
   border-top: 1px solid var(--color-border);
   border-top-left-radius: 3px;
-  transition: left 160ms ease-out;
 }
 /* Height animates on the clip, so the caret above the border is never clipped. */
 .ibpanel .clip {
@@ -1285,7 +1284,6 @@ body:has(.nowdock) {
   transition: opacity 80ms linear;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ibpanel .notch,
   .ibpanel.is-stale .panel-body {
     transition: none;
   }
