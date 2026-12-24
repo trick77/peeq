@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -495,9 +496,8 @@ func run() error {
 	handler := httpapi.New(deps)
 
 	srv := newServer(cfg.Addr, handler, sseHub)
-	slog.Info("started", "addr", srv.Addr)
-	err = httpx.Serve(ctx, srv, 10*time.Second)
-	// Serve can return either because ctx was cancelled (signal) or because
+	err = serve(ctx, srv)
+	// serve can return either because ctx was cancelled (signal) or because
 	// the listener itself failed to start/serve, in which case ctx is still
 	// live. Stop it explicitly (idempotent; the deferred stop() above is a
 	// no-op on top of this) so the worker's ctx.Done() check unblocks and
@@ -732,6 +732,14 @@ func newServer(addr string, h http.Handler, hub *sse.Hub[httpapi.Event]) *http.S
 	srv := httpx.NewServer(addr, h)
 	srv.RegisterOnShutdown(hub.Close)
 	return srv
+}
+
+// serve runs srv until ctx ends. "started" is logged once the port is bound, so
+// a taken port never claims it.
+func serve(ctx context.Context, srv *http.Server) error {
+	return httpx.ServeReady(ctx, srv, 10*time.Second, func(net.Addr) {
+		slog.Info("started", "addr", srv.Addr)
+	})
 }
 
 // newAuth builds sign-in for cfg.AuthMode: the OIDC flow (discovery is a
