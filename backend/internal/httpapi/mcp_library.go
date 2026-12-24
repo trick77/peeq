@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/subtitles"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // mcpLibrary is the MCP server's view of the library. It runs the same lanes,
@@ -37,7 +38,7 @@ func (l mcpLibrary) Channels(ctx context.Context) ([]mcpserver.Channel, error) {
 	}
 	// Labels are an extra on the list, not the list: a failed read drops them.
 	if labelsErr != nil {
-		slog.WarnContext(ctx, "mcp: channel subcategories unavailable", "err", labelsErr)
+		slog.WarnContext(ctx, "channel subcategories unavailable", "area", "mcp", logging.Err(labelsErr))
 	}
 	return chans, nil
 }
@@ -370,7 +371,7 @@ func (l mcpLibrary) Search(ctx context.Context, q mcpserver.SearchQuery) (mcpser
 	groups := groupHits(hits, byID, q.Videos, 0, perVideo)
 	subs, err := s.videos.SubcategoriesMany(ctx, idsOf(groups, func(g *searchResult) string { return g.Video.ID }))
 	if err != nil {
-		slog.WarnContext(ctx, "mcp: video subcategories unavailable", "err", err)
+		slog.WarnContext(ctx, "video subcategories unavailable", "area", "mcp", logging.Err(err))
 	}
 	for _, g := range groups {
 		vh := mcpserver.VideoHits{Video: toMCPVideo(byID[g.Video.ID])}
@@ -414,7 +415,7 @@ func (l mcpLibrary) Video(ctx context.Context, id string) (*mcpserver.Video, err
 	}
 	out := toMCPVideo(v)
 	if out.Subcategories, err = l.s.videos.SubcategoriesCtx(ctx, id); err != nil {
-		slog.WarnContext(ctx, "mcp: video subcategories unavailable", "video_id", id, "err", err)
+		slog.WarnContext(ctx, "video subcategories unavailable", "area", "mcp", "video_id", id, logging.Err(err))
 	}
 	var chapters []struct {
 		TS    int    `json:"ts"`
@@ -502,7 +503,7 @@ func (l mcpLibrary) Transcript(ctx context.Context, id string) (*mcpserver.Trans
 	if err != nil {
 		// Stored bytes that never parse: a retry cannot help, so it is no
 		// transcript, not a failed read.
-		slog.WarnContext(ctx, "mcp: transcript unparseable", "video_id", id, "err", err)
+		slog.WarnContext(ctx, "transcript unparseable", "area", "mcp", "video_id", id, logging.Err(err))
 		return out, nil
 	}
 	out.Cues = parsed.Cues

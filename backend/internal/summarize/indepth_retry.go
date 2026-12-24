@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/peeq/internal/logx"
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // inDepthBackoff is the wait after each failed attempt; the last step repeats.
@@ -34,7 +35,7 @@ func (w *Worker) deferInDepth(id string, attempts int, err error) {
 	attempts++
 	wait := inDepthWait(attempts)
 	if derr := w.d.Videos.DeferInDepthRetry(id, logx.RedactErr(err).Error(), attempts, w.d.Now().Add(wait)); derr != nil {
-		w.d.Logger.Error("summarize worker: queue in-depth retry failed", "video_id", id, "err", derr)
+		w.d.Logger.Error("queue in-depth retry failed", "video_id", id, logging.Err(derr))
 		w.inDepthPausedUntil = w.d.Now().Add(wait)
 	}
 }
@@ -45,7 +46,7 @@ func (w *Worker) deferInDepth(id string, attempts int, err error) {
 func (w *Worker) deferInDepthFromJob(id string, err error) {
 	attempts, aerr := w.d.Videos.InDepthRetryAttempts(id)
 	if aerr != nil {
-		w.d.Logger.Warn("summarize worker: read in-depth retry attempts failed", "video_id", id, "err", aerr)
+		w.d.Logger.Warn("read in-depth retry attempts failed", "video_id", id, logging.Err(aerr))
 	}
 	w.deferInDepth(id, attempts, err)
 }
@@ -69,13 +70,13 @@ func (w *Worker) inDepthOne(ctx context.Context) (did bool, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			w.d.Logger.Error("summarize worker: in-depth retry recovered", "video_id", id, "panic", r)
+			w.d.Logger.Error("in-depth retry recovered from panic", "video_id", id, "panic", r)
 			w.deferInDepth(id, attempts, fmt.Errorf("panic: %v", r))
 			did, err = true, nil
 		}
 	}()
 	drop := func(reason string, attrs ...any) (bool, error) {
-		w.d.Logger.Info("summarize worker: in-depth retry dropped", append([]any{"video_id", id, "reason", reason}, attrs...)...)
+		w.d.Logger.Info("in-depth retry dropped", append([]any{"video_id", id, "reason", reason}, attrs...)...)
 		return false, w.d.Videos.ClearInDepthRetry(id)
 	}
 	video, err := w.d.Videos.Get(id)
@@ -128,7 +129,7 @@ func (w *Worker) inDepthOne(ctx context.Context) (did bool, err error) {
 	}
 	prep, err := w.prepareTranscript(video, transcript.VTT)
 	if err != nil {
-		return drop("unparsable transcript", "err", err)
+		return drop("unparsable transcript", logging.Err(err))
 	}
 	if prep.empty != "" {
 		return drop(prep.empty)
@@ -141,20 +142,20 @@ func (w *Worker) inDepthOne(ctx context.Context) (did bool, err error) {
 		Step: "indepth-retry",
 	}), totals)
 	started := time.Now()
-	fail := func(stage string, err error) (bool, error) {
+	fail := func(step string, err error) (bool, error) {
 		// A shutdown is not a failure: the row stays as it was, due again at
 		// the next boot. Returned like the job path's interrupted: Run does
 		// not log an error once ctx is done.
 		if cerr := ctx.Err(); cerr != nil {
-			w.d.Logger.Debug("summarize worker: in-depth retry interrupted", append(ident, "stage", stage, "err", err)...)
+			w.d.Logger.Debug("in-depth retry interrupted", append(ident, "step", step, logging.Err(err))...)
 			return true, cerr
 		}
 		level := slog.LevelWarn
 		if attempts+1 >= inDepthLoudAfter {
 			level = slog.LevelError
 		}
-		w.d.Logger.Log(ctx, level, "summarize worker: in-depth retry failed",
-			append(ident, "stage", stage, "attempts", attempts+1, "duration_ms", time.Since(started).Milliseconds(), "err", err)...)
+		w.d.Logger.Log(ctx, level, "in-depth retry failed",
+			append(ident, "step", step, "attempts", attempts+1, "duration", time.Since(started), logging.Err(err))...)
 		w.deferInDepth(id, attempts, err)
 		return true, nil
 	}
@@ -206,7 +207,7 @@ func (w *Worker) inDepthOne(ctx context.Context) (did bool, err error) {
 		// just wrote this one back.
 		if inbox && !w.channelKeepsReads(id) {
 			if err := w.d.Videos.DropIndex(id); err != nil {
-				w.d.Logger.Warn("summarize worker: drop index after switch-off failed", "video_id", id, "err", err)
+				w.d.Logger.Warn("drop index after switch-off failed", "video_id", id, logging.Err(err))
 			}
 		}
 	}
@@ -214,8 +215,8 @@ func (w *Worker) inDepthOne(ctx context.Context) (did bool, err error) {
 		return wrote || need, err
 	}
 	attrs := append(ident, "attempts", attempts, "written", wrote, "indexed", need,
-		"words", len(strings.Fields(text)), "duration_ms", time.Since(started).Milliseconds())
-	w.d.Logger.Info("summarize worker: in-depth retry done", append(attrs, totals.Snapshot().LogAttrs()...)...)
+		"words", len(strings.Fields(text)), "duration", time.Since(started))
+	w.d.Logger.Info("in-depth retry done", append(attrs, totals.Snapshot().LogAttrs()...)...)
 	return wrote || need, nil
 }
 

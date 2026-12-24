@@ -55,12 +55,12 @@ func (w *Worker) prepareTranscript(video *videos.Video, vtt string) (preparedTra
 		// here too: leaving them in place would let the same bad data strip
 		// every chapter and key point in the job's backstop, which is the
 		// failure the fallback exists to prevent.
-		w.d.Logger.Warn("summarize worker: sponsor segments cover the whole transcript, filter skipped",
+		w.d.Logger.Warn("sponsor segments cover the whole transcript, filter skipped",
 			"video_id", video.ID, "spans", len(spans))
 		spans = nil
 	}
 	if n := len(parsed.Cues) - len(forSummary.Cues); n > 0 {
-		w.d.Logger.Debug("summarize worker: sponsor segments withheld from summarizer",
+		w.d.Logger.Debug("sponsor segments withheld from summarizer",
 			"video_id", video.ID, "cues_dropped", n, "spans", len(spans))
 	}
 	return preparedTranscript{parsed: parsed, forSummary: forSummary, spans: spans}, nil

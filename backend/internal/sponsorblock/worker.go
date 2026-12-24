@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -81,6 +82,7 @@ func NewWorker(d Deps) *Worker {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "sponsorblock")
 	return &Worker{d: d}
 }
 
@@ -104,7 +106,7 @@ func (w *Worker) Run(ctx context.Context) {
 func (w *Worker) pass(ctx context.Context) bool {
 	candidates, err := w.d.Videos.ClaimSponsorblockStale(w.d.BatchSize)
 	if err != nil {
-		w.d.Logger.Error("sponsorblock: claim failed", "err", err)
+		w.d.Logger.Error("claim failed", logging.Err(err))
 		return true
 	}
 	for i, c := range candidates {
@@ -130,7 +132,7 @@ func (w *Worker) pass(ctx context.Context) bool {
 func (w *Worker) refresh(ctx context.Context, c videos.SponsorblockCandidate) {
 	defer func() {
 		if r := recover(); r != nil {
-			w.d.Logger.Error("sponsorblock: recovered from panic", "video_id", c.ID, "panic", r)
+			w.d.Logger.Error("recovered from panic", "video_id", c.ID, "panic", r)
 		}
 	}()
 
@@ -139,7 +141,7 @@ func (w *Worker) refresh(ctx context.Context, c videos.SponsorblockCandidate) {
 
 	segs, err := w.d.Fetcher.Segments(lctx, c.ID, float64(c.DurationSeconds))
 	if err != nil {
-		w.d.Logger.Warn("sponsorblock lookup failed", "video_id", c.ID, "err", err)
+		w.d.Logger.Warn("sponsorblock lookup failed", "video_id", c.ID, logging.Err(err))
 		return
 	}
 
@@ -148,11 +150,11 @@ func (w *Worker) refresh(ctx context.Context, c videos.SponsorblockCandidate) {
 	// claim query from returning the same video every minute forever.
 	encoded, err := json.Marshal(nonNil(segs))
 	if err != nil {
-		w.d.Logger.Error("sponsorblock: encode segments failed", "video_id", c.ID, "err", err)
+		w.d.Logger.Error("encode segments failed", "video_id", c.ID, logging.Err(err))
 		return
 	}
 	if err := w.d.Videos.SetSponsorblockSegments(c.ID, string(encoded)); err != nil {
-		w.d.Logger.Error("sponsorblock: store segments failed", "video_id", c.ID, "err", err)
+		w.d.Logger.Error("store segments failed", "video_id", c.ID, logging.Err(err))
 		return
 	}
 	if len(segs) > 0 {

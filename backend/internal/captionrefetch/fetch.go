@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // fetch runs one caption call for videoID and, on a track, stores it and
@@ -24,15 +25,15 @@ func (s *Service) fetch(ctx context.Context, videoID, rawURL string) {
 		switch {
 		case ctx.Err() != nil:
 			// Shutdown, not this video failing. The user clicks again.
-			s.d.Logger.Debug("caption refetch: stopped by shutdown", "video_id", videoID, "err", err)
+			s.d.Logger.Debug("stopped by shutdown", "video_id", videoID, logging.Err(err))
 		case refused(err):
-			s.d.Logger.Info("caption refetch: refused", "video_id", videoID, "err", err)
+			s.d.Logger.Info("refused", "video_id", videoID, logging.Err(err))
 			s.recordRefused(videoID, err)
 		case errors.As(err, &retryable):
-			s.d.Logger.Info("caption refetch: rate limited", "video_id", videoID, "err", err)
+			s.d.Logger.Info("rate limited", "video_id", videoID, logging.Err(err))
 			s.recordRateLimited(videoID)
 		default:
-			s.d.Logger.Warn("caption refetch: fetch failed", "video_id", videoID, "err", err)
+			s.d.Logger.Warn("fetch failed", "video_id", videoID, logging.Err(err))
 			s.recordFailed(videoID, err)
 		}
 		return
@@ -40,7 +41,7 @@ func (s *Service) fetch(ctx context.Context, videoID, rawURL string) {
 	if relPath == "" {
 		// The empty .summaries/<id> the call made stays: the Inbox caption
 		// worker shares it (ytdlp.Runner.Subtitles).
-		s.d.Logger.Info("caption refetch: no captions", "video_id", videoID)
+		s.d.Logger.Info("no captions", "video_id", videoID)
 		s.recordNoCaptions(videoID)
 		return
 	}
@@ -50,7 +51,7 @@ func (s *Service) fetch(ctx context.Context, videoID, rawURL string) {
 
 	vtt, err := s.readCaption(relPath)
 	if err != nil {
-		s.d.Logger.Error("caption refetch: read caption failed", "video_id", videoID, "err", err)
+		s.d.Logger.Error("read caption failed", "video_id", videoID, logging.Err(err))
 		s.recordFailed(videoID, err)
 		return
 	}
@@ -58,14 +59,14 @@ func (s *Service) fetch(ctx context.Context, videoID, rawURL string) {
 	case errors.Is(err, videos.ErrCaptionsSuperseded), errors.Is(err, videos.ErrNotFound):
 		// The call waited in the YouTube queue: a download or an analysis was
 		// queued meanwhile, or the video was deleted. Nothing was written.
-		s.d.Logger.Debug("caption refetch: video changed during the fetch; dropping the caption", "video_id", videoID, "err", err)
+		s.d.Logger.Debug("video changed during the fetch; dropping the caption", "video_id", videoID, logging.Err(err))
 		return
 	case err != nil:
-		s.d.Logger.Error("caption refetch: save captions failed", "video_id", videoID, "err", err)
+		s.d.Logger.Error("save captions failed", "video_id", videoID, logging.Err(err))
 		s.recordFailed(videoID, err)
 		return
 	}
-	s.d.Logger.Info("caption refetch: queued for summary", "video_id", videoID, "lang", lang)
+	s.d.Logger.Info("queued for summary", "video_id", videoID, "lang", lang)
 	s.recordFetched(videoID, lang)
 }
 

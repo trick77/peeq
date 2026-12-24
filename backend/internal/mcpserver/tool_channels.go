@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
 	mcp "github.com/trick77/toolkit/mcpserver"
 )
 
@@ -21,13 +22,13 @@ func runListYouTubeChannels(ctx context.Context, h *handler, raw json.RawMessage
 	}
 	chans, err := h.lib.Channels(ctx)
 	if err != nil {
-		slog.Warn("mcp: list channels failed", "err", err)
+		slog.Warn("list channels failed", "area", "mcp", logging.Err(err))
 		return mcp.ErrorResult("reading the channel list failed; try again")
 	}
 	var b strings.Builder
 	// The totals are an extra on the list, not the list: a failed read drops them.
 	if t, err := h.lib.Totals(ctx); err != nil {
-		slog.WarnContext(ctx, "mcp: library totals unavailable", "err", err)
+		slog.WarnContext(ctx, "library totals unavailable", "area", "mcp", logging.Err(err))
 	} else {
 		b.WriteString(totalsLine(t, chans) + "\n")
 	}
@@ -38,7 +39,7 @@ func runListYouTubeChannels(ctx context.Context, h *handler, raw json.RawMessage
 	// searchable": their absence is said once, up front.
 	searchable, err := h.lib.SearchableCounts(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "mcp: channel searchable counts unavailable", "err", err)
+		slog.WarnContext(ctx, "channel searchable counts unavailable", "area", "mcp", logging.Err(err))
 	}
 	fmt.Fprintf(&b, "%d channels. Every downloaded or summarized video stays searchable, after its file is deleted too unless its channel is set to forget deleted videos; "+
 		"\"caption-only reads kept\" means videos peeq only read (never downloaded) stay searchable too.\n", len(chans))

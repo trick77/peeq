@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Category and subcategories run on every read, an inbox read included, or
@@ -39,13 +40,13 @@ func (w *Worker) classifyStep(video *videos.Video, run *analysisRun, summary str
 	cctx, done := run.step("classify")
 	raw, err := w.d.Summarizer.Classify(cctx, video.Title, summary, videos.ClassifiableCategories())
 	if err != nil {
-		w.d.Logger.Warn("summarize worker: classify failed", append(run.ident(), "duration_ms", run.stepElapsedMs(), "err", err)...)
+		w.d.Logger.Warn("classify failed", append(run.ident(), "duration", run.stepElapsed(), logging.Err(err))...)
 		return ""
 	}
 	category := videos.NormalizeCategory(raw)
 	applied, err := w.d.Videos.SetCategoryIfUnset(video.ID, category)
 	if err != nil {
-		w.d.Logger.Error("summarize worker: set category failed", append(run.ident(), "err", err)...)
+		w.d.Logger.Error("set category failed", append(run.ident(), logging.Err(err))...)
 		return ""
 	}
 	// applied=false means the user picked a category by hand while this call
@@ -78,7 +79,7 @@ func (w *Worker) labelStep(ctx context.Context, video *videos.Video, run *analys
 		}
 		answered, err := w.d.Videos.SubcategoriesAnswered(ctx, v.ID)
 		if err != nil {
-			w.d.Logger.Warn("summarize worker: read subcategory state failed", append(run.ident(), "err", err)...)
+			w.d.Logger.Warn("read subcategory state failed", append(run.ident(), logging.Err(err))...)
 			return
 		}
 		if answered {
@@ -89,7 +90,7 @@ func (w *Worker) labelStep(ctx context.Context, video *videos.Video, run *analys
 	sctx, done := run.step("subcategories")
 	subs, applied, err := w.labelVideo(sctx, &v)
 	if err != nil {
-		w.logLabelFailure(err, append(run.ident(), "duration_ms", run.stepElapsedMs()))
+		w.logLabelFailure(err, append(run.ident(), "duration", run.stepElapsed()))
 		return
 	}
 	done("subcategories", strings.Join(subs, ","), "applied", applied)
@@ -117,10 +118,10 @@ func (w *Worker) labelVideo(ctx context.Context, v *videos.Video) (subs []string
 
 // logLabelFailure logs a labelVideo error at the level its source deserves.
 func (w *Worker) logLabelFailure(err error, attrs []any) {
-	attrs = append(attrs, "err", err)
+	attrs = append(attrs, logging.Err(err))
 	if errors.Is(err, errLabelStore) {
-		w.d.Logger.Error("summarize worker: set subcategories failed", attrs...)
+		w.d.Logger.Error("set subcategories failed", attrs...)
 		return
 	}
-	w.d.Logger.Warn("summarize worker: subcategories failed", attrs...)
+	w.d.Logger.Warn("subcategories failed", attrs...)
 }

@@ -15,7 +15,7 @@ const DefaultHeartbeat = 15 * time.Second
 // StartHeartbeat logs msg every interval until the returned stop func is
 // called, so a request that takes minutes is visibly alive rather than
 // indistinguishable from a hung worker. Each line repeats attrs and adds
-// elapsed_s. A non-positive interval disables it and yields a no-op stop.
+// elapsed. A non-positive interval disables it and yields a no-op stop.
 //
 // stop BLOCKS until the heartbeat goroutine has finished, including any log
 // line already being written when it was called. Signalling alone would not
@@ -56,7 +56,7 @@ func StartHeartbeat(ctx context.Context, log *slog.Logger, interval time.Duratio
 // progress is called ON THE HEARTBEAT GOROUTINE while the request goroutine is
 // still writing those counters, so whatever it reads must be safe to read
 // concurrently (the chat client uses atomics). It may be nil, which is exactly
-// StartHeartbeat. Its attrs come after the static ones and before elapsed_s.
+// StartHeartbeat. Its attrs come after the static ones and before elapsed.
 func StartHeartbeatFunc(ctx context.Context, log *slog.Logger, interval time.Duration, msg string, progress func() []any, attrs ...any) (stop func()) {
 	if interval <= 0 {
 		return func() {}
@@ -88,7 +88,7 @@ func StartHeartbeatFunc(ctx context.Context, log *slog.Logger, interval time.Dur
 				line := make([]any, 0, len(attrs)+len(extra)+2)
 				line = append(line, attrs...)
 				line = append(line, extra...)
-				line = append(line, "elapsed_s", int64(time.Since(started).Seconds()))
+				line = append(line, "elapsed", time.Since(started))
 				log.Info(msg, line...)
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/peeq/internal/settings"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // settleCanceled writes the canceled outcome for a job: it marks the job
@@ -23,11 +24,11 @@ import (
 // so the job/video end state can never diverge across those paths.
 func (w *Worker) settleCanceled(job *jobs.Job, video *videos.Video) {
 	if _, err := w.deps.Jobs.Cancel(job.ID); err != nil {
-		w.deps.Logger.Error("download worker: mark canceled failed", "job_id", job.ID, "err", err)
+		w.deps.Logger.Error("mark canceled failed", "job_id", job.ID, logging.Err(err))
 	}
 	if video != nil {
 		if err := w.deps.Videos.SetStatus(video.ID, videos.StatusNew, ""); err != nil {
-			w.deps.Logger.Error("download worker: reset video status failed", "video_id", video.ID, "err", err)
+			w.deps.Logger.Error("reset video status failed", "video_id", video.ID, logging.Err(err))
 		}
 	}
 }
@@ -106,7 +107,7 @@ func (w *Worker) cooldownRemaining() time.Duration {
 func (w *Worker) pause(job *jobs.Job, cookieStatus, msg string) {
 	if cookieStatus != "" {
 		if err := w.deps.Settings.SetCookie(context.Background(), "", cookieStatus); err != nil {
-			w.deps.Logger.Error("download worker: set cookie status failed", "status", cookieStatus, "err", err)
+			w.deps.Logger.Error("set cookie status failed", "cookie_status", cookieStatus, logging.Err(err))
 		}
 	}
 	// Finding 5 (lost-wakeup ordering): set the paused flag BEFORE the requeue
@@ -121,9 +122,9 @@ func (w *Worker) pause(job *jobs.Job, cookieStatus, msg string) {
 		// Canceled out from under us: nothing to requeue, but the pause (a
 		// cookie-state signal, not about this job) still stands.
 	case err != nil:
-		w.deps.Logger.Error("download worker: requeue on pause failed", "job_id", job.ID, "err", err)
+		w.deps.Logger.Error("requeue on pause failed", "job_id", job.ID, logging.Err(err))
 	}
-	w.deps.Logger.Warn("download worker: paused", "reason", msg)
+	w.deps.Logger.Warn("paused", "reason", msg)
 }
 
 // requeuePaused requeues a job that hit the youtube_paused kill-switch: same
@@ -133,7 +134,7 @@ func (w *Worker) requeuePaused(job *jobs.Job) {
 	switch err := w.deps.Jobs.Bump(job.ID, job.Attempts, "youtube paused"); {
 	case errors.Is(err, jobs.ErrNotRunning):
 	case err != nil:
-		w.deps.Logger.Error("download worker: requeue on youtube-pause failed", "job_id", job.ID, "err", err)
+		w.deps.Logger.Error("requeue on youtube-pause failed", "job_id", job.ID, logging.Err(err))
 	}
 }
 
@@ -169,7 +170,7 @@ func (w *Worker) retry(job *jobs.Job, video *videos.Video, msg string, hostSide 
 		w.settleCanceled(job, video)
 		return
 	case err != nil:
-		w.deps.Logger.Error("download worker: bump failed", "job_id", job.ID, "err", err)
+		w.deps.Logger.Error("bump failed", "job_id", job.ID, logging.Err(err))
 	}
 	if hostSide {
 		w.coolDown(backoff)
@@ -197,7 +198,7 @@ func (w *Worker) succeed(ctx context.Context, job *jobs.Job, video *videos.Video
 		w.settleCanceled(job, video)
 		return
 	case err != nil:
-		w.deps.Logger.Error("download worker: persist download failed", "job_id", job.ID, "video_id", video.ID, "err", err)
+		w.deps.Logger.Error("persist download failed", "job_id", job.ID, "video_id", video.ID, logging.Err(err))
 		media.RemoveVideoFiles(w.deps.MediaDir, res.MediaPath)
 		w.retry(job, video, err.Error(), false)
 		return
@@ -245,7 +246,7 @@ func (w *Worker) succeed(ctx context.Context, job *jobs.Job, video *videos.Video
 	// when SetDownloaded above succeeded.
 	if w.deps.SummaryJobs != nil {
 		if _, err := w.deps.SummaryJobs.Enqueue(video.ID); err != nil {
-			w.deps.Logger.Error("download worker: enqueue summary job failed", "video_id", video.ID, "err", err)
+			w.deps.Logger.Error("enqueue summary job failed", "video_id", video.ID, logging.Err(err))
 		}
 	}
 	if w.deps.FailMonitor != nil {
@@ -304,7 +305,7 @@ func (w *Worker) fail(job *jobs.Job, video *videos.Video, attempts int, msg stri
 	// fails, so the container log was silent about the failure itself and the
 	// job row was the only trace. One line per terminal failure is cheap and
 	// makes the log the first place to look, matching what pause() already does.
-	w.deps.Logger.Warn("download worker: download failed",
+	w.deps.Logger.Warn("download failed",
 		"video_id", videoID(video), "job_id", job.ID, "attempts", attempts,
 		"gate", gateReason, "err", msg)
 	switch err := w.deps.Jobs.Fail(job.ID, attempts, msg); {
@@ -312,14 +313,14 @@ func (w *Worker) fail(job *jobs.Job, video *videos.Video, attempts int, msg stri
 		w.settleCanceled(job, video)
 		return
 	case err != nil:
-		w.deps.Logger.Error("download worker: finish failed", "job_id", job.ID, "err", err)
+		w.deps.Logger.Error("finish failed", "job_id", job.ID, logging.Err(err))
 	}
 	if gateReason != "" && w.park(video, gateReason) {
 		return
 	}
 	if video != nil {
 		if err := w.deps.Videos.SetStatus(video.ID, videos.StatusError, msg); err != nil {
-			w.deps.Logger.Error("download worker: set error status failed", "video_id", video.ID, "err", err)
+			w.deps.Logger.Error("set error status failed", "video_id", video.ID, logging.Err(err))
 		}
 		// A preflight-failed video has no title yet, so fall back to its id
 		// rather than emitting a blank, unidentifiable Activity row.
@@ -386,14 +387,14 @@ func (w *Worker) park(video *videos.Video, reason string) bool {
 	}
 	row, err := w.deps.Ledger.Get(video.ID)
 	if err != nil {
-		w.deps.Logger.Error("download worker: ledger lookup failed", "video_id", video.ID, "err", err)
+		w.deps.Logger.Error("ledger lookup failed", "video_id", video.ID, logging.Err(err))
 		return false
 	}
 	if row == nil {
 		return false
 	}
 	if err := w.deps.Ledger.SetUnavailable(video.ID, reason); err != nil {
-		w.deps.Logger.Error("download worker: park unavailable failed", "video_id", video.ID, "err", err)
+		w.deps.Logger.Error("park unavailable failed", "video_id", video.ID, logging.Err(err))
 		return false
 	}
 	// Best title wins, then the id. The ledger's title is preferred over the
@@ -410,7 +411,7 @@ func (w *Worker) park(video *videos.Video, reason string) bool {
 	// recorded as unavailable, and a stale 'error' row in the Library is a
 	// cosmetic problem next to losing the ledger memory. Log and move on.
 	if err := w.deps.Videos.Discard(video.ID); err != nil {
-		w.deps.Logger.Error("download worker: discard video failed", "video_id", video.ID, "err", err)
+		w.deps.Logger.Error("discard video failed", "video_id", video.ID, logging.Err(err))
 	}
 	return true
 }

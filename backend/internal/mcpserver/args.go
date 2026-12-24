@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	mcp "github.com/trick77/toolkit/mcpserver"
 )
 
@@ -40,7 +41,7 @@ func (h *handler) resolveChannelArgs(ctx context.Context, names []string, tool, 
 		err = fmt.Errorf("%d scopes for %d names", len(scopes), len(unique))
 	}
 	if err != nil {
-		slog.Warn("mcp: channel resolve failed", "err", err)
+		slog.Warn("channel resolve failed", "area", "mcp", logging.Err(err))
 		r := mcp.ErrorResult(tool + " failed: the channel list could not be read")
 		return ChannelScope{}, &r
 	}

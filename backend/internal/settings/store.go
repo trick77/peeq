@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/cookie"
 	"github.com/trick77/peeq/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // DBTX is the subset of *sql.DB used by the settings store.
@@ -292,7 +293,7 @@ func (s *Store) YtdlpIPFamily(ctx context.Context) string {
 		// Logged: a call sent unpinned over a blocked family fails with a
 		// misleading "content isn't available", and this line is what ties
 		// that failure back to the read.
-		slog.Warn("ytdlp ip family unreadable; using automatic", "err", err)
+		slog.Warn("yt-dlp IP family unreadable; using automatic", logging.Err(err))
 		return ""
 	}
 	return family

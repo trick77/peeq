@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // buildAnswerContext turns ranked hits into the numbered citation table the UI
@@ -241,7 +242,7 @@ func newVideoLookup(store *videos.Store, hits []rag.Hit) *videoLookup {
 	}
 	ids := idsOf(hits, func(h rag.Hit) string { return h.VideoID })
 	if index, err := store.GetMany(ids); err != nil {
-		slog.Warn("answer: video preload failed", "count", len(ids), "err", err)
+		slog.Warn("video preload failed", "area", "answer", "count", len(ids), logging.Err(err))
 	} else {
 		for id, v := range index {
 			l.seen[id] = v
@@ -259,7 +260,7 @@ func (l *videoLookup) get(id string) *videos.Video {
 	}
 	v, err := l.store.Get(id)
 	if err != nil {
-		slog.Warn("answer: video lookup failed", "err", err, "video_id", id)
+		slog.Warn("video lookup failed", "area", "answer", "video_id", id, logging.Err(err))
 		return nil
 	}
 	l.seen[id] = v
@@ -430,7 +431,7 @@ func (s *server) inventoryCount(ctx context.Context, counting bool, topic string
 	}
 	c, err := s.rag.CountVideos(ctx, f)
 	if err != nil {
-		slog.Warn("answer: inventory count failed", "err", err)
+		slog.Warn("inventory count failed", "area", "answer", logging.Err(err))
 		return nil, true
 	}
 	return &c, true

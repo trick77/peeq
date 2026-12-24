@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // hintTTL is how long a built hint is reused. Short against the 15 min client
@@ -44,7 +45,7 @@ func (h *handler) topicHint(ctx context.Context) string {
 	if err != nil {
 		// The last hint, if any, and not cached: a client keeps what it gets
 		// for 15 minutes, and the next request tries again.
-		slog.Warn("mcp: channel list unavailable for the hint", "err", err)
+		slog.Warn("channel list unavailable for the hint", "area", "mcp", logging.Err(err))
 		return h.hint
 	}
 	h.hint, h.hintExpires = buildTopicHint(chans), time.Now().Add(hintTTL)

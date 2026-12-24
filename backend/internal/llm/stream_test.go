@@ -261,7 +261,7 @@ func TestComplete_warnsWhenTheAnswerEndedEarly(t *testing.T) {
 	if got != "cut off mid-" {
 		t.Fatalf("content = %q", got)
 	}
-	rec := find(buf.records(t), "llm: answer ended early")
+	rec := find(buf.records(t), "answer ended early")
 	if rec == nil || rec["finish_reason"] != "length" {
 		t.Fatalf("a cut-short answer was accepted silently: %v", rec)
 	}

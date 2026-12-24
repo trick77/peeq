@@ -1,5 +1,7 @@
 package summarize
 
+import "github.com/trick77/ship/kit/logging"
+
 // BACKFILL(in-depth): one-off fill of videos analysed before 0039. Remove
 // (this file, backfill_indepth_test.go, videos/store_indepth_backfill*.go and
 // the call in Worker.Run) once in_depth_retry has drained to 0.
@@ -10,10 +12,10 @@ package summarize
 func (w *Worker) backfillInDepth() {
 	n, err := w.d.Videos.QueueMissingInDepth()
 	if err != nil {
-		w.d.Logger.Error("summarize worker: in-depth backfill failed", "err", err)
+		w.d.Logger.Error("in-depth backfill failed", logging.Err(err))
 		return
 	}
 	if n > 0 {
-		w.d.Logger.Info("summarize worker: in-depth backfill queued", "count", n)
+		w.d.Logger.Info("in-depth backfill queued", "count", n)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/peeq/internal/subtitles"
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -82,6 +83,7 @@ func NewWorker(d WorkerDeps) *Worker {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
+	d.Logger = d.Logger.With("area", "summarize")
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -95,15 +97,15 @@ func NewWorker(d WorkerDeps) *Worker {
 // the next job.
 func (w *Worker) Run(ctx context.Context) {
 	if err := w.d.Jobs.ResetOrphans(); err != nil {
-		w.d.Logger.Error("summarize worker: reset orphans", "err", err)
+		w.d.Logger.Error("reset orphans failed", logging.Err(err))
 	}
 	// A video can be downloaded without a summary job when a process dies in
 	// the window between the two writes (see taimport.importOne). Nothing else
 	// ever revisits such a video, so sweep for them once at boot.
 	if n, err := w.d.Jobs.EnqueueMissing(); err != nil {
-		w.d.Logger.Error("summarize worker: backfill missing jobs", "err", err)
+		w.d.Logger.Error("backfill missing jobs failed", logging.Err(err))
 	} else if n > 0 {
-		w.d.Logger.Info("summarize worker: backfilled summary jobs", "count", n)
+		w.d.Logger.Info("backfilled summary jobs", "count", n)
 	}
 	w.backfillInDepth() // BACKFILL(in-depth): remove with backfill_indepth.go
 	for {
@@ -114,7 +116,7 @@ func (w *Worker) Run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			// A shutdown mid-analysis surfaces as an error too; it is logged at
 			// Debug where it happened, not as a failure here.
-			w.d.Logger.Error("summarize worker: process", "err", err)
+			w.d.Logger.Error("process failed", logging.Err(err))
 		}
 		// Idle: poll again shortly. Busy: pause VideoDelay so the LLM endpoint
 		// gets room to breathe between videos.
@@ -153,7 +155,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 	var run *analysisRun
 	defer func() {
 		if r := recover(); r != nil {
-			w.d.Logger.Error("summarize worker: recovered", "job_id", job.ID, "panic", r)
+			w.d.Logger.Error("recovered from panic", "job_id", job.ID, "panic", r)
 			run.finished("panic")
 			_, _ = w.d.Jobs.Fail(job.ID, job.Attempts, "panic")
 			_ = w.d.Videos.SetSummaryStatus(job.VideoID, videos.SummaryError, "internal error")
@@ -174,9 +176,9 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 		// Defensive: summary_jobs cascades on the video's delete, so a job
 		// without its row cannot happen through the store. Finish it rather
 		// than retry a read that can never succeed.
-		w.d.Logger.Warn("summarize worker: video missing", "job_id", job.ID, "video_id", job.VideoID)
+		w.d.Logger.Warn("video missing", "job_id", job.ID, "video_id", job.VideoID)
 		if ferr := w.d.Jobs.Finish(job.ID, summaryjobs.StateFailed, "video missing"); ferr != nil {
-			w.d.Logger.Error("summarize worker: finish missing video", "job_id", job.ID, "err", ferr)
+			w.d.Logger.Error("finish missing video failed", "job_id", job.ID, logging.Err(ferr))
 		}
 		return true, nil
 	}
@@ -310,7 +312,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 			// at the next boot (or the next off) takes the index.
 			if !w.channelKeepsReads(video.ID) {
 				if err := w.d.Videos.DropIndex(video.ID); err != nil {
-					w.d.Logger.Warn("summarize worker: drop index after switch-off failed", "video_id", video.ID, "err", err)
+					w.d.Logger.Warn("drop index after switch-off failed", "video_id", video.ID, logging.Err(err))
 				} else {
 					outcome = "done_inbox"
 				}
@@ -361,8 +363,8 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 		// key points is better than a failed job, but the drop must be visible
 		// and attributable — every chapter and key point is gone at once, and
 		// without this line it looks like a video the model found nothing in.
-		w.d.Logger.Warn("summarize worker: key points reply was not JSON; storing none",
-			append(run.ident(), "err", err)...)
+		w.d.Logger.Warn("key points reply was not JSON; storing none",
+			append(run.ident(), logging.Err(err))...)
 		chapters, keyPoints, err = nil, nil, nil
 	}
 	if err != nil {
@@ -383,10 +385,10 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 		// raised value has genuinely already been indexed from this summary.
 		if !video.Indexed() {
 			if eerr := w.embedAndStore(kctx, video, parsed, summary, ytChapters); eerr != nil {
-				w.d.Logger.Warn("summarize worker: fallback embedding failed",
-					append(run.ident(), "err", eerr)...)
+				w.d.Logger.Warn("fallback embedding failed",
+					append(run.ident(), logging.Err(eerr))...)
 			} else {
-				w.d.Logger.Info("summarize worker: indexed without chapters after key-points failure",
+				w.d.Logger.Info("indexed without chapters after key-points failure",
 					run.ident()...)
 			}
 		}
@@ -401,7 +403,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 	// chapter "Sponsor" is naming the same thing, and the reader is complaining
 	// about what the Player shows, not about which component wrote it.
 	if dc, dk := dropCovered(sponsorSpans, chapters, keyPoints); len(dc) != len(chapters) || len(dk) != len(keyPoints) {
-		w.d.Logger.Debug("summarize worker: dropped artifacts inside sponsor segments",
+		w.d.Logger.Debug("dropped artifacts inside sponsor segments",
 			"video_id", video.ID,
 			"chapters_dropped", len(chapters)-len(dc), "key_points_dropped", len(keyPoints)-len(dk))
 		chapters, keyPoints = dc, dk
@@ -509,12 +511,12 @@ func (w *Worker) discardStaleAnalysis(ctx context.Context, video *videos.Video) 
 	// with no chunks is a no-op, so running it unconditionally costs nothing.
 	if video.Summary != "" || video.Chapters != "" || video.KeyPoints != "" {
 		if err := w.d.Videos.ClearSummary(video.ID); err != nil {
-			w.d.Logger.Error("summarize worker: clear stale summary", "video_id", video.ID, "err", err)
+			w.d.Logger.Error("clear stale summary failed", "video_id", video.ID, logging.Err(err))
 		}
 	}
 	if w.d.Rag != nil {
 		if err := w.d.Rag.DeleteVideoChunks(ctx, video.ID); err != nil {
-			w.d.Logger.Error("summarize worker: clear stale chunks", "video_id", video.ID, "err", err)
+			w.d.Logger.Error("clear stale chunks failed", "video_id", video.ID, logging.Err(err))
 		}
 	}
 }
@@ -525,7 +527,7 @@ func (w *Worker) discardStaleAnalysis(ctx context.Context, video *videos.Video) 
 func (w *Worker) channelKeepsReads(videoID string) bool {
 	keep, err := w.d.Videos.ChannelKeepReads(videoID)
 	if err != nil {
-		w.d.Logger.Warn("summarize worker: read keep_reads failed", "video_id", videoID, "err", err)
+		w.d.Logger.Warn("read keep_reads failed", "video_id", videoID, logging.Err(err))
 		return false
 	}
 	return keep
@@ -550,7 +552,7 @@ func (w *Worker) embedAndStore(ctx context.Context, video *videos.Video, parsed 
 	videoID := video.ID
 	inDepth, err := w.d.Videos.InDepth(videoID)
 	if err != nil {
-		w.d.Logger.Warn("summarize worker: in-depth read failed, indexing without it", "video_id", videoID, "err", err)
+		w.d.Logger.Warn("in-depth read failed, indexing without it", "video_id", videoID, logging.Err(err))
 		inDepth = ""
 	}
 	rows := rag.BuildVideoChunks(parsed, summaryText, toRagChapters(chapters),
@@ -618,7 +620,7 @@ func toRagChapters(chapters []Chapter) []rag.Chapter {
 func (w *Worker) inDepthStep(video *videos.Video, run *analysisRun, cues []subtitles.Cue) {
 	have, err := w.d.Videos.InDepth(video.ID)
 	if err != nil {
-		w.d.Logger.Warn("summarize worker: read in-depth summary failed", append(run.ident(), "err", err)...)
+		w.d.Logger.Warn("read in-depth summary failed", append(run.ident(), logging.Err(err))...)
 		w.deferInDepthFromJob(video.ID, err)
 		return
 	}
@@ -638,7 +640,7 @@ func (w *Worker) inDepthStep(video *videos.Video, run *analysisRun, cues []subti
 		if ictx.Err() != nil {
 			return
 		}
-		w.d.Logger.Warn("summarize worker: in-depth failed", append(run.ident(), "duration_ms", run.stepElapsedMs(), "err", err)...)
+		w.d.Logger.Warn("in-depth failed", append(run.ident(), "duration", run.stepElapsed(), logging.Err(err))...)
 		w.deferInDepthFromJob(video.ID, err)
 		return
 	}

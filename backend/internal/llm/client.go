@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 	"github.com/trick77/toolkit/llmwire"
 )
@@ -157,6 +158,7 @@ func NewClient(cfg Config, hc *http.Client) (*Client, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	cfg.Logger = cfg.Logger.With("area", "llm")
 	if cfg.HeartbeatInterval == 0 {
 		cfg.HeartbeatInterval = DefaultHeartbeat
 	}
@@ -282,7 +284,7 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	if pacedFor >= pacedLogThreshold {
 		// Distinguish our own deliberate spacing from a slow endpoint: without
 		// this, RequestInterval looks like latency.
-		c.log.Debug("llm: paced", append(info.LogAttrs(), "waited_ms", pacedFor.Milliseconds())...)
+		c.log.Debug("paced", append(info.LogAttrs(), "waited", pacedFor)...)
 	}
 	wireReq := c.chatRequestFor(ctx, messages)
 
@@ -290,12 +292,12 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	// gzip transparently. Setting it by hand would hand us a compressed body to
 	// decode ourselves, mid-stream. llmwire leaves it alone for the same reason.
 	started := time.Now()
-	c.log.Debug("llm: request start", append(info.LogAttrs(),
+	c.log.Debug("request start", append(info.LogAttrs(),
 		"model", wireReq.Model, "messages", len(messages),
 		"reasoning", string(ReasoningFor(ctx)))...)
 
 	var counters streamCounters
-	stop := StartHeartbeatFunc(ctx, c.log, c.heartbeat, "llm: still waiting for response",
+	stop := StartHeartbeatFunc(ctx, c.log, c.heartbeat, "still waiting for response",
 		counters.attrs, info.LogAttrs()...)
 	defer stop()
 
@@ -306,10 +308,10 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	// below). That mismatch is what made a 5-minute stall read as a 6-second
 	// request; these attributes are the fix.
 	fail := func(err error) (string, error) {
-		c.log.Warn("llm: request failed", append(info.LogAttrs(),
-			"duration_ms", time.Since(started).Milliseconds(),
+		c.log.Warn("request failed", append(info.LogAttrs(),
+			"duration", time.Since(started),
 			"chunks", counters.events.Load(), "chars", counters.chars.Load(),
-			"err", err)...)
+			logging.Err(err))...)
 		return "", err
 	}
 
@@ -323,10 +325,10 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 		// DEBUG, not WARN. A warning here means llmwire coerced something or
 		// could not price the call, and the commonest by far is "this response
 		// carried no usage object" — which this package already reports once, as
-		// `llm: no usage reported`, and which happens on every failed call. At
+		// `no usage reported`, and which happens on every failed call. At
 		// WARN it would put a second line on every one of those and bury the
 		// failures that matter.
-		c.log.Debug("llm: wire warning", append(info.LogAttrs(),
+		c.log.Debug("wire warning", append(info.LogAttrs(),
 			"kind", string(w.Kind), "feature", w.Feature, "details", w.Details)...)
 	}
 	if err != nil {
@@ -341,7 +343,7 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	// silent: a half summary that nobody can explain later is worse than a
 	// warning nobody reads.
 	if res.wire.FinishReason != "" && res.wire.FinishReason != "stop" {
-		c.log.Warn("llm: answer ended early", append(info.LogAttrs(),
+		c.log.Warn("answer ended early", append(info.LogAttrs(),
 			"finish_reason", res.wire.FinishReason, "chars", res.chars)...)
 	}
 
@@ -355,12 +357,12 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	TotalsFrom(ctx).Add(usage)
 
 	if len(res.wire.Usage.Raw) > 0 {
-		c.log.Debug("llm: usage raw", append(info.LogAttrs(), "usage", llmwire.Truncate(string(res.wire.Usage.Raw), maxRawUsage))...)
+		c.log.Debug("usage raw", append(info.LogAttrs(), "usage", llmwire.Truncate(string(res.wire.Usage.Raw), maxRawUsage))...)
 	} else {
-		c.log.Debug("llm: no usage reported", info.LogAttrs()...)
+		c.log.Debug("no usage reported", info.LogAttrs()...)
 	}
-	// chat_inference_ms comes from usage.LogAttrs below and is this call's
-	// duration, so printing duration_ms here too would be the same number
+	// chat_inference comes from usage.LogAttrs below and is this call's
+	// duration, so printing duration here too would be the same number
 	// twice. status and the stream counts are what this line adds on top of
 	// the accounting.
 	// reasoning_sent is what the intent became for this model ("off", a level,
@@ -369,7 +371,7 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	attrs := append(info.LogAttrs(),
 		"chunks", res.events, "finish_reason", res.wire.FinishReason,
 		"reasoning_sent", res.wire.ReasoningSent)
-	c.log.Debug("llm: request done", append(attrs, usage.LogAttrs()...)...)
+	c.log.Debug("request done", append(attrs, usage.LogAttrs()...)...)
 	// Opt-in: a caller that must not persist a truncated answer (the single-pass
 	// summary) turns a refusal/filter early-end into an error so the job retries,
 	// rather than accepting the partial content. Accounting above still ran, so

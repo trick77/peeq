@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/peeq/internal/mediaprobe"
 	"github.com/trick77/peeq/internal/sponsorblock"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // probeProbeTimeout bounds the inline probe of a just-finished download.
@@ -44,12 +45,12 @@ func (w *Worker) probeDownloaded(videoID, mediaPath string) {
 
 	info, err := w.deps.Prober.Probe(ctx, mediaPath)
 	if err != nil {
-		w.deps.Logger.Warn("download worker: probe failed; leaving it to the backfill sweep",
-			"video_id", videoID, "err", err)
+		w.deps.Logger.Warn("probe failed; leaving it to the backfill sweep",
+			"video_id", videoID, logging.Err(err))
 		return
 	}
 	if err := w.deps.Videos.SetProbed(videoID, mediaprobe.StoreResult(info)); err != nil {
-		w.deps.Logger.Error("download worker: store probe failed", "video_id", videoID, "err", err)
+		w.deps.Logger.Error("store probe failed", "video_id", videoID, logging.Err(err))
 	}
 }
 
@@ -72,16 +73,16 @@ func (w *Worker) storeTranscript(videoID, subtitleRelPath, mediaPath string) {
 		// would delete the only copy of a transcript nothing had read.
 		safe, err := media.SafeMediaPath(w.deps.MediaDir, subtitleRelPath)
 		if err != nil {
-			w.deps.Logger.Warn("download worker: transcript path rejected", "video_id", videoID, "err", err)
+			w.deps.Logger.Warn("transcript path rejected", "video_id", videoID, logging.Err(err))
 			return
 		}
 		data, rerr := os.ReadFile(safe) //nolint:gosec // path comes from media.SafeMediaPath, which rejects traversal and symlink escape and returns the resolved path (see safepath_test.go)
 		if rerr != nil {
-			w.deps.Logger.Warn("download worker: read transcript failed", "video_id", videoID, "err", rerr)
+			w.deps.Logger.Warn("read transcript failed", "video_id", videoID, logging.Err(rerr))
 			return
 		}
 		if serr := w.deps.Videos.SetTranscript(videoID, videos.TranscriptSourceDownload, string(data)); serr != nil {
-			w.deps.Logger.Warn("download worker: store transcript failed", "video_id", videoID, "err", serr)
+			w.deps.Logger.Warn("store transcript failed", "video_id", videoID, logging.Err(serr))
 			return
 		}
 	}
@@ -105,16 +106,16 @@ func (w *Worker) storeThumbnail(videoID, thumbPath string) {
 	}
 	safe, err := media.SafeMediaPath(w.deps.MediaDir, thumbPath)
 	if err != nil {
-		w.deps.Logger.Warn("download worker: thumbnail path rejected", "video_id", videoID, "err", err)
+		w.deps.Logger.Warn("thumbnail path rejected", "video_id", videoID, logging.Err(err))
 		return
 	}
 	data, err := os.ReadFile(safe) //nolint:gosec // path comes from media.SafeMediaPath, which rejects traversal and symlink escape and returns the resolved path (see safepath_test.go)
 	if err != nil {
-		w.deps.Logger.Warn("download worker: read thumbnail failed", "video_id", videoID, "err", err)
+		w.deps.Logger.Warn("read thumbnail failed", "video_id", videoID, logging.Err(err))
 		return
 	}
 	if err := w.deps.Videos.SetThumbnail(videoID, media.ThumbnailMime(safe), data); err != nil {
-		w.deps.Logger.Warn("download worker: store thumbnail failed", "video_id", videoID, "err", err)
+		w.deps.Logger.Warn("store thumbnail failed", "video_id", videoID, logging.Err(err))
 		return
 	}
 	// The file has served its purpose. Removing it only after a successful

@@ -69,7 +69,7 @@ func runAddVideos(ctx context.Context, h *handler, raw json.RawMessage) mcp.Resu
 	if len(got) != len(urls) {
 		// The card pairs items[i] with the i-th video: a short answer would
 		// put every status on the wrong row.
-		slog.Warn("mcp: add videos answered the wrong count", "want", len(urls), "got", len(got))
+		slog.Warn("add videos answered the wrong count", "area", "mcp", "want", len(urls), "got", len(got))
 		return mcp.ErrorResult("adding the videos failed; try again")
 	}
 

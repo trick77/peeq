@@ -13,6 +13,7 @@ import (
 
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/sponsorblock"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // DownloadReq describes a single video download.
@@ -363,7 +364,7 @@ func (r *Runner) downloadSubtitles(ctx context.Context, turn *heldTurn, videoID,
 	case !IsRefused(err) && (errors.Is(err, ErrBlocked) || errors.Is(err, ErrCookieExpired)):
 		return CaptionTrack{}, err
 	}
-	r.cfg.Logger.Warn("download subtitles failed, keeping media", "video_id", videoID, "err", err)
+	r.cfg.Logger.Warn("download subtitles failed, keeping media", "video_id", videoID, logging.Err(err))
 	return CaptionTrack{}, nil
 }
 

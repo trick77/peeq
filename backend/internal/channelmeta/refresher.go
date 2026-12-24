@@ -20,6 +20,7 @@ import (
 	"github.com/trick77/peeq/internal/media"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Resolver resolves a canonicalized channel url to its identity via yt-dlp:
@@ -58,10 +59,11 @@ type Refresher struct {
 }
 
 func (f *Refresher) logger() *slog.Logger {
-	if f.Logger != nil {
-		return f.Logger
+	l := f.Logger
+	if l == nil {
+		l = slog.Default()
 	}
-	return slog.Default()
+	return l.With("area", "channelmeta")
 }
 
 // Resolve fetches channelID's metadata from YouTube and stores it, recording
@@ -90,12 +92,12 @@ func (f *Refresher) Resolve(ctx context.Context, channelID string, cached *chann
 		if cached == nil {
 			// No row yet — create a bare one purely to carry resolved_at.
 			if uerr := f.Channels.Upsert(channels.Channel{ID: channelID, ResolvedAt: now}); uerr != nil {
-				f.logger().Error("cache channel after failed resolve", "channel_id", channelID, "err", uerr)
+				f.logger().Error("cache channel after failed resolve", "channel_id", channelID, logging.Err(uerr))
 			}
 			return
 		}
 		if merr := f.Channels.MarkResolveAttempted(channelID, now); merr != nil {
-			f.logger().Error("mark resolve attempted", "channel_id", channelID, "err", merr)
+			f.logger().Error("mark resolve attempted", "channel_id", channelID, logging.Err(merr))
 		}
 	}
 
@@ -147,7 +149,7 @@ func (f *Refresher) Resolve(ctx context.Context, channelID string, cached *chann
 		Verified:    info.Verified,
 		ResolvedAt:  now,
 	}); uerr != nil {
-		f.logger().Error("cache resolved channel", "channel_id", channelID, "err", uerr)
+		f.logger().Error("cache resolved channel", "channel_id", channelID, logging.Err(uerr))
 		return fmt.Errorf("cache resolved channel %s: %w", channelID, uerr)
 	}
 
@@ -197,13 +199,13 @@ func (f *Refresher) storeImage(ctx context.Context, channelID, kind, url string)
 	// art.
 	mime, data, err := f.Images(ytdlp.Uncapped(ctx), url)
 	if err != nil {
-		f.logger().Warn("channel image fetch failed", "channel_id", channelID, "kind", kind, "err", err)
+		f.logger().Warn("channel image fetch failed", "channel_id", channelID, "kind", kind, logging.Err(err))
 		return
 	}
 	if len(data) == 0 {
 		return
 	}
 	if err := f.Channels.SetImage(channelID, kind, mime, data); err != nil {
-		f.logger().Warn("channel image store failed", "channel_id", channelID, "kind", kind, "err", err)
+		f.logger().Warn("channel image store failed", "channel_id", channelID, "kind", kind, logging.Err(err))
 	}
 }

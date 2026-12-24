@@ -8,6 +8,7 @@ import (
 
 	"github.com/trick77/peeq/internal/logx"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // logAnswerFailed reports an Ask answer stream that ended in an error, and
@@ -16,12 +17,11 @@ import (
 // took is how long the call ran — ninety seconds before a failure is the
 // finding.
 func logAnswerFailed(ctx context.Context, err error, took time.Duration) {
-	d := took.Round(time.Millisecond).String()
 	if ctx.Err() != nil {
-		slog.Warn("answer cancelled", "cause", context.Cause(ctx).Error(), "err", err, "step", "answer", "took", d)
+		slog.Warn("answer cancelled", "area", "answer", "cause", context.Cause(ctx).Error(), "step", "answer", "took", took, logging.Err(err))
 		return
 	}
-	slog.Warn("answer: chat failed", "err", err, "took", d)
+	slog.Warn("chat failed", "area", "answer", "took", took, logging.Err(err))
 }
 
 // upstreamError answers a 502 for a failure of something peeq called on the
@@ -47,7 +47,7 @@ func upstreamError(w http.ResponseWriter, r *http.Request, err error, clientPref
 		"method", r.Method,
 		"path", r.URL.Path,
 		"client_message", clientPrefix,
-		"err", redacted,
+		logging.Err(redacted),
 	)
 	httpx.WriteError(w, http.StatusBadGateway, clientPrefix+": "+redacted.Error())
 }

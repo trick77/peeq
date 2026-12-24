@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 	mcp "github.com/trick77/toolkit/mcpserver"
 )
 
@@ -82,7 +83,7 @@ func runListVideos(ctx context.Context, h *handler, raw json.RawMessage) mcp.Res
 
 	res, err := h.lib.Videos(ctx, q)
 	if err != nil {
-		slog.Warn("mcp: list videos failed", "err", err)
+		slog.Warn("list videos failed", "area", "mcp", logging.Err(err))
 		// The deadline interrupting a running statement comes back as the
 		// driver's "interrupted"; the call's own context says what it was.
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {

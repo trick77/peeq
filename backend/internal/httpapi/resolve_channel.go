@@ -7,6 +7,7 @@ import (
 
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Turning the names a question used into the ids a search can filter on.
@@ -69,7 +70,7 @@ func (s *server) resolveChannels(names []string) channelResolution {
 	}
 	dir, err := s.videos.ChannelDirectory()
 	if err != nil {
-		slog.Warn("search: channel directory unavailable, ignoring channel filter", "err", err)
+		slog.Warn("channel directory unavailable, ignoring channel filter", "area", "search", logging.Err(err))
 		return out
 	}
 	return resolveChannelsIn(dir, names)

@@ -23,6 +23,8 @@ import (
 	"database/sql"
 	"log/slog"
 	"strings"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // maxRows caps the retained log. The past half of the agenda is bounded by row
@@ -80,7 +82,7 @@ func (s *Store) Record(e Event) {
 		e.Kind, e.Outcome, e.SubjectID, e.Subject, e.Summary, e.Detail,
 	).Scan(&id, &at)
 	if err != nil {
-		slog.Error("activity record failed", "err", err, "kind", e.Kind)
+		slog.Error("activity record failed", logging.Err(err), "kind", e.Kind)
 		return
 	}
 
@@ -92,7 +94,7 @@ func (s *Store) Record(e Event) {
 		`DELETE FROM activity_events
 		 WHERE id <= (SELECT id FROM activity_events ORDER BY id DESC LIMIT 1 OFFSET ?)`,
 		maxRows); err != nil {
-		slog.Error("activity trim failed", "err", err)
+		slog.Error("activity trim failed", logging.Err(err))
 	}
 
 	if s.OnRecord != nil {

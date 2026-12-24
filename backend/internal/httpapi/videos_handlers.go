@@ -18,6 +18,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // videoDTO is the JSON shape returned by the videos API. It mirrors
@@ -335,14 +336,14 @@ func (s *server) handleGetVideo(w http.ResponseWriter, r *http.Request) {
 	if v.SummaryStatus == videos.SummaryDone {
 		text, err := s.videos.InDepth(v.ID)
 		if err != nil {
-			slog.WarnContext(r.Context(), "read in-depth summary failed", "video_id", v.ID, "err", err)
+			slog.WarnContext(r.Context(), "read in-depth summary failed", "video_id", v.ID, logging.Err(err))
 		}
 		dto.InDepth = text
 	}
 	// Same terms as the in-depth text: a failed read costs the details row.
 	subs, err := s.videos.SubcategoriesCtx(r.Context(), v.ID)
 	if err != nil {
-		slog.WarnContext(r.Context(), "read subcategories failed", "video_id", v.ID, "err", err)
+		slog.WarnContext(r.Context(), "read subcategories failed", "video_id", v.ID, logging.Err(err))
 	}
 	dto.Subcategories = toSubcategoryDTOs(subs)
 	// Only the one state the reason explains, so every other video's page costs
@@ -454,7 +455,7 @@ func (s *server) handleDeleteVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := media.RemoveTombstonedVideoFiles(s.mediaDir, v.MediaPath); err != nil {
 		// The path goes in the log because the row no longer holds it.
-		slog.Warn("tombstoned media removal failed", "video_id", v.ID, "path", v.MediaPath, "err", err)
+		slog.Warn("tombstoned media removal failed", "video_id", v.ID, "media_path", v.MediaPath, logging.Err(err))
 	}
 	// A deleted video must not stay "now playing" — the rail would keep offering
 	// to reopen it. Belt and braces with playback.Store.Get's own status filter,

@@ -7,6 +7,7 @@ import (
 	"github.com/trick77/peeq/internal/logx"
 	"github.com/trick77/ship/kit/auth"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // SessionCookie names the session cookie (kit/auth's Sessions): the claims
@@ -41,7 +42,7 @@ func (s *server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		// (provider denied, bad state, bad nonce, code exchange rejected, token
 		// verification failed) are otherwise indistinguishable from the
 		// outside, which makes a misconfigured provider undebuggable.
-		slog.Warn("oidc callback failed", "err", logx.RedactErr(err))
+		slog.Warn("OIDC callback failed", logging.Err(logx.RedactErr(err)))
 		http.Redirect(w, r, "/?auth_error=oidc_callback_failed", http.StatusFound)
 		return
 	}

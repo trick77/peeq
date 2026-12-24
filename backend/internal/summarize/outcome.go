@@ -7,6 +7,7 @@ import (
 	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // finishNoTranscript closes out a video that has nothing to summarize. It is a
@@ -16,7 +17,7 @@ func (w *Worker) finishNoTranscript(job *summaryjobs.Job, video *videos.Video, r
 	_ = w.d.Videos.SetSummaryStatus(video.ID, videos.SummaryNoTranscript, "")
 	w.emit(video.ID, videos.SummaryNoTranscript, "")
 	_ = w.d.Jobs.Finish(job.ID, summaryjobs.StateDone, "")
-	w.d.Logger.Info("summarize worker: no transcript", "video_id", video.ID, "title", video.Title,
+	w.d.Logger.Info("no transcript", "video_id", video.ID, "title", video.Title,
 		"channel", video.ChannelName, "reason", reason)
 }
 
@@ -30,7 +31,7 @@ func (w *Worker) failJob(ctx context.Context, job *summaryjobs.Job, video *video
 	}
 	videoID := video.ID
 	if err := w.d.Videos.SetSummaryStatus(videoID, videos.SummaryError, msg); err != nil {
-		w.d.Logger.Error("summarize worker: set error status", "video_id", videoID, "err", err)
+		w.d.Logger.Error("set error status failed", "video_id", videoID, logging.Err(err))
 	}
 	w.emit(videoID, videos.SummaryError, "")
 	run.finished("error")
@@ -67,10 +68,10 @@ func (w *Worker) requeueJob(ctx context.Context, job *summaryjobs.Job, video *vi
 	}
 	// will_retry=false means Jobs.Fail is about to mark this failed for good
 	// rather than requeue it — same vocabulary as the finished line.
-	w.d.Logger.Warn("summarize worker: "+step+" step failed",
-		append(run.ident(), "attempt", attemptLabel(job),
+	w.d.Logger.Warn("step failed",
+		append(run.ident(), "step", step, "attempt", attemptLabel(job),
 			"will_retry", job.Attempts < job.MaxAttempts,
-			"step_duration_ms", run.stepElapsedMs(), "err", msg)...)
+			"step_duration", run.stepElapsed(), "err", msg)...)
 	run.finished(step + "_failed")
 	terminal, ferr := w.d.Jobs.Fail(job.ID, job.Attempts, msg)
 	if ferr != nil {
@@ -107,6 +108,6 @@ func (w *Worker) interrupted(ctx context.Context, job *summaryjobs.Job, run *ana
 		return nil
 	}
 	run.finished("interrupted")
-	w.d.Logger.Debug("summarize worker: interrupted by shutdown", "job_id", job.ID, "video_id", job.VideoID)
+	w.d.Logger.Debug("interrupted by shutdown", "job_id", job.ID, "video_id", job.VideoID)
 	return ctx.Err()
 }

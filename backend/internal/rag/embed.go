@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trick77/toolkit/llmwire"
 	// For the shared logging vocabulary: the call identity the worker puts on
 	// the context, the heartbeat, and the token formatting, so an embed line
 	// reads like a chat line. llm depends on nothing in peeq, so no cycle.
 	"github.com/trick77/peeq/internal/llm"
+	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/toolkit/llmwire"
 )
 
 // The embedding model is configuration (BACKEND_EMBED_MODEL); its vector width
@@ -97,6 +98,7 @@ func NewEmbedClient(cfg EmbedConfig, hc *http.Client) (*EmbedClient, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	cfg.Logger = cfg.Logger.With("area", "embed")
 	if cfg.HeartbeatInterval == 0 {
 		cfg.HeartbeatInterval = llm.DefaultHeartbeat
 	}
@@ -147,13 +149,13 @@ func (c *EmbedClient) Embed(ctx context.Context, inputs []string) ([][]float32, 
 	ident := append(llm.CallFrom(ctx).LogAttrs(), "inputs", len(inputs))
 	started := time.Now()
 	fail := func(err error) ([][]float32, error) {
-		c.log.Warn("embed: request failed", append(ident, "duration_ms", time.Since(started).Milliseconds(), "err", err)...)
+		c.log.Warn("request failed", append(ident, "duration", time.Since(started), logging.Err(err))...)
 		return nil, err
 	}
 
 	// A stalled embedding endpoint would otherwise be silent for the whole
 	// minute-long timeout.
-	stop := llm.StartHeartbeat(ctx, c.log, c.heartbeat, "embed: still waiting for response", ident...)
+	stop := llm.StartHeartbeat(ctx, c.log, c.heartbeat, "still waiting for response", ident...)
 	defer stop()
 
 	resp, warnings, err := c.wire.Embed(ctx, llmwire.EmbedRequest{Model: c.model, Inputs: inputs})
@@ -168,12 +170,12 @@ func (c *EmbedClient) Embed(ctx context.Context, inputs []string) ([][]float32, 
 	// the endpoint's total_tokens equals its prompt_tokens — and llmwire's merged
 	// usage carries only the input lane, so there is nothing else to read anyway.
 	// The old embed_tokens_total was the same number under a second name.
-	attrs := append(ident, "duration_ms", time.Since(started).Milliseconds(),
+	attrs := append(ident, "duration", time.Since(started),
 		"embed_tokens_in", llm.FormatTokens(llmwire.Tokens(resp.Usage.Input.Total)))
 	if len(warnings) > 0 {
 		attrs = append(attrs, "warnings", llmwire.Warnings(warnings))
 	}
-	c.log.Debug("embed: request done", attrs...)
+	c.log.Debug("request done", attrs...)
 	return resp.Vectors, nil
 }
 

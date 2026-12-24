@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // unavailableRecheckWindow is how long peeq waits between checks on a parked
@@ -193,7 +194,7 @@ func (s *Scheduler) recheckParkedOffListing(
 		if !revived {
 			continue
 		}
-		s.d.Logger.Info("scan: parked video is reachable again",
+		s.d.Logger.Info("parked video is reachable again",
 			"channel_id", sub.ChannelID, "video_id", row.VideoID)
 		if sub.Autodownload {
 			queued++
@@ -234,7 +235,7 @@ func (s *Scheduler) probeAvailability(ctx context.Context, row *channelvideos.En
 		if errors.As(err, &terminal) {
 			return false, true
 		}
-		s.d.Logger.Warn("scan: availability probe failed", "video_id", row.VideoID, "err", err)
+		s.d.Logger.Warn("availability probe failed", "video_id", row.VideoID, logging.Err(err))
 		return false, false
 	}
 	return videos.NormalizeAvailability(meta.Availability) == videos.AvailabilityAvailable, true

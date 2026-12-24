@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/peeq/internal/channels"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/ytdlp"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // listChannel lists a channel's recent uploads AND its recent livestreams,
@@ -64,7 +65,7 @@ func (s *Scheduler) listChannel(ctx context.Context, ucid string, baseline, skip
 	case err == nil:
 		answered = true
 	case ytdlp.IsMissingTab(err):
-		s.d.Logger.Debug("scan: channel has no videos tab", "channel_id", ucid)
+		s.d.Logger.Debug("channel has no videos tab", "channel_id", ucid)
 		uploads = nil
 	default:
 		// Return before spending a second throttled call on a channel whose
@@ -86,13 +87,13 @@ func (s *Scheduler) listChannel(ctx context.Context, ucid string, baseline, skip
 		errors.Is(serr, ytdlp.ErrPaused):
 		return nil, 0, streamsNotAsked, fmt.Errorf("scan: list streams %s: %w", ucid, serr)
 	case ytdlp.IsMissingTab(serr):
-		s.d.Logger.Debug("scan: channel has no streams tab", "channel_id", ucid)
+		s.d.Logger.Debug("channel has no streams tab", "channel_id", ucid)
 		tab = streamsMissing
 	case baseline:
 		return nil, 0, streamsNotAsked, fmt.Errorf("scan: baseline list streams %s: %w", ucid, serr)
 	default:
-		s.d.Logger.Warn("scan: listing streams failed, using uploads only",
-			"channel_id", ucid, "err", serr)
+		s.d.Logger.Warn("listing streams failed, using uploads only",
+			"channel_id", ucid, logging.Err(serr))
 	}
 
 	// A baseline pass where NEITHER tab could be read learned nothing, and must
@@ -183,7 +184,7 @@ func (s *Scheduler) noteStreamsTab(sub *channels.Subscription, tab streamsTab) {
 		return
 	}
 	if err := s.d.Channels.SetStreamsMissing(sub.ChannelID, at); err != nil {
-		s.d.Logger.Warn("scan: could not record the streams tab state", "channel_id", sub.ChannelID, "err", err)
+		s.d.Logger.Warn("could not record the streams tab state", "channel_id", sub.ChannelID, logging.Err(err))
 	}
 }
 

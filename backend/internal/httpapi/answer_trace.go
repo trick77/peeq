@@ -120,10 +120,9 @@ func (t answerTrace) log(q string, ttft time.Duration, cov coverageDiag) {
 	if len(t.stages) == 0 {
 		return
 	}
-	// Packed into one field rather than spread across many, matching the
-	// "embed=%d fts=%d vector=%d retrieval=%d" shape askDiag.log already uses: the stage
-	// list is variable-length, and a line whose KEYS change per request is one
-	// no log query can group.
+	// Packed into one field rather than spread across many: the stage list is
+	// variable-length, and a line whose KEYS change per request is one no log
+	// query can group.
 	parts := make([]string, 0, len(t.stages))
 	models := make([]string, 0, 3)
 	var total int64
@@ -140,11 +139,11 @@ func (t answerTrace) log(q string, ttft time.Duration, cov coverageDiag) {
 	slog.Info("ask trace",
 		"q", q,
 		"stages", strings.Join(parts, " "),
-		"total_ms", total,
+		"total", millis(total),
 		// The part of the wait a reader actually experiences: after the first
 		// token they are reading, not waiting. 0 when no token ever arrived,
 		// which is itself the finding.
-		"ttft_ms", ttft.Milliseconds(),
+		"ttft", ttft,
 		"models", orDash(strings.Join(models, "|")),
 		// shown/considered, then how many of the difference were turned away by
 		// the distance bar specifically. A barred count that climbs with
