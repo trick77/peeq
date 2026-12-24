@@ -450,6 +450,84 @@ describe("Inbox cards", () => {
     expect(await screen.findByText("Now written.")).toBeInTheDocument();
   });
 
+  it("animates when the open video's own text is replaced", async () => {
+    vi.mocked(listPending).mockResolvedValue([
+      baseItem({ summary_status: "running" }),
+    ]);
+    vi.mocked(getVideo).mockResolvedValue(
+      detail({ summary: "", summary_status: "running" }),
+    );
+    const heights = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        const text = this.textContent ?? "";
+        if (text.includes("Now written.")) return 500;
+        if (text.includes("Summarizing this video.")) return 300;
+        if (
+          this.classList.contains("ibpanel") ||
+          this.classList.contains("clip")
+        )
+          return 250;
+        return 0;
+      });
+    type FakeAnim = {
+      cancel: () => void;
+      onfinish: (() => void) | null;
+      oncancel: (() => void) | null;
+    };
+    const anims: FakeAnim[] = [];
+    const animate = vi.fn(
+      (
+        _keyframes: Keyframe[] | PropertyIndexedKeyframes,
+        _options?: number | KeyframeAnimationOptions,
+      ) => {
+        const a: FakeAnim = {
+          cancel() {},
+          onfinish: null,
+          oncancel: null,
+        };
+        anims.push(a);
+        return a;
+      },
+    );
+    const hadAnimate = "animate" in HTMLElement.prototype;
+    const prevAnimate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate =
+      animate as unknown as typeof HTMLElement.prototype.animate;
+    try {
+      const { rerender } = render(<Inbox liveTick={0} />);
+      await toggle("First pending video");
+      expect(
+        await screen.findByText("Summarizing this video."),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(anims.length).toBeGreaterThan(0));
+      act(() => {
+        for (const a of anims) a.onfinish?.();
+      });
+      anims.length = 0;
+      animate.mockClear();
+
+      vi.mocked(listPending).mockResolvedValue([baseItem()]);
+      vi.mocked(getVideo).mockResolvedValue(
+        detail({ summary: "Now written." }),
+      );
+      rerender(<Inbox liveTick={1} />);
+      expect(await screen.findByText("Now written.")).toBeInTheDocument();
+      expect(animate).toHaveBeenCalled();
+      const options = animate.mock.calls[0]?.[1] as KeyframeAnimationOptions;
+      expect(options.duration).toBe(160);
+      expect(options.easing).toBe("ease-out");
+      expect(animate.mock.calls[0]?.[0]).toEqual([
+        { height: "300px" },
+        { height: "500px" },
+      ]);
+    } finally {
+      heights.mockRestore();
+      if (hadAnimate) HTMLElement.prototype.animate = prevAnimate;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
   // The in-depth text is stored after the summary, with no change of status.
   it("picks up the in-depth text on the second done event", async () => {
     const { rerender } = render(<Inbox />);

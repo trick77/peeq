@@ -21,11 +21,15 @@ type Shown =
   | { kind: "note"; item: PendingItem }
   | { kind: "error"; item: PendingItem; message: string };
 
-// shapeKey names what kind of content is shown, not the object holding it: a
-// list refresh re-creates every item object, and that must not animate.
+// shapeKey names what is shown, not the object holding it: a revalidation or a
+// list refresh that leaves the text equal must not animate, but a replaced
+// summary of the same video must.
 function shapeKey(display: Shown | null): string {
   if (!display) return "placeholder";
-  if (display.kind === "video") return `video:${display.video.id}`;
+  if (display.kind === "video") {
+    const { id, summary_status, summary } = display.video;
+    return `video:${id}:${summary_status}:${summary}`;
+  }
   return display.kind;
 }
 
