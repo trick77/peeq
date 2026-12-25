@@ -120,6 +120,40 @@ describe("Settings — API token", () => {
     expect(section.textContent).not.toMatch(/peeq_/);
   });
 
+  // A failed read does not mean there is no token: the one-click generate
+  // would revoke the extension's token without asking.
+  it("offers a retry, not a generate, when the status cannot be read", async () => {
+    // Given
+    vi.mocked(getAPITokenStatus)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({
+        present: true,
+        created_at: "2026-07-20T09:12:00Z",
+      });
+    const user = userEvent.setup();
+    render(<Settings />);
+    const section = await waitFor(() => tokenSection());
+
+    // Then
+    const retry = await within(section).findByRole("button", {
+      name: /Try again/i,
+    });
+    expect(
+      within(section).queryByRole("button", { name: /Generate/i }),
+    ).toBeNull();
+
+    // When
+    await user.click(retry);
+
+    // Then
+    expect(
+      await within(tokenSection()).findByRole("button", {
+        name: /Generate a new token/i,
+      }),
+    ).toBeInTheDocument();
+    expect(createAPIToken).not.toHaveBeenCalled();
+  });
+
   it("requires confirmation before replacing an existing token", async () => {
     // Given
     vi.mocked(getAPITokenStatus).mockResolvedValue({
