@@ -21,18 +21,27 @@ export function ExtensionRow() {
   const copiedTick = useTransient<true>(1600);
   const copied = copiedTick.value === true;
 
+  // unread: the status read failed. That is not "no token", so `present` stays
+  // undefined and the row offers the read again instead of a generate.
+  const [unread, setUnread] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
+    let stale = false;
     getAPITokenStatus()
       .then((status) => {
+        if (stale) return;
+        setUnread(false);
         setPresent(status.present);
         setCreatedAt(status.created_at ?? "");
       })
       .catch(() => {
-        // A failed status read must not blank the whole Settings page; the
-        // row falls back to its empty state.
-        setPresent(false);
+        if (!stale) setUnread(true);
       });
-  }, []);
+    return () => {
+      stale = true;
+    };
+  }, [attempt]);
 
   async function handleCreate() {
     setBusy(true);
@@ -60,7 +69,12 @@ export function ExtensionRow() {
     copiedTick.show(true);
   }
 
-  const help = present ? (
+  const help = unread ? (
+    <>
+      <span className="setbad">Couldn't check for a token.</span> The Peeq
+      browser extension sends your cookie for you.
+    </>
+  ) : present ? (
     <>
       <span
         className="setok"
@@ -150,7 +164,18 @@ export function ExtensionRow() {
         ) : null
       }
     >
-      {freshToken || present === undefined ? null : present ? (
+      {unread ? (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => {
+            setUnread(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </Button>
+      ) : freshToken || present === undefined ? null : present ? (
         <Button
           type="button"
           variant="secondary"
