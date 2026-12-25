@@ -535,6 +535,38 @@ describe("Player", () => {
     });
   });
 
+  // The docked video: its metadata loaded long ago, so the seek has to be
+  // applied when it arrives.
+  it("applies a seekTo that arrives after the video has loaded", async () => {
+    const onSeekConsumed = vi.fn();
+    const { rerender } = render(
+      <Player
+        videoId="v1"
+        onSeekConsumed={onSeekConsumed}
+        onDeleted={() => {}}
+      />,
+    );
+    const videoEl = await waitFor(() => {
+      const el = document.querySelector("video");
+      if (!el) throw new Error("video element not mounted yet");
+      return el;
+    });
+    fireEvent.loadedMetadata(videoEl);
+    expect(onSeekConsumed).not.toHaveBeenCalled();
+
+    rerender(
+      <Player
+        videoId="v1"
+        seekTo={560}
+        onSeekConsumed={onSeekConsumed}
+        onDeleted={() => {}}
+      />,
+    );
+
+    expect(videoEl.currentTime).toBeCloseTo(560, 0);
+    expect(onSeekConsumed).toHaveBeenCalledTimes(1);
+  });
+
   it("calls onSeekConsumed exactly once right after applying seekTo", async () => {
     const onSeekConsumed = vi.fn();
     render(

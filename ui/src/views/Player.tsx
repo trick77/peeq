@@ -116,7 +116,8 @@ function PlayerImpl({
   // seekTo — the Task 18 jump-to-moment target (Search's onOpen, via App's
   // pendingSeek). Applied once in handleLoadedMetadata, in place of the
   // stored resume position, the same way resume itself is applied only
-  // once per video load.
+  // once per video load. On a video that has already loaded it is applied
+  // when it arrives.
   seekTo?: number;
   // onSeekConsumed — fired exactly once, right after seekTo is applied in
   // handleLoadedMetadata. This makes the seek one-shot: without it, a stale
@@ -410,6 +411,24 @@ function PlayerImpl({
       active = false;
     };
   }, [videoId, clearToast, stateVersionRef]);
+
+  // A moment asked for in a video that is already loaded, which is the docked
+  // one: no loadedmetadata comes to apply it, so it is applied here. Before
+  // the metadata, handleLoadedMetadata does it in place of the resume.
+  //
+  // After the reset above on purpose: a seek arriving together with another
+  // video finds resumeAppliedRef cleared and waits for that video's metadata.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (seekTo === undefined || !el || !resumeAppliedRef.current) return;
+    if (!Number.isFinite(el.duration) || seekTo < el.duration) {
+      el.currentTime = seekTo;
+      setCurrentTime(seekTo);
+      positionRef.current = seekTo;
+      jumpAnchorRef.current = seekTo;
+    }
+    onSeekConsumed?.();
+  }, [seekTo, onSeekConsumed, positionRef, jumpAnchorRef]);
 
   // Record this video as "now playing" server-side, so the rail opens it on
   // every device instead of only in the tab that started it. Its own effect

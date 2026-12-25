@@ -329,6 +329,43 @@ describe("App deep links", () => {
       expect(dock()).not.toBeNull();
     });
 
+    // The docked video is already loaded, so no loadedmetadata comes to apply
+    // the moment: the click opened the page at the old position.
+    it("jumps to a Search moment in the video it is playing", async () => {
+      vi.mocked(searchVideos).mockResolvedValue([
+        {
+          video: mockVideo,
+          matches: [
+            {
+              start_seconds: 560,
+              snippet: "the equation itself",
+              distance: 0,
+              kind: "transcript",
+            },
+          ],
+        },
+      ]);
+      window.history.replaceState(null, "", "/video/v1");
+      render(<App />);
+      await waitFor(() =>
+        expect(document.querySelector("video")).not.toBeNull(),
+      );
+      const el = document.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      fireEvent.play(el);
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Find" }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "equation" },
+      });
+      fireEvent.submit(screen.getByRole("search"));
+
+      fireEvent.click(await screen.findByText("the equation itself"));
+
+      await waitFor(() => expect(el.currentTime).toBeCloseTo(560, 0));
+      expect(window.location.pathname).toBe("/video/v1");
+    });
+
     it("lets go when the video runs out", async () => {
       window.history.replaceState(null, "", "/video/v1");
       render(<App />);

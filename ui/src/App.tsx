@@ -400,11 +400,19 @@ export function App() {
   //
   // A cold load of /video/<id>?t=<seconds> (the link an MCP search result
   // cites) seeds it, so the moment opens the same way a Search click does.
-  const [pendingSeek, setPendingSeek] = useState<number | undefined>(() =>
-    route.view === "player"
-      ? seekFromSearch(window.location.search)
-      : undefined,
-  );
+  //
+  // It names its video. A Player that is already loaded applies a seek the
+  // moment it arrives, and the one in the dock is still on the old video when
+  // a moment in another is opened: the id keeps the seek from landing there.
+  const [pendingSeek, setPendingSeek] = useState<
+    { id: string; seconds: number } | undefined
+  >(() => {
+    if (route.view !== "player" || !route.videoId) return undefined;
+    const seconds = seekFromSearch(window.location.search);
+    return seconds === undefined ? undefined : { id: route.videoId, seconds };
+  });
+  const seekFor = (id: string | null) =>
+    id !== null && pendingSeek?.id === id ? pendingSeek.seconds : undefined;
   useEffect(() => {
     if (!authChecked || !user) return;
     let active = true;
@@ -578,7 +586,7 @@ export function App() {
   // state, not the URL — it is transient sub-page state, out of the deep-link
   // scope.
   function openVideoAt(id: string, startSeconds: number) {
-    setPendingSeek(startSeconds);
+    setPendingSeek({ id, seconds: startSeconds });
     setSummaryOrigin({ id, from: "search" });
     navigate({ view: "player", videoId: id });
   }
@@ -657,7 +665,7 @@ export function App() {
                 videoId={playingId}
                 visible={showPlayerPage}
                 onNowPlaying={handleNowPlaying}
-                seekTo={pendingSeek}
+                seekTo={seekFor(playingId)}
                 onSeekConsumed={clearPendingSeek}
                 onDeleted={handlePlayerDeleted}
                 onOpenChannel={openChannel}
@@ -683,7 +691,7 @@ export function App() {
               view={view}
               selectedVideoId={nowPlayingId}
               selectedChannelId={selectedChannelId}
-              pendingSeek={pendingSeek}
+              pendingSeek={seekFor(nowPlayingId)}
               onOpenVideo={openVideo}
               onOpenInboxSummary={openInboxSummary}
               onOpenVideoAt={openVideoAt}
