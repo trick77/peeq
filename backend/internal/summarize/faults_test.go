@@ -141,6 +141,24 @@ func TestProcessOne_bestEffortFailuresKeepTheSummary(t *testing.T) {
 	}
 }
 
+// A classify reply that names no category leaves the video uncategorized, and
+// the subcategories stay unanswered: the marker would hide the video from the
+// sweep that labels it once a category is found.
+func TestProcessOne_unusableClassifyReplyLeavesSubcategoriesOpen(t *testing.T) {
+	h := newWorkerHarness(t)
+	seedDownloaded(t, h, "d1")
+	w, _ := newFaultWorker(h, stepFaults{"classify": func() (string, error) { return "Sorry, no.", nil }}, nil)
+
+	mustProcess(t, w)
+
+	if got := h.read(t, `SELECT category FROM videos`); got != videos.UncategorizedCategory {
+		t.Fatalf("category = %q, want it uncategorized", got)
+	}
+	if got := h.read(t, `SELECT COUNT(*) FROM video_subcategory_state`); got != "0" {
+		t.Errorf("%s subcategory markers, want none under no category", got)
+	}
+}
+
 // How a job settles when the summary itself does not come: retried on a panic
 // or a failure, and untouched on a shutdown, which is no failure at all.
 func TestProcessOne_summaryNotWritten(t *testing.T) {
