@@ -64,6 +64,27 @@ func TestScan_failedBookkeepingDoesNotFailThePass(t *testing.T) {
 	}
 }
 
+// An autodownload whose job cannot be written leaves no video behind: a row
+// marked queued without a job is skipped by every later scan and never
+// downloaded.
+func TestScan_autodownloadWithoutAJobLeavesNoQueuedVideo(t *testing.T) {
+	h := newScanHarness(t)
+	h.addAndSubscribe("UC1", true, "")
+	h.markBaselined("UC1", nil)
+	h.lister.set("UC1", []ytdlp.ChannelEntry{undatedEntry("v1")})
+	faulttest.Block(t, h.db, "INSERT ON download_jobs")
+
+	_ = h.sched.scanOnce(t.Context(), h.forceDue())
+
+	var queued int
+	if err := h.db.QueryRow(`SELECT COUNT(*) FROM videos WHERE id = 'v1' AND status = 'queued'`).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Error("v1 is queued with no job to download it")
+	}
+}
+
 // How a failed scan settles when one of the writes that settle it fails too:
 // the user still gets the answer, and only the broken write is missing.
 func TestScanChannel_failedScanWithAFailingWrite(t *testing.T) {

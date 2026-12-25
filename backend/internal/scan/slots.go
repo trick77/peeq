@@ -37,19 +37,13 @@ func (s *Scheduler) enqueueAuto(e ytdlp.ChannelEntry, sub *channels.Subscription
 	if c, err := s.d.Channels.Get(sub.ChannelID); err != nil || c == nil || c.AddedAt == "" {
 		return nil //nolint:nilerr // a Get failure is treated as not-added: skip the enqueue rather than risk a stray videos row and job for a channel that may have just been deleted
 	}
-	if err := s.d.Videos.Upsert(videos.Video{
+	// One transaction: a row left 'queued' by a failed job insert is skipped
+	// by every later scan's dedup and never downloaded.
+	_, err := s.d.Videos.UpsertAndEnqueueDownload(videos.Video{
 		ID: e.ID, URL: e.URL, Title: e.Title, ChannelID: sub.ChannelID,
 		DurationSeconds: int64(e.DurationSeconds), RequestedFormat: sub.FormatOverride,
-	}); err != nil {
-		return err
-	}
-	if err := s.d.Videos.SetStatus(e.ID, videos.StatusQueued, ""); err != nil {
-		return err
-	}
-	if _, err := s.d.Jobs.Enqueue(e.ID, autoPriority); err != nil {
-		return err
-	}
-	return nil
+	}, autoPriority)
+	return err
 }
 
 // nextScanAt is the scheduler's own slot lookup: it reads the channel's rank

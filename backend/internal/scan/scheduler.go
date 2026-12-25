@@ -65,20 +65,12 @@ type ChannelLister interface {
 	ChannelStreams(ctx context.Context, ucid string, n int) ([]ytdlp.ChannelEntry, error)
 }
 
-// JobEnqueuer is the subset of *jobs.Store scanOnce needs. Narrowed to an
-// interface (rather than the concrete store) so tests can inject a
-// transient-failure fake; the real *jobs.Store satisfies it.
-type JobEnqueuer interface {
-	Enqueue(videoID string, priority int) (int64, error)
-}
-
 // Deps are the scheduler's collaborators and tunables. The stores, Lister,
 // and CookieStatus are required; the rest have safe defaults applied in New.
 type Deps struct {
 	Channels *channels.Store
 	Ledger   *channelvideos.Store
 	Videos   *videos.Store
-	Jobs     JobEnqueuer
 	Settings *settings.Store
 	Lister   ChannelLister
 	// Prober, when set, re-checks whether a video parked as unavailable

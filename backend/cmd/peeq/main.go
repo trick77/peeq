@@ -297,7 +297,6 @@ func run() error {
 		Channels:       channelsStore,
 		Ledger:         ledgerStore,
 		Videos:         videosStore,
-		Jobs:           jobsStore,
 		Settings:       settingsStore,
 		Lister:         runner,
 		Prober:         runner,
