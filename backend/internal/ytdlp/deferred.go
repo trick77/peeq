@@ -64,6 +64,16 @@ func (dt *DeferredTimer) Reset() {
 	}
 }
 
+// Pause halts the countdown until the next Reset, which starts it over. For a
+// wait that is not the bounded process going quiet. A no-op before Start.
+func (dt *DeferredTimer) Pause() {
+	dt.mu.Lock()
+	defer dt.mu.Unlock()
+	if dt.t != nil && !dt.stopped {
+		dt.t.Stop()
+	}
+}
+
 // Stop disarms permanently. Reports whether the timer had been armed and had
 // not yet fired, so a caller can tell "the call returned in time" from "the
 // timer already fired and cancelled it".

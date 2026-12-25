@@ -624,6 +624,38 @@ func TestWorker_pacerWaitDoesNotTripWatchdog(t *testing.T) {
 	}
 }
 
+// The Runner's own pause before the caption call is not yt-dlp gone quiet. The
+// worker hands the Runner its watchdog as the download's watch, so a pause of
+// several windows after the media is complete must not kill the job: killed
+// there, the finished file was thrown away and downloaded again.
+func TestWorker_runnerPauseDoesNotTripWatchdog(t *testing.T) {
+	const watchdog = 20 * time.Millisecond
+	runner := &fakeRunner{
+		fn: func(ctx context.Context, _ int, _ ytdlp.DownloadReq, onProgress func(ytdlp.Progress)) (*ytdlp.Result, error) {
+			onProgress(ytdlp.Progress{Percent: 100})
+			watch := ytdlp.WatchFrom(ctx)
+			watch.Pause()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * watchdog):
+			}
+			watch.Reset()
+			return &ytdlp.Result{MediaPath: "/m/vid.mp4", FormatUsed: "f"}, nil
+		},
+	}
+	h := newHarness(t, runner, func(d *Deps) {
+		d.Watchdog = watchdog
+	})
+	id := h.enqueue(t, "vid", 0)
+	runWorker(t, h.worker)
+
+	waitFor(t, "job done after the Runner's pause", func() bool { return h.jobState(t, id).State == "done" })
+	if c := runner.calls(); c != 1 {
+		t.Fatalf("runner called %d times, want 1 (the Runner waiting is not a stalled download)", c)
+	}
+}
+
 // --- Disk-space guard (Task 12) --------------------------------------------
 
 // TestWorker_lowDiskPausesClaimingAndResumesWhenFreed drives the worker's
