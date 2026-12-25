@@ -70,6 +70,56 @@ func TestRefresh_panicStillReschedules(t *testing.T) {
 	assertRescheduled(t, s, "UCa", "a panic")
 }
 
+// The Runner refuses a call it never sent: the cookie went stale or the kill
+// switch was thrown while the refresh waited its turn. That is no answer about
+// the channel. It stays due and unstamped, so the pass after the gate reopens
+// reads it, and nothing claims it "needs attention".
+func TestRefresh_aRefusedCallIsNotAnAttempt(t *testing.T) {
+	refused := &ytdlp.RefusedError{Err: ytdlp.ErrPaused}
+	t.Run("due", func(t *testing.T) {
+		s := newTestStore(t)
+		seedDue(t, s, "UCa")
+		if _, err := s.DB().Exec(`UPDATE channels SET resolve_ok = 1 WHERE id = 'UCa'`); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := faultWorker(t, s, &fakeResolver{err: refused}, nil)
+		cached, err := s.Get("UCa")
+		if err != nil || cached == nil {
+			t.Fatalf("get: %v, %v", cached, err)
+		}
+
+		w.refresh(t.Context(), cached)
+
+		if next := nextMetaRefreshAt(t, s, "UCa"); next != "2026-07-15 12:00:00" {
+			t.Errorf("next_meta_refresh_at = %q, want the channel still due", next)
+		}
+		c, err := s.Get("UCa")
+		if err != nil || c == nil {
+			t.Fatalf("get: %v, %v", c, err)
+		}
+		if !c.ResolveOk || c.ResolvedAt != "2026-07-01 00:00:00" {
+			t.Errorf("resolve_ok = %v, resolved_at = %q, want the last real outcome kept", c.ResolveOk, c.ResolvedAt)
+		}
+	})
+	t.Run("backlog", func(t *testing.T) {
+		s := newTestStore(t)
+		if err := s.Upsert(channels.Channel{ID: "UCnew"}); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := faultWorker(t, s, &fakeResolver{err: refused}, nil)
+
+		w.refresh(t.Context(), &channels.Channel{ID: "UCnew"})
+
+		c, err := s.Get("UCnew")
+		if err != nil || c == nil {
+			t.Fatalf("get: %v, %v", c, err)
+		}
+		if c.ResolvedAt != "" {
+			t.Errorf("resolved_at = %q, want unset: a stamped backlog channel is never claimed again", c.ResolvedAt)
+		}
+	})
+}
+
 // The writes around a refresh are independent: one that fails is logged and
 // the others still happen.
 func TestRefresh_oneFailedWriteDoesNotStopTheOthers(t *testing.T) {
