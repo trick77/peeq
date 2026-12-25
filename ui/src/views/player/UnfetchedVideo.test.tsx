@@ -81,6 +81,17 @@ describe("UnfetchedVideo", () => {
     expect(onDismissed).toHaveBeenCalled();
   });
 
+  // A cold link has nowhere to leave to. The page then has to say the ignore
+  // happened, not sit there with both buttons dead.
+  it("says an ignore happened when there is nowhere to leave to", async () => {
+    render(<UnfetchedVideo video={video()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Ignore/ }));
+
+    expect(ignorePending).toHaveBeenCalledWith("v1");
+    expect(await screen.findByText("Removed from your inbox.")).toBeTruthy();
+  });
+
   // Nothing else revisits a settled video, so the page is where the retry is.
   it("retries the caption fetch and then reads as waiting", async () => {
     const onPendingChanged = vi.fn();
