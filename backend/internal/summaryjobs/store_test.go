@@ -52,6 +52,34 @@ func TestEnqueueClaimFinishResetOrphans(t *testing.T) {
 	}
 }
 
+// A job cut off by a restart did not fail: the attempt its claim counted goes
+// back, or two deploys during one analysis leave it a single failure from
+// terminal.
+func TestResetOrphans_returnsTheClaimedAttempt(t *testing.T) {
+	db := openDB(t)
+	db.Exec(`INSERT INTO videos (id, url) VALUES ('v1','u')`)
+	s := New(db)
+	if _, err := s.Enqueue("v1"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if job, err := s.ClaimNext(); err != nil || job == nil {
+			t.Fatalf("claim: %+v %v", job, err)
+		}
+		if err := s.ResetOrphans(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	job, err := s.ClaimNext()
+	if err != nil || job == nil {
+		t.Fatalf("claim: %+v %v", job, err)
+	}
+	if job.Attempts != 1 {
+		t.Errorf("attempts = %d after two restarts, want 1", job.Attempts)
+	}
+}
+
 func TestListActive(t *testing.T) {
 	db := openDB(t)
 	db.Exec(`INSERT INTO videos (id, url) VALUES ('a','u'),('b','u'),('c','u'),('d','u')`)
