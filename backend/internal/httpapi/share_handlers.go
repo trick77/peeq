@@ -290,6 +290,12 @@ func (s *server) handleShareStream(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Same reason handleStreamVideo records it: the retention sweeper's
+	// now-playing guard has to see a recipient watching, or it removes the
+	// file and with it the share link.
+	if s.streamAccess != nil {
+		s.streamAccess.RecordAccess(videoID)
+	}
 	s.serveMediaFile(w, r, ref.MediaPath, "")
 }
 

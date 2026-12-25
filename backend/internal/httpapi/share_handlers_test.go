@@ -483,3 +483,35 @@ func TestShare_publicStreamPathSafety(t *testing.T) {
 		t.Fatal("public stream served an out-of-tree file")
 	}
 }
+
+// A shared stream counts as playback: without the stamp the retention sweeper
+// would remove the file, and with it the link, under a recipient watching it.
+func TestShare_publicStreamRecordsStreamAccess(t *testing.T) {
+	deps, mediaDir, db := shareTestDeps(t)
+	videoDir := filepath.Join(mediaDir, "chan1", "v1")
+	if err := os.MkdirAll(videoDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	mediaPath := filepath.Join(videoDir, "v1.mp4")
+	if err := os.WriteFile(mediaPath, []byte("FAKEMP4DATA"), 0o644); err != nil {
+		t.Fatalf("write media: %v", err)
+	}
+	if err := deps.Videos.Upsert(videos.Video{ID: "v1", URL: "u", ChannelID: "chan1"}); err != nil {
+		t.Fatalf("seed video: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE videos SET media_path = ? WHERE id = ?`, mediaPath, "v1"); err != nil {
+		t.Fatalf("set media_path: %v", err)
+	}
+	access := &recordingStreamAccess{}
+	deps.StreamAccess = access
+	h := New(deps)
+	created := createShare(t, h, loginAndGetCookie(t, h), "v1", "never")
+
+	if rec := getPublic(t, h, "/api/s/"+created.Token+"/stream"); rec.Code != http.StatusOK {
+		t.Fatalf("public stream = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	if len(access.ids) != 1 || access.ids[0] != "v1" {
+		t.Fatalf("RecordAccess calls = %v, want [v1]", access.ids)
+	}
+}
