@@ -264,6 +264,7 @@ func (w *Worker) Run(ctx context.Context) {
 	if err := w.deps.Jobs.ResetOrphans(); err != nil {
 		w.deps.Logger.Error("reset orphans failed", logging.Err(err))
 	}
+	w.sweepStaging()
 
 	for {
 		if ctx.Err() != nil {

@@ -226,7 +226,7 @@ func (r *Runner) Download(ctx context.Context, req DownloadReq, onProgress func(
 		return nil, err
 	}
 
-	stagingDir := filepath.Join(r.cfg.MediaDir, ".staging", req.VideoID)
+	stagingDir := filepath.Join(stagingRoot(r.cfg.MediaDir), req.VideoID)
 	if err := os.MkdirAll(stagingDir, 0o750); err != nil {
 		return nil, fmt.Errorf("ytdlp: create staging dir: %w", err)
 	}
