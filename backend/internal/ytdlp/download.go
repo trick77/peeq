@@ -252,7 +252,9 @@ func (r *Runner) Download(ctx context.Context, req DownloadReq, onProgress func(
 	// video it belongs to.
 	ctx = withCallLabel(ctx, req.VideoID)
 
+	watch := WatchFrom(ctx)
 	onLine := func(line string) {
+		watch.Reset()
 		if p, ok := parseProgressLine(line); ok {
 			if onProgress != nil {
 				onProgress(p)
@@ -302,8 +304,13 @@ func (r *Runner) Download(ctx context.Context, req DownloadReq, onProgress func(
 	var track CaptionTrack
 	if !req.SkipSubtitles {
 		// Spaced from the media call like any two YouTube calls, inside the
-		// held turn: at most one gap, which the watchdog easily absorbs.
-		if err := r.gapWithin(ctx); err != nil {
+		// held turn. The watch is paused across the gap: it is as long as the
+		// delay setting says, and a watchdog that counted it threw away the
+		// finished media.
+		watch.Pause()
+		err := r.gapWithin(ctx)
+		watch.Reset()
+		if err != nil {
 			_ = os.RemoveAll(stagingDir)
 			return nil, err
 		}

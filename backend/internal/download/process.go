@@ -226,8 +226,9 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 	}
 
 	// Inactivity watchdog: armed when yt-dlp actually starts, reset on every
-	// progress update; if it fires, it cancels jobCtx (killing the child),
-	// which surfaces as a retry below.
+	// line it prints, paused while the Runner itself waits between the media
+	// and the caption call (ytdlp.Watch); if it fires, it cancels jobCtx
+	// (killing the child), which surfaces as a retry below.
 	//
 	// Armed on the start hook rather than here, because Download does not run
 	// yt-dlp immediately: the shared YouTube queue makes the call wait its turn first,
@@ -248,7 +249,8 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 		}
 	}
 
-	res, dlErr := w.deps.Runner.Download(ytdlp.WithStartHook(jobCtx, watchdog.Start), req, onProgress)
+	dlCtx := ytdlp.WithWatch(ytdlp.WithStartHook(jobCtx, watchdog.Start), watchdog)
+	res, dlErr := w.deps.Runner.Download(dlCtx, req, onProgress)
 
 	watchdog.Stop()
 	// Capture whether jobCtx was cancelled (by the watchdog or a user
