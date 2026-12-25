@@ -19,17 +19,16 @@ import (
 
 // settleCanceled writes the canceled outcome for a job: it marks the job
 // canceled in the store (idempotent — a store-path Cancel may already have
-// done so) and returns its video to 'new'. It is the single funnel for every
+// done so) and returns its video to what it was before it was queued (see
+// videos.Store.SettleCanceledDownload). It is the single funnel for every
 // cancel path — the flag path and every ErrNotRunning from a guarded write —
 // so the job/video end state can never diverge across those paths.
-func (w *Worker) settleCanceled(job *jobs.Job, video *videos.Video) {
+func (w *Worker) settleCanceled(job *jobs.Job) {
 	if _, err := w.deps.Jobs.Cancel(job.ID); err != nil {
 		w.deps.Logger.Error("mark canceled failed", "job_id", job.ID, logging.Err(err))
 	}
-	if video != nil {
-		if err := w.deps.Videos.SetStatus(video.ID, videos.StatusNew, ""); err != nil {
-			w.deps.Logger.Error("reset video status failed", "video_id", video.ID, logging.Err(err))
-		}
+	if err := w.deps.Videos.SettleCanceledDownload(job.ID); err != nil {
+		w.deps.Logger.Error("reset video status failed", "video_id", job.VideoID, logging.Err(err))
 	}
 }
 
@@ -167,7 +166,7 @@ func (w *Worker) retry(job *jobs.Job, video *videos.Video, msg string, hostSide 
 	switch err := w.deps.Jobs.BumpAfter(job.ID, newAttempts, msg, backoff); {
 	case errors.Is(err, jobs.ErrNotRunning):
 		// Canceled out from under us: settle as canceled and do not requeue.
-		w.settleCanceled(job, video)
+		w.settleCanceled(job)
 		return
 	case err != nil:
 		w.deps.Logger.Error("bump failed", "job_id", job.ID, logging.Err(err))
@@ -195,7 +194,7 @@ func (w *Worker) retry(job *jobs.Job, video *videos.Video, msg string, hostSide 
 func (w *Worker) succeed(ctx context.Context, job *jobs.Job, video *videos.Video, res *ytdlp.Result) {
 	switch err := w.complete(ctx, job, video, res); {
 	case errors.Is(err, jobs.ErrNotRunning):
-		w.settleCanceled(job, video)
+		w.settleCanceled(job)
 		return
 	case err != nil:
 		w.deps.Logger.Error("persist download failed", "job_id", job.ID, "video_id", video.ID, logging.Err(err))
@@ -310,7 +309,7 @@ func (w *Worker) fail(job *jobs.Job, video *videos.Video, attempts int, msg stri
 		"gate", gateReason, "err", msg)
 	switch err := w.deps.Jobs.Fail(job.ID, attempts, msg); {
 	case errors.Is(err, jobs.ErrNotRunning):
-		w.settleCanceled(job, video)
+		w.settleCanceled(job)
 		return
 	case err != nil:
 		w.deps.Logger.Error("finish failed", "job_id", job.ID, logging.Err(err))

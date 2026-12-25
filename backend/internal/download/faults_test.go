@@ -81,13 +81,13 @@ func TestSettling_oneFailedWriteDoesNotStopTheRest(t *testing.T) {
 		about  string // the row the line names: "job_id" or "video_id"
 		check  func(*testing.T, *harness, *jobs.Job)
 	}{
-		"mark canceled failed": {jobState, func(h *harness, j *jobs.Job, v *videos.Video) { h.worker.settleCanceled(j, v) }, "job_id",
+		"mark canceled failed": {jobState, func(h *harness, j *jobs.Job, _ *videos.Video) { h.worker.settleCanceled(j) }, "job_id",
 			func(t *testing.T, h *harness, _ *jobs.Job) {
 				if s := h.videoStatus(t); s != videos.StatusNew {
 					t.Errorf("video status = %q, want new", s)
 				}
 			}},
-		"reset video status failed": {videoStatus, func(h *harness, j *jobs.Job, v *videos.Video) { h.worker.settleCanceled(j, v) }, "video_id",
+		"reset video status failed": {videoStatus, func(h *harness, j *jobs.Job, _ *videos.Video) { h.worker.settleCanceled(j) }, "video_id",
 			func(t *testing.T, h *harness, j *jobs.Job) {
 				if s := h.jobState(t, j.ID).State; s != jobs.StateCanceled {
 					t.Errorf("job state = %q, want canceled", s)
