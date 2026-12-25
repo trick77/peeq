@@ -303,7 +303,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 			w.emit(video.ID, videos.SummaryDone, PhaseEmbedding)
 			ectx, edone := run.step("embedding")
 			if err := w.embedAndStore(ectx, video, parsed, summary, nil); err != nil {
-				return true, w.failJob(ctx, job, video, run, err.Error())
+				return true, w.requeueJob(ctx, job, video, run, "embedding", err.Error())
 			}
 			edone()
 			outcome = "done_inbox_indexed"

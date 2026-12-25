@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trick77/peeq/internal/channels"
+	"github.com/trick77/peeq/internal/faulttest"
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/peeq/internal/ytdlp"
@@ -234,6 +236,38 @@ func TestInboxVideoOnAKeepReadsChannelIsIndexed(t *testing.T) {
 	}
 	if completer.calls != 4 {
 		t.Fatalf("completer called %d times, want exactly 4 (summary + classify + subcategories + in-depth)", completer.calls)
+	}
+}
+
+// An inbox read's summary is done before its index is written: an embedder
+// outage retries the job and leaves the summary the card shows alone.
+func TestInboxRead_embedFailureKeepsTheSummary(t *testing.T) {
+	h := newWorkerHarness(t)
+	if err := h.videos.Upsert(videos.Video{ID: "i1", URL: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	seedTranscript(t, h, "i1", writeInboxCaption(t, h, "i1"))
+	seedChannel(t, h, "UC1", "i1", true)
+	if _, err := h.jobs.Enqueue("i1"); err != nil {
+		t.Fatal(err)
+	}
+	log, logs := faulttest.Capture()
+	w := NewWorker(WorkerDeps{
+		Jobs: h.jobs, Videos: h.videos, Channels: channels.New(h.db), Rag: h.rag,
+		Summarizer: New(stepFaults{}), Embedder: failingEmbedder{},
+		EmbedModel: "test-model", EmbedDim: 1536, Logger: log,
+	})
+
+	if _, err := w.processOne(t.Context()); err == nil {
+		t.Fatal("processOne: no error, want the embed failure")
+	}
+
+	logs.Want(t, "step failed", "step", "embedding", "video_id", "i1")
+	if got := h.read(t, `SELECT summary_status FROM videos`); got != videos.SummaryDone {
+		t.Errorf("summary_status = %q, want done", got)
+	}
+	if got := h.read(t, `SELECT state FROM summary_jobs`); got != "pending" {
+		t.Errorf("job = %q, want it pending for a retry", got)
 	}
 }
 
