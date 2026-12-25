@@ -115,6 +115,17 @@ func (s *Scheduler) revive(videoID string, e ytdlp.ChannelEntry, sub *channels.S
 	if v != nil && v.DownloadedAt != "" {
 		return false, s.d.Ledger.SetState(videoID, channelvideos.StateQueued)
 	}
+	// Added by hand and still on its way: the job in the queue is the answer,
+	// and a second one would download the video twice.
+	if v != nil {
+		active, err := s.d.Videos.HasActiveDownload(videoID)
+		if err != nil {
+			return false, err
+		}
+		if active {
+			return false, s.d.Ledger.SetState(videoID, channelvideos.StateQueued)
+		}
+	}
 	if sub.Autodownload {
 		if err := s.enqueueAuto(e, sub); err != nil {
 			return false, err
