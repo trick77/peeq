@@ -258,6 +258,22 @@ describe("Activity, what comes next", () => {
     await waitFor(() => expect(listUpcoming).toHaveBeenCalledTimes(2));
   });
 
+  it("asks again about a run whose instant has passed", async () => {
+    // A scan that found nothing moves no job and writes no event: only its
+    // next run changes, and the row must not stay at the instant gone by.
+    vi.mocked(listUpcoming)
+      .mockResolvedValueOnce({ items: [scan("Alpha", -5)], truncated: 0 })
+      .mockResolvedValue({ items: [scan("Alpha", 120)], truncated: 0 });
+    const { update } = show();
+    await waitFor(() => expect(listUpcoming).toHaveBeenCalledTimes(2));
+    expect(
+      await within(rowOf("Alpha")).findByText("in 2h"),
+    ).toBeInTheDocument();
+    // Nothing is overdue any more, so a render asks nothing.
+    update({});
+    expect(listUpcoming).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the log on screen when the schedule cannot be loaded", async () => {
     vi.mocked(listUpcoming).mockRejectedValue(new Error("boom"));
     vi.mocked(listActivity).mockResolvedValue(log([ev()]));
@@ -374,6 +390,59 @@ describe("Activity, the log", () => {
     update({ live: [ev(), ev({ id: 99, subject: "Fresh one" })] });
     expect(await screen.findByText("Fresh one")).toBeInTheDocument();
     expect(screen.getAllByText("A clip")).toHaveLength(1);
+  });
+
+  it("keeps the newest on top when the whole log fits a page", async () => {
+    // Collected live while another page was open, oldest first.
+    vi.mocked(listActivity).mockResolvedValue(
+      log([ev({ id: 3, subject: "Third" }), ev({ id: 2, subject: "Second" })]),
+    );
+    show({
+      live: [
+        ev({ id: 1, subject: "First" }),
+        ev({ id: 2, subject: "Second" }),
+        ev({ id: 3, subject: "Third" }),
+      ],
+    });
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByText(/^(First|Second|Third)$/)
+          .map((el) => el.textContent),
+      ).toEqual(["Third", "Second", "First"]),
+    );
+  });
+
+  it("leaves a live event older than the page to paging back", async () => {
+    // The live buffer is not gapless: the stream has no replay, so a restart
+    // loses what happened meanwhile. An old live row below the page would
+    // become the cursor, and the rows between it and the page never load.
+    const stale = ev({ id: 2, subject: "Stale" });
+    vi.mocked(listActivity)
+      .mockResolvedValueOnce(
+        log(
+          [ev({ id: 9, subject: "Ninth" }), ev({ id: 8, subject: "Eighth" })],
+          true,
+        ),
+      )
+      .mockResolvedValueOnce(log([ev({ id: 5, subject: "Missed" }), stale]));
+    const user = userEvent.setup();
+    const { update } = show({ live: [stale] });
+    await screen.findByText("Eighth");
+    await waitFor(() => expect(screen.queryByText("Stale")).toBeNull());
+    // The same holds for the live merge once the page is on screen.
+    update({ live: [stale, ev({ id: 10, subject: "Tenth" })] });
+    await screen.findByText("Tenth");
+    expect(screen.queryByText("Stale")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: LOAD_MORE }));
+    await screen.findByText("Missed");
+    expect(vi.mocked(listActivity).mock.calls[1][0]).toBe(8);
+    expect(
+      screen
+        .getAllByText(/^(Tenth|Ninth|Eighth|Missed|Stale)$/)
+        .map((el) => el.textContent),
+    ).toEqual(["Tenth", "Ninth", "Eighth", "Missed", "Stale"]);
   });
 
   it("names the days", async () => {

@@ -15,6 +15,21 @@ function matchesSearch(e: ActivityEvent, search: string): boolean {
   );
 }
 
+// newestFirst is the server's order (id descending), which paging back from
+// the last row relies on.
+function newestFirst(events: ActivityEvent[]): ActivityEvent[] {
+  return events.sort((a, b) => b.id - a.id);
+}
+
+// reachOf is the id the rows held reach back to while the server has more
+// behind them; 0 once they are the whole log. A live event at or below it is
+// left to paging back: App's live buffer is not gapless (the stream has no
+// replay), and such a row under the page would become loadMore's cursor and
+// skip everything between it and the page.
+function reachOf(rows: ActivityEvent[], hasMore: boolean): number {
+  return hasMore && rows.length > 0 ? rows[rows.length - 1].id : 0;
+}
+
 // useActivityLog holds the log of finished work, newest first. The search is a
 // server query, because the client only holds the pages it has loaded. The live
 // events come from App, which owns the one SSE subscription: the hub has no
@@ -48,15 +63,19 @@ export function useActivityLog(live: ActivityEvent[], search: string) {
         const previousQuery = answeredQuery.current;
         answeredQuery.current = query;
         const newest = page.events.length > 0 ? page.events[0].id : null;
+        const reach = reachOf(page.events, page.has_more);
         setEvents((prev) => {
           const ids = new Set(page.events.map((e) => e.id));
           const liveOnly = prev.filter(
             (e) =>
               !ids.has(e.id) &&
+              e.id > reach &&
               matchesSearch(e, query) &&
               (previousQuery === query || (newest !== null && e.id > newest)),
           );
-          return [...liveOnly, ...page.events];
+          // By id, not live rows first: App collects more live events than a
+          // page holds, so the older ones belong BELOW this page's rows.
+          return newestFirst([...liveOnly, ...page.events]);
         });
         setHasMore(page.has_more);
         setLoaded(true);
@@ -77,14 +96,14 @@ export function useActivityLog(live: ActivityEvent[], search: string) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- merges the live buffer into the paged rows
     setEvents((prev) => {
       const seen = new Set(prev.map((e) => e.id));
+      const reach = reachOf(prev, hasMore);
       const fresh = live.filter(
-        (e) => !seen.has(e.id) && matchesSearch(e, query),
+        (e) => !seen.has(e.id) && e.id > reach && matchesSearch(e, query),
       );
       if (fresh.length === 0) return prev;
-      // live is oldest to newest; the newest goes on top.
-      return [...fresh.reverse(), ...prev];
+      return newestFirst([...fresh, ...prev]);
     });
-  }, [live, query]);
+  }, [live, query, hasMore]);
 
   // Pages back from the oldest row held. Keyset, not offset, so a live event
   // arriving mid-read cannot shift the window and duplicate a row.
