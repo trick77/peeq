@@ -274,8 +274,10 @@ func (s *Store) EnqueueMissing() (int64, error) {
 	return res.RowsAffected()
 }
 
-// ResetOrphans returns jobs left 'running' by a crashed process to 'pending'.
+// ResetOrphans returns jobs left 'running' by a stopped process to 'pending',
+// and gives back the attempt ClaimNext counted: a restart is not the analysis
+// failing, and a deploy must not use up the retries.
 func (s *Store) ResetOrphans() error {
-	_, err := s.db.Exec(`UPDATE summary_jobs SET state='pending', started_at=NULL WHERE state='running'`)
+	_, err := s.db.Exec(`UPDATE summary_jobs SET state='pending', started_at=NULL, attempts=MAX(attempts-1, 0) WHERE state='running'`)
 	return err
 }
