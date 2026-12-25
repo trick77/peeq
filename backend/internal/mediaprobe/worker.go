@@ -117,7 +117,8 @@ func (w *Worker) pass(ctx context.Context) bool {
 // probe reads one file and records the attempt, under a panic guard: this
 // parses the output of an external binary and must not take the process down.
 //
-// Both outcomes write. A failure stores a zero result, which still stamps
+// Both outcomes write, unless a shutdown cut the probe short. A failure stores
+// a zero result, which still stamps
 // probed_at — that is what stops a deleted or corrupt file being retried on
 // every pass forever. It also means the loop always converges: each pass
 // either advances or the store itself is broken.
@@ -133,6 +134,12 @@ func (w *Worker) probe(ctx context.Context, c videos.ProbeCandidate) {
 
 	info, err := w.d.Prober.Probe(pctx, c.MediaPath)
 	if err != nil {
+		// A shutdown killed the probe: that says nothing about the file, so
+		// it stays unprobed for the next boot. The probe's own timeout is a
+		// failure like any other and is recorded.
+		if ctx.Err() != nil {
+			return
+		}
 		w.d.Logger.Warn("probe failed", "video_id", c.ID, "media_path", c.MediaPath, logging.Err(err))
 		info = Info{}
 	}
