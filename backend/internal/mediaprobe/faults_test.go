@@ -68,6 +68,30 @@ func TestPass_oneBrokenVideoDoesNotStopTheBatch(t *testing.T) {
 	}
 }
 
+// cancellingProber stands for ffprobe killed by a shutdown: it cancels the
+// pass and fails with the context's own error.
+type cancellingProber struct{ cancel context.CancelFunc }
+
+func (p cancellingProber) Probe(ctx context.Context, _ string) (Info, error) {
+	p.cancel()
+	return Info{}, ctx.Err()
+}
+
+// A probe cut short by a shutdown says nothing about the file: stamping it as
+// probed would store an empty result nothing ever retries.
+func TestPass_probeCutByShutdownIsNotRecorded(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := newFakeStore([]videos.ProbeCandidate{{ID: "v1", MediaPath: "/m/v1.mp4"}})
+	w := NewWorker(Deps{Prober: cancellingProber{cancel}, Videos: store})
+
+	w.pass(ctx)
+
+	if _, wrote := store.wrote("v1"); wrote {
+		t.Error("v1 was recorded as probed")
+	}
+}
+
 // A failed listing is not a cancelled pass: the loop goes on.
 func TestPass_failedListingKeepsTheLoopRunning(t *testing.T) {
 	log, logs := faulttest.Capture()
