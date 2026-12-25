@@ -8,6 +8,7 @@ import {
   type UpcomingItem,
 } from "../../api";
 import type { SummaryJob } from "../../api/types";
+import { parseSqlUTC } from "../../format";
 
 // The scheduled kinds that can be skipped. Both endpoints are their own undo
 // when handed an instant, so one function per kind covers both directions. The
@@ -38,7 +39,12 @@ export type SkipState = { previousAt: string; busy: boolean };
 // laneSignature is which jobs exist and in what state. It is the refetch key
 // because App's poll hands down fresh arrays every 3 seconds while anything
 // runs: keyed on those, this would refetch for the whole length of a download.
-export function useSchedule(laneSignature: string) {
+//
+// now is the page's minute tick. Scheduled work that touches no job moves its
+// own next run and nothing else, and it says nothing either: a scan that found
+// nothing writes no event. So a row whose instant has passed is asked about
+// again, at once and then every tick, until the answer moves it.
+export function useSchedule(laneSignature: string, now: number) {
   const [items, setItems] = useState<UpcomingItem[]>([]);
   const [truncated, setTruncated] = useState(0);
   // Settled at least once. Never reset, or every job that starts or ends would
@@ -49,6 +55,13 @@ export function useSchedule(laneSignature: string) {
   const [nonce, setNonce] = useState(0);
   const [skipped, setSkipped] = useState<Record<string, SkipState>>({});
   const [skipError, setSkipError] = useState<string | null>(null);
+  const overdue = items.some((i) => i.at && parseSqlUTC(i.at).getTime() <= now);
+  // An effect of its own, not a key of the fetch below: keyed there, the row
+  // moving back out of "overdue" would fetch once more for nothing.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- asks again while a run is overdue
+    if (overdue) setNonce((n) => n + 1);
+  }, [overdue, now]);
 
   useEffect(() => {
     let active = true;

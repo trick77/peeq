@@ -105,7 +105,7 @@ export function Activity({
       ].join(","),
     [jobs, summaries],
   );
-  const schedule = useSchedule(laneSignature);
+  const schedule = useSchedule(laneSignature, now);
   const log = useActivityLog(live, search);
 
   const [cancelError, setCancelError] = useState<string | null>(null);
