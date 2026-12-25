@@ -79,6 +79,35 @@ func TestScan_parkedVideoOffListing_autodownloadQueuesFromTheLedgerRow(t *testin
 	}
 }
 
+// The same hand-added video, caught while its download is still queued or
+// running: nothing on the row says "finished" yet, but it has a job. A revive
+// that enqueued it again downloaded it twice; one that offered it in the inbox
+// asked about a video already on its way.
+func TestScan_parkedVideoOffListing_alreadyQueued_isNotRequeued(t *testing.T) {
+	for name, autodownload := range map[string]bool{"autodownload": true, "inbox": false} {
+		t.Run(name, func(t *testing.T) {
+			h := parkedHarness(t, autodownload)
+			dropFromListing(t, h)
+			backdate(t, h, "v1")
+			if _, err := h.videos.UpsertAndEnqueueDownload(videos.Video{
+				ID: "v1", URL: "https://www.youtube.com/watch?v=v1", Title: "v1", ChannelID: "UC1",
+			}, 100); err != nil {
+				t.Fatal(err)
+			}
+			useProber(t, h, &fakeProber{availability: "public"})
+
+			scanAgain(t, h)
+
+			if jobsList, _ := h.jobs.ListQueue(100); len(jobsList) != 1 {
+				t.Fatalf("jobs = %d, want the 1 it already had", len(jobsList))
+			}
+			if st := h.ledgerState("v1"); st != channelvideos.StateQueued {
+				t.Fatalf("v1 state = %q, want %q", st, channelvideos.StateQueued)
+			}
+		})
+	}
+}
+
 // The user's likeliest reaction to a misclassified video is to add it by hand,
 // which leaves the ledger row parked while the videos row is complete. A
 // revive must not undo that: re-queueing a finished video wipes its thumbnail

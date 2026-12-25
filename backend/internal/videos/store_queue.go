@@ -69,6 +69,20 @@ func (s *Store) UpsertAndEnqueueDownload(v Video, priority int) (int64, error) {
 	return jobID, nil
 }
 
+// HasActiveDownload reports whether the video has a download job still
+// pending or running. The status column cannot answer that: 'queued' outlives
+// a job that was cancelled before this store settled such rows.
+func (s *Store) HasActiveDownload(videoID string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM download_jobs WHERE video_id = ? AND state IN ('pending', 'running'))`,
+		videoID).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("active download for %s: %w", videoID, err)
+	}
+	return n == 1, nil
+}
+
 // SettleCanceledDownload takes the video of a cancelled download job out of
 // the queue states, back to what its row says it is: 'downloaded' while it
 // still has a file, 'tombstoned' if it once had one, 'new' otherwise.
