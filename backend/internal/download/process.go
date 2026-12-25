@@ -60,7 +60,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 	// before writing any other state (single writer, cancel wins) and before
 	// SetStatus/Download, so a canceled job never starts downloading.
 	if w.wasCanceled() {
-		w.settleCanceled(job, video)
+		w.settleCanceled(job)
 		return
 	}
 	if verr != nil {
@@ -79,7 +79,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 		w.deps.Logger.Error("load settings failed", "job_id", job.ID, logging.Err(serr))
 		switch err := w.deps.Jobs.BumpAfter(job.ID, job.Attempts, "load settings: "+serr.Error(), w.deps.PollInterval); {
 		case errors.Is(err, jobs.ErrNotRunning):
-			w.settleCanceled(job, video)
+			w.settleCanceled(job)
 		case err != nil:
 			w.deps.Logger.Error("requeue after settings error failed", "job_id", job.ID, logging.Err(err))
 		}
@@ -117,7 +117,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 			return err
 		})
 		if w.wasCanceled() {
-			w.settleCanceled(job, video)
+			w.settleCanceled(job)
 			return
 		}
 		if ctx.Err() != nil {
@@ -272,7 +272,7 @@ func (w *Worker) process(ctx context.Context, job *jobs.Job) {
 	// that must not be run through the ytdlp taxonomy.
 	switch {
 	case canceled:
-		w.settleCanceled(job, video)
+		w.settleCanceled(job)
 	case ctx.Err() != nil:
 		// Parent shutdown mid-download: leave the job 'running' so the next
 		// boot's ResetOrphans reclaims it. Do not write a terminal state.

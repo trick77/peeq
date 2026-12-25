@@ -364,6 +364,13 @@ func (w *Worker) Cancel(jobID int64) bool {
 		w.deps.Logger.Error("cancel pending job failed", "job_id", jobID, logging.Err(err))
 		return false
 	}
+	if canceled {
+		// The job never ran, so nothing else will take its video back out of
+		// 'queued'.
+		if err := w.deps.Videos.SettleCanceledDownload(jobID); err != nil {
+			w.deps.Logger.Error("reset video status failed", "job_id", jobID, logging.Err(err))
+		}
+	}
 	return canceled
 }
 

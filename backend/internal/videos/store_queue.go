@@ -69,6 +69,32 @@ func (s *Store) UpsertAndEnqueueDownload(v Video, priority int) (int64, error) {
 	return jobID, nil
 }
 
+// SettleCanceledDownload takes the video of a cancelled download job out of
+// the queue states, back to what its row says it is: 'downloaded' while it
+// still has a file, 'tombstoned' if it once had one, 'new' otherwise.
+// Enqueueing overwrote that status, and a video that was in the Library
+// before must not leave it because a re-download was called off.
+//
+// A video with another job still pending or running is left alone: that job
+// owns the status.
+func (s *Store) SettleCanceledDownload(jobID int64) error {
+	_, err := s.db.ExecContext(context.Background(), `
+UPDATE videos
+   SET status = CASE
+         WHEN media_path <> '' THEN ?
+         WHEN downloaded_at IS NOT NULL THEN ?
+         ELSE ? END,
+       error_message = ''
+ WHERE id = (SELECT video_id FROM download_jobs WHERE id = ?)
+   AND NOT EXISTS (SELECT 1 FROM download_jobs j
+                    WHERE j.video_id = videos.id AND j.state IN ('pending', 'running'))`,
+		StatusDownloaded, StatusTombstoned, StatusNew, jobID)
+	if err != nil {
+		return fmt.Errorf("settle canceled download job %d: %w", jobID, err)
+	}
+	return nil
+}
+
 func enqueueTx(ctx context.Context, tx store.DBTX, id string, priority int) (int64, error) {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE videos SET status = ?, error_message = '' WHERE id = ?`, StatusQueued, id)
