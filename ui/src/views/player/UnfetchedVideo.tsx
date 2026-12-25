@@ -96,9 +96,10 @@ export function UnfetchedVideo({
         onOpenInboxVideo(nextID);
         return;
       }
-      // Nothing left to move to: an ignore has nothing to show, so leave.
-      if (kind === "ignored") {
-        onDismissed?.();
+      // Nothing left to move to: an ignore has nothing to show, so leave. A
+      // cold link has nowhere to leave to, and says so on the page instead.
+      if (kind === "ignored" && onDismissed) {
+        onDismissed();
         return;
       }
       setDecided(kind);
