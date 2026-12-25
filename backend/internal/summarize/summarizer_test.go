@@ -373,6 +373,23 @@ func TestKeyPoints_isNotAShortGate(t *testing.T) {
 // share page, so the debris the prompt already forbids is also taken out of the
 // reply: a ">>" speaker marker copied out of the captions, a leading bullet, and
 // quotes wrapped around the whole line.
+// A reply cut at the cap is truncated JSON, and stored as "no key points" it
+// is never asked for again. Refusing the cut hands it to the job's retry.
+func TestKeyPoints_refusesACutAtTheCap(t *testing.T) {
+	var refuses bool
+	s := New(completerFunc(func(ctx context.Context, _ []llm.Message) (string, error) {
+		refuses = llm.FailOnCutFrom(ctx)
+		return `{"key_points":[{"ts":0,"text":"intro"}]}`, nil
+	}))
+	cues := []subtitles.Cue{{StartSeconds: 0, Text: "intro"}}
+	if _, _, err := s.KeyPoints(context.Background(), "A summary.", cues, []Chapter{{TS: 0, Title: "Intro", Source: "yt-dlp"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !refuses {
+		t.Error("the key-points call did not ask for FailOnCut")
+	}
+}
+
 func TestKeyPoints_sanitizesModelText(t *testing.T) {
 	s := New(completerFunc(func(_ context.Context, _ []llm.Message) (string, error) {
 		return `{"chapters":[{"ts":0,"title":">> Intro"}],` +

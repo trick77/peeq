@@ -147,8 +147,7 @@ const (
 	// allowance on top is the model profile's, added by llmwire. Each is a
 	// runaway backstop sized well above the longest legitimate answer, never a
 	// length target: a call that hits it ends "length", which on a summary is a
-	// partial answer and on the key-points JSON is a parse failure that drops
-	// every point.
+	// partial answer and on the key-points JSON a failed call the job retries.
 
 	// summaryMaxAnswerTokens bounds the three summary calls: the single pass,
 	// and the coarse map and reduce a long transcript takes instead. The prompts
@@ -424,7 +423,11 @@ func (s *Summarizer) KeyPoints(ctx context.Context, summary string, cues []subti
 	//
 	// NOT llm.ShortGate. Chapter titles and key-point text are what a reader
 	// sees in the Player, which is exactly what ShortGate's doc rules out.
-	kpCtx := llm.AsJSONObject(llm.WithMaxAnswerTokens(ctx, keypointsMaxAnswerTokens))
+	//
+	// FailOnCut: a reply cut at the cap is truncated JSON, which the worker
+	// would store as "no key points" for good. The cut varies per call on a
+	// reasoning model, and the job's retry is the path behind it.
+	kpCtx := llm.AsJSONObject(llm.WithMaxAnswerTokens(llm.FailOnCut(ctx), keypointsMaxAnswerTokens))
 	raw, err := s.c.Complete(kpCtx, []llm.Message{
 		{Role: "system", Content: kpPrompt + keyPointRules},
 		{Role: "user", Content: "SUMMARY:\n" + summary + "\n\nCUE INDEX (seconds: text):\n" + cueIndex},
