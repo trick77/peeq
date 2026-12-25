@@ -52,7 +52,11 @@ func (w *Worker) classifyStep(video *videos.Video, run *analysisRun, summary str
 	// applied=false means the user picked a category by hand while this call
 	// was in flight, and theirs won.
 	done("category", category, "applied", applied)
-	if !applied {
+	// An unusable reply normalizes to uncategorized, and writing that over
+	// itself still counts as applied. It is no category to label under: the
+	// marker labelStep would leave hides the video from the subcategory sweep
+	// after the classify sweep finds its real category.
+	if !applied || category == videos.UncategorizedCategory {
 		return ""
 	}
 	return category
