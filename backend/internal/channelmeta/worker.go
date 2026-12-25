@@ -192,6 +192,12 @@ func (w *Worker) refresh(ctx context.Context, cached *channels.Channel) {
 			// second full resolve at boot would be wasted work.
 			return
 		}
+		if ytdlp.IsRefused(err) {
+			// The gate closed while the call waited its turn. Unsettled, the
+			// channel is claimed again once Run's own gate lets a pass
+			// through; until then that gate is what keeps this from looping.
+			return
+		}
 		w.settle(channelID)
 	}()
 
@@ -219,6 +225,12 @@ func (w *Worker) refresh(ctx context.Context, cached *channels.Channel) {
 	if err != nil && ctx.Err() != nil {
 		// Shutdown mid-refresh: not a failure, not a stall. See the deferred
 		// settle above for why nothing is written.
+		return
+	}
+	if ytdlp.IsRefused(err) {
+		// Not a failed refresh: nothing was asked of YouTube. No Activity
+		// row, the cookie or the kill switch already says why.
+		w.d.Logger.Info("channel metadata refresh refused", "channel_id", channelID, logging.Err(err))
 		return
 	}
 	if err != nil {

@@ -107,7 +107,12 @@ func (f *Refresher) Resolve(ctx context.Context, channelID string, cached *chann
 		// recording it would stamp resolved_at and hide the channel from the
 		// next boot's resolve pass. A fired stall cap cancels ctx too, and that
 		// IS an attempt — see interruptedByShutdown for how they are told apart.
-		if !interruptedByShutdown(ctx) {
+		//
+		// Nor is a call the Runner refused: it never reached YouTube, so it
+		// says nothing about the channel, and skipping the stamp cannot cost a
+		// YouTube call either. Every retry is refused the same way until the
+		// gate reopens.
+		if !interruptedByShutdown(ctx) && !ytdlp.IsRefused(err) {
 			recordAttempt()
 		}
 		return err
