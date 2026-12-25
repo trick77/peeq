@@ -169,18 +169,17 @@ func newScanHarness(t *testing.T) *scanHarness {
 		activity:     &fakeRecorder{},
 		cookieStatus: "valid",
 	}
-	h.sched = h.buildSched(h.jobs)
+	h.sched = h.buildSched()
 	return h
 }
 
-// buildSched constructs a Scheduler over the harness's stores with the given
-// job enqueuer and the frozen clock.
-func (h *scanHarness) buildSched(j JobEnqueuer) *Scheduler {
+// buildSched constructs a Scheduler over the harness's stores with the frozen
+// clock.
+func (h *scanHarness) buildSched() *Scheduler {
 	return New(Deps{
 		Channels:     h.channels,
 		Ledger:       h.ledger,
 		Videos:       h.videos,
-		Jobs:         j,
 		Settings:     h.settings,
 		Lister:       h.lister,
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
@@ -357,7 +356,7 @@ func TestScan_prefetchesPendingThumbnail(t *testing.T) {
 
 	h := newScanHarness(t)
 	h.images = media.FetchImageBytes
-	h.sched = h.buildSched(h.jobs) // rebuild with Images set
+	h.sched = h.buildSched() // rebuild with Images set
 	h.addAndSubscribe("UC1", false, "")
 	h.markBaselined("UC1", []string{"old1"})
 	h.lister.set("UC1", []ytdlp.ChannelEntry{
@@ -569,7 +568,7 @@ func TestScan_blockedCookie_flipsStatus(t *testing.T) {
 		t.Fatalf("seed cookie status: %v", err)
 	}
 	h.sched = New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
+		Channels: h.channels, Ledger: h.ledger, Videos: h.videos,
 		Settings:     h.settings,
 		Lister:       errLister{err: ytdlp.ErrBlocked},
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
@@ -616,7 +615,7 @@ func TestScanSkipsWhilePaused(t *testing.T) {
 	h.addAndSubscribe("UC1", false, "")
 	h.lister.set("UC1", []ytdlp.ChannelEntry{{ID: "v1", DurationSeconds: 600}})
 	h.sched = New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
+		Channels: h.channels, Ledger: h.ledger, Videos: h.videos,
 		Settings:      h.settings,
 		Lister:        h.lister,
 		CookieStatus:  func(context.Context) string { return h.cookieStatus },
@@ -658,7 +657,7 @@ func TestScanCountsDistinctChannelFailures(t *testing.T) {
 		onReset: func() { resets++ },
 	}
 	h.sched = New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
+		Channels: h.channels, Ledger: h.ledger, Videos: h.videos,
 		Settings:     h.settings,
 		Lister:       errLister{err: errors.New("boom")}, // neither ErrBlocked nor ErrCookieExpired
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
@@ -698,7 +697,6 @@ func TestScanErrNoCookieDoesNotCountTowardAutoPause(t *testing.T) {
 		Channels:     h.channels,
 		Ledger:       h.ledger,
 		Videos:       h.videos,
-		Jobs:         h.jobs,
 		Settings:     h.settings,
 		Lister:       errLister{err: ytdlp.ErrNoCookie},
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
@@ -755,7 +753,6 @@ func TestScan_anonymousAllowed_proceedsWithAbsentCookie(t *testing.T) {
 		Channels:       h.channels,
 		Ledger:         h.ledger,
 		Videos:         h.videos,
-		Jobs:           h.jobs,
 		Settings:       h.settings,
 		Lister:         h.lister,
 		CookieStatus:   func(context.Context) string { return h.cookieStatus },
@@ -858,7 +855,7 @@ func (h *scanHarness) autoUnsubscribeReason(channelID string) string {
 // errors.As, not a sentinel string.
 func (h *scanHarness) deletedSched() *Scheduler {
 	return New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
+		Channels: h.channels, Ledger: h.ledger, Videos: h.videos,
 		Settings:     h.settings,
 		Lister:       errLister{err: &ytdlp.TerminalError{Reason: channels.ReasonDeleted}},
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
@@ -871,7 +868,7 @@ func (h *scanHarness) deletedSched() *Scheduler {
 // *ytdlp.TerminalError of the given (non-deleted) reason.
 func (h *scanHarness) terminalSched(reason string) *Scheduler {
 	return New(Deps{
-		Channels: h.channels, Ledger: h.ledger, Videos: h.videos, Jobs: h.jobs,
+		Channels: h.channels, Ledger: h.ledger, Videos: h.videos,
 		Settings:     h.settings,
 		Lister:       errLister{err: &ytdlp.TerminalError{Reason: reason}},
 		CookieStatus: func(context.Context) string { return h.cookieStatus },
