@@ -80,8 +80,8 @@
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
-  /* .page's top inset, shared with the collapsed rail so its first icon starts
-     on the page's first line. */
+  /* .page's top inset, shared with the rail so its first tile starts on the
+     page's first line. */
   --page-pad-top: 32px;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", "JetBrains Mono", Menlo,
@@ -292,9 +292,6 @@ select.ui-control {
   color: inherit;
   opacity: 0.75;
 }
-.rail-nav-item .labelcount {
-  margin-left: auto;
-}
 /* The summary's 10px gap is the chevron's; the count sits 7px from the word. */
 details.tomb-sect > summary .labelcount {
   margin-left: -3px;
@@ -364,40 +361,22 @@ button {
 
 /* One column on a phone: the rail is not rendered there at all, the tab bar at
    the bottom is (shell/TabBar.tsx). Above the breakpoint the rail is a real
-   grid track, and collapsing it animates that track rather than sliding the
-   rail over the page — main is the 1fr beside it, so it reflows for free. The
-   breakpoint is written here as min-width: 768px and in JS as max-width: 767px
-   (shell/useMediaQuery.ts); the two must move together. */
+   grid track of one fixed width. The breakpoint is written here as
+   min-width: 768px and in JS as max-width: 767px (shell/useMediaQuery.ts); the
+   two must move together. */
 .app-shell {
   display: grid;
   grid-template-columns: 1fr;
   min-height: 100vh;
-  transition: grid-template-columns 200ms ease-out;
   /* --rail-w mirrors the first track, for the now-playing dock: it is
      position:fixed and so cannot sit in a grid column, but it must still start
-     exactly where the page does.
-
-     Deliberately a copy of the number rather than the source of it. Feeding it
-     into grid-template-columns would break the collapse animation — an
-     unregistered custom property does not interpolate, so the track would jump
-     instead of slide. The two must be edited together. */
+     exactly where the page does. The two must be edited together. */
   --rail-w: 0px;
 }
 @media (min-width: 768px) {
   .app-shell {
-    grid-template-columns: 216px 1fr;
-    --rail-w: 216px;
-  }
-  .app-shell.collapsed {
-    grid-template-columns: 64px 1fr;
-    --rail-w: 64px;
-  }
-}
-/* The track is the only thing that animates, and it still answers to the same
-   preference every other transition here does. */
-@media (prefers-reduced-motion: reduce) {
-  .app-shell {
-    transition: none;
+    grid-template-columns: 76px 1fr;
+    --rail-w: 76px;
   }
 }
 
@@ -416,13 +395,13 @@ button {
      past the visible area and cut the foot in half. */
   height: 100vh;
   height: 100dvh;
-  /* A short window (Split View, Stage Manager) can be shorter than brand +
-     nav + toggle + foot; scrolling keeps all of it reachable, not cut off. */
+  /* A short window (Split View, Stage Manager) can be shorter than nav +
+     foot; scrolling keeps all of it reachable, not cut off. */
   overflow-y: auto;
   overflow-x: hidden;
 }
 /* The iPad's home-indicator inset, under whatever is last (the foot, or the
-   toggle when there is no foot). A box, not .rail's padding-bottom: some
+   nav when there is no foot). A box, not .rail's padding-bottom: some
    engines drop a scroll container's end padding once it overflows, which is
    exactly the short-window case this is for. */
 .rail::after {
@@ -431,62 +410,10 @@ button {
   height: env(safe-area-inset-bottom, 0px);
 }
 
-/* The wordmark, and the one action that belongs to no page: adding something.
-   Collapsed there is no room for the word and the button stays alone. */
-.rail-brand {
-  padding: 10px 8px 6px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.rail-add {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-ui-sm);
-  color: var(--color-rail);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.rail-add:hover {
-  background: var(--color-rail-hover);
-}
-.rail-add.active {
-  background: var(--color-rail-sel);
-}
-/* The toggle shares .rail-nav-item's look (selectors below). Its row takes
-   the nav's 8px inline padding, so the glyph sits in every destination's
-   column and, collapsed, the 44px button centres the same way. Outside the
-   bottom-pinned foot on purpose: rows below it there moved it. */
-.rail-toggle {
-  padding: 0 8px 8px;
-  /* Pulls it up into the nav's 8px bottom padding, so it sits the same step
-     from the last destination as destinations sit from each other: flush
-     expanded, 2px collapsed (see .rail.collapsed .rail-toggle). */
-  margin-top: -8px;
-}
-/* Loom's wordmark exactly: Anthropic Serif at 21px/28px, weight 500, its own
-   #f4f0e8 — a shade the peeq scale does not carry (ink #faf9f5 is brighter,
-   ink-dim #e4e1d8 duller), so it is written literally rather than bent onto the
-   nearest token. 21px is likewise off peeq's six-step scale on purpose: this
-   row is a quotation, and half-quoting it would just look like a mistake.
-   No letter-spacing and no optical nudge — there is no mark left to centre the
-   word against, so the flex row's own centring is the whole story. */
-.rail-brand b {
-  display: block;
-  color: #f4f0e8;
-  font-family: var(--font-serif);
-  font-size: 1.3125rem;
-  font-weight: 500;
-  line-height: 1.75rem;
-}
-/* 8px here plus 6px on the item puts a nav glyph 14px from the rail's edge,
-   under the wordmark's first letter. The 8px bottom padding (here and
-   collapsed) is what .rail-toggle's negative margin pulls into; change one,
-   change the other. */
+/* The first tile starts on the same line as the page beside it: .page's top
+   inset. One variable, so they cannot drift. */
 .rail-nav {
-  padding: 8px 8px;
+  padding: var(--page-pad-top) 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -496,34 +423,33 @@ button {
   flex-direction: column;
   gap: 2px;
 }
-/* Hover only lights the background; selected darkens it and keeps the text
-   color. No border, no accent bar. */
-.rail-nav-item,
-.rail-collapse {
+/* A tile: the icon over one word. Hover only lights the background; selected
+   darkens it and lifts the word to ink. No border, no accent bar. */
+.rail-nav-item {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 11px;
-  height: 32px;
-  padding: 0 6px;
-  border-radius: var(--radius-ui-sm);
+  justify-content: center;
+  gap: 3px;
+  width: 60px;
+  height: 52px;
+  margin-inline: auto;
+  border-radius: var(--radius-ui);
   color: var(--color-rail);
-  text-decoration: none;
-  font-size: var(--text-ui);
-  line-height: 20px;
-  font-weight: 400;
-  border: 0;
-  position: relative;
-  transition:
-    background 0.15s,
-    color 0.15s;
-  background: none;
-  width: 100%;
-  text-align: left;
+  transition: background 0.15s;
 }
-/* nav icons are sized inline in Rail.tsx (18px expanded, 22px collapsed): the
-   inline width/height would beat any rule written here, so the size is set at
-   the one place that can win. .rail-nav-ic is only the positioning context the
-   count dot is pinned to. */
+.rail-nav-label {
+  font-size: var(--text-micro);
+  line-height: 12px;
+  white-space: nowrap;
+}
+.rail-nav-item.active .rail-nav-label {
+  color: var(--color-ink);
+}
+/* nav icons are sized inline in Rail.tsx: the inline width/height would beat
+   any rule written here, so the size is set at the one place that can win.
+   .rail-nav-ic is only the positioning context the count and the dot are pinned
+   to. */
 .rail-nav-ic {
   position: relative;
   display: grid;
@@ -546,8 +472,27 @@ button {
 .rail-nav-dot.update {
   background: var(--color-kept);
 }
-.rail-nav-item:hover:not(:disabled),
-.rail-collapse:hover {
+/* How many wait, over the icon's top-right corner. Pinned by its left edge, so
+   "99+" grows away from the glyph. The ring is the dot's, for its reason. */
+.rail-nav-count {
+  position: absolute;
+  top: -6px;
+  left: 11px;
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-ink);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 0 0 2px var(--color-panel);
+}
+.rail-nav-item:hover:not(:disabled) {
   background: var(--color-rail-hover);
 }
 /* "Now playing" with nothing playing. Unlike an empty Inbox this is not a page
@@ -560,53 +505,20 @@ button {
 .rail-nav-item.active {
   background: var(--color-rail-sel);
 }
-/* The dot's ring stands for the tile behind it: a panel-colored ring on a
-   hovered or selected tile reads as a notch cut into the icon. */
-.rail-nav-item:hover:not(:disabled) .rail-nav-dot {
+/* The ring stands for the tile behind it: a panel-colored ring on a hovered or
+   selected tile reads as a notch cut into the icon. */
+.rail-nav-item:hover:not(:disabled) :is(.rail-nav-dot, .rail-nav-count) {
   box-shadow: 0 0 0 2px var(--color-rail-hover);
 }
-.rail-nav-item.active .rail-nav-dot {
+.rail-nav-item.active :is(.rail-nav-dot, .rail-nav-count) {
   box-shadow: 0 0 0 2px var(--color-rail-sel);
-}
-/* ── Collapsed rail: ../music's icon column, 64px of it ──────────────────── */
-
-/* The 44px target is centred by its own margin-inline: auto, so the padding
-   here only has to stay out of its way — and 10px did not. The track is 64px
-   but .rail carries a 1px border-right, and Tailwind's preflight makes every
-   box border-box, so the nav's content box is 63px: 44 + 10 + 10 overflows it
-   by 1px and the rounded background bleeds over the border. 8px leaves 47px
-   for a 44px item, which auto-centres with room to spare. */
-/* The first icon's box starts on the same line as the page beside it: .page's
-   top inset. One variable, so they cannot drift. */
-.rail.collapsed .rail-brand {
-  padding: var(--page-pad-top) 8px 6px;
-}
-.rail.collapsed .rail-nav {
-  padding: 8px;
-}
-.rail.collapsed .rail-toggle {
-  margin-top: -6px;
-}
-.rail.collapsed .rail-add,
-.rail.collapsed .rail-nav-item,
-.rail.collapsed .rail-collapse {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  gap: 0;
-  margin-inline: auto;
-  justify-content: center;
-  border-radius: var(--radius-ui-lg);
 }
 
 .rail-foot {
   margin-top: auto;
-  /* The iPad's home-indicator inset is .rail's padding, not this: the foot
-     is not always there (collapsed, or nothing to say). */
+  /* The iPad's home-indicator inset is .rail::after, not this: the foot is only
+     there while the cookie is broken. */
   padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 /* Activity: what runs now as cards, everything else as one kind of line. */
@@ -815,35 +727,22 @@ button {
   border-bottom-color: var(--color-accent-dim);
 }
 
-/* The rail-foot status rows: a broken YouTube cookie, and the yt-dlp update
-   when one is waiting. .ytdlp-status joins each selector instead of getting a
-   parallel block, so the two rows cannot drift apart. */
-.cookie-status,
-.ytdlp-status {
+/* The rail foot's light: a broken YouTube cookie. */
+.cookie-status {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 11px;
+  justify-content: center;
+  width: 100%;
+  height: 40px;
   border-radius: var(--radius-ui-sm);
   background: var(--color-panel);
   border: 1px solid var(--color-border);
-  font-size: var(--text-label);
-  color: var(--color-muted);
-}
-.cookie-status {
-  text-align: left;
   cursor: pointer;
 }
 .cookie-status:hover {
   background: var(--color-rail-hover);
 }
-.cookie-status.compact {
-  justify-content: center;
-  height: 40px;
-  padding: 0;
-}
-.cookie-status .led,
-.ytdlp-status .led {
+.cookie-status .led {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -851,19 +750,9 @@ button {
   background: var(--color-online);
   box-shadow: 0 0 8px var(--color-online);
 }
-.cookie-status.warn .led,
-.ytdlp-status.warn .led {
+.cookie-status.warn .led {
   background: var(--color-danger);
   box-shadow: 0 0 8px var(--color-danger);
-}
-.cookie-status b,
-.ytdlp-status b {
-  color: var(--color-ink-dim);
-  font-weight: 600;
-}
-.ytdlp-status .ytdlp-detail {
-  font-size: 11px;
-  color: var(--color-faint);
 }
 
 /* main */
@@ -920,15 +809,6 @@ button {
   background: color-mix(in srgb, var(--color-panel) 94%, transparent);
   backdrop-filter: blur(14px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  /* Follows the rail's collapse instead of jumping to the new edge halfway
-     through it. Same duration and curve as the shell's own track transition,
-     and answers to the same preference. */
-  transition: left 200ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .nowdock {
-    transition: none;
-  }
 }
 /* Published back to the page so its bottom padding can clear the bar. 80px is
    the row's own height (56px tile + 12px above and below) plus the 3px
@@ -1749,7 +1629,7 @@ body:has(.nowdock) {
   flex-basis: 140px;
   min-width: 120px;
 }
-/* Beside the open rail a tablet has 484px for all three. */
+/* Beside the rail a 768px tablet has 624px for all three. */
 .toolrow .tools select {
   flex: 0 1 auto;
   min-width: 0;
@@ -6382,14 +6262,14 @@ details.tomb-sect[open] > summary svg {
   place-items: center;
   min-height: 60vh;
 }
-/* 1500px, not the 1020 this shipped with: the share page carries no 248px rail,
-   so at that cap a 16:9 video got ~580px of width on a window where the Player
-   gives it ~1070 — it read as a preview rather than a player. Measured in the
-   browser at a 1728px window: 1500 puts the shared video at ~1060 against the
-   Player's 1068. It stays a cap, not a fixed width — below it the 1fr column
-   shrinks with the window (and, having no rail to pay for, the share page is
-   then the wider of the two), and under 860px the aside drops beneath the video
-   and the video takes the full measure. */
+/* 1500px, not the 1020 this shipped with: the share page carries no rail, so
+   at that cap a 16:9 video got ~580px of width on a window where the Player
+   gave it ~1070 — it read as a preview rather than a player. Measured in the
+   browser at a 1728px window, the Player beside a 248px rail: 1500 puts the
+   shared video at ~1060 against the Player's 1068. It stays a cap, not a fixed
+   width — below it the 1fr column shrinks with the window (and, having no rail
+   to pay for, the share page is then the wider of the two), and under 860px the
+   aside drops beneath the video and the video takes the full measure. */
 .sharepage-main {
   max-width: 1500px;
   margin: 0 auto;
@@ -6798,11 +6678,12 @@ details.tomb-sect[open] > summary svg {
 .signin-logo .s1 {
   stop-color: #c25f34;
 }
-/* The rail's wordmark recipe, scaled: same serif, same weight 500, same literal
-   #f4f0e8 (see .rail-brand b for why that colour is written out rather than
-   bent onto a token). 32px because this one has nothing around it — but the
-   weight stays at 500, so it does not lay down more ink than the rail's and
-   read as a different wordmark. */
+/* Loom's wordmark recipe, scaled: same serif, same weight 500, its own #f4f0e8
+   — a shade the peeq scale does not carry (ink #faf9f5 is brighter, ink-dim
+   #e4e1d8 duller), so it is written literally rather than bent onto the nearest
+   token. 32px because this one has nothing around it — but the weight stays at
+   500, so it does not lay down more ink than loom's and read as a different
+   wordmark. */
 .signin-brand b {
   display: block;
   color: #f4f0e8;

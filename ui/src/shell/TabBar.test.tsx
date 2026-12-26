@@ -33,6 +33,15 @@ describe("TabBar", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // The sheet has room for the whole label; the rail's one word is not enough
+  // to say what can be added.
+  it("prints Add in full in the sheet", () => {
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByText("Add a video or channel")).toBeInTheDocument();
+    expect(screen.queryByText("Add")).toBeNull();
+  });
+
   it("closes the sheet on Escape", () => {
     renderBar();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
