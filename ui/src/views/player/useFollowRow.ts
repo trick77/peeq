@@ -10,15 +10,18 @@ export const OUTLINE_FADE = 28;
 // followTop is the scrollTop that brings `row` fully into `box`, moving as
 // little as it takes, or null when it is there already. A row taller than the
 // box shows its start.
+//
+// Whole pixels, because Chromium lands on those anyway: rounded so the row ends
+// up past the edge it is brought to, never short of it.
 export function followTop(
   box: Span,
   row: Span,
   scrollTop: number,
 ): number | null {
   if (row.top >= box.top && row.bottom <= box.bottom) return null;
-  const toTop = row.top - box.top;
-  const toBottom = row.bottom - box.bottom;
-  return scrollTop + (toTop < 0 ? toTop : Math.min(toTop, toBottom));
+  const atTop = Math.floor(scrollTop + row.top - box.top);
+  const atBottom = Math.ceil(scrollTop + row.bottom - box.bottom);
+  return row.top < box.top ? atTop : Math.min(atTop, atBottom);
 }
 
 // useFollowRow keeps the marked row of an outline in sight while the video
@@ -54,6 +57,10 @@ export function useFollowRow(
     const set = (kind: keyof Held, inside: boolean) => () => {
       held[kind] = inside;
     };
+    // The row the focus is on, kept while the window is without it: the browser
+    // reports the focus anew when the window gets it back, and the reader may
+    // have scrolled away from that row.
+    let focused: EventTarget | null = null;
     const listeners: Record<string, (event: Event) => void> = {
       pointerenter: set("pointer", true),
       pointerleave: (event) => {
@@ -66,11 +73,15 @@ export function useFollowRow(
       // scroll-padding alone does not do it: Firefox leaves a focused row where
       // it is once the row is inside the box, under the fade or not.
       focusin: (event) => {
+        if (event.target === focused) return;
+        focused = event.target;
         if (hasKeyboardFocus(box))
           reveal(box, event.target as Element, "instant");
       },
       focusout: (event) => {
         const to = (event as FocusEvent).relatedTarget as Node | null;
+        // Null when the window lost the focus.
+        if (to) focused = null;
         if (!box.contains(to)) follow(list, held);
       },
     };

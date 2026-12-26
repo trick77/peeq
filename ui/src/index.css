@@ -239,6 +239,9 @@ select.ui-control {
   overflow-x: auto;
   scrollbar-width: none;
 }
+.texttabs::-webkit-scrollbar {
+  display: none;
+}
 .texttabs button {
   flex: none;
   display: inline-flex;
@@ -2868,14 +2871,15 @@ button.sleeppick.armed {
 }
 /* Its own scroll box, so a long outline never moves the video off the page. It
    shows no bar: the page's stands right beside it. The fade at an edge says
-   that there is more behind it. --outline-fade is set by the Player; the scroll
-   padding keeps a row focused with the keyboard clear of the fade. */
+   that there is more behind it, so the box ends above the now-playing dock.
+   --outline-fade is set by the Player; the scroll padding keeps a row focused
+   with the keyboard clear of the fade. */
 .playoutline {
   --fade-top: 0px;
   --fade-bottom: 0px;
   position: sticky;
   top: var(--page-pad-top);
-  max-height: calc(100dvh - 2 * var(--page-pad-top));
+  max-height: calc(100dvh - 2 * var(--page-pad-top) - var(--dock-h, 0px));
   overflow-y: auto;
   scrollbar-width: none;
   scroll-padding-block: var(--outline-fade);
@@ -2949,6 +2953,10 @@ button.outrow:focus-visible {
   line-height: inherit;
   color: var(--color-muted);
   font-variant-numeric: tabular-nums;
+}
+/* A long word breaks rather than run into the time. */
+.outrow .tx {
+  overflow-wrap: anywhere;
 }
 .outrow.point {
   padding: 4px 10px 6px;

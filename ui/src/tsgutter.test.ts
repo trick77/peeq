@@ -4,13 +4,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { formatDuration } from "./format";
 
-// Every list that puts a timestamp in front of a line — chapters, highlights,
-// transcript cues, search matches — reserves a fixed gutter for it so the lines
-// all start on one left edge. (Answer sources are not one of them: a source row
-// stands for a whole video, several of whose moments the answer may have cited,
-// so it prints no stamp at all.) That alignment is pure layout,
-// and jsdom does none, so a rule that went back to min-width (which lets an
-// h:mm:ss stamp push its own line across, and only that line) would pass every
+// Every list that puts a timestamp beside a line reserves a fixed gutter for it.
+// In front of the line (chapters, highlights, transcript cues, search matches)
+// it makes the lines all start on one left edge; after it (the player's outline)
+// it makes them all wrap at one right edge. (Answer sources are not one of them:
+// a source row stands for a whole video, several of whose moments the answer may
+// have cited, so it prints no stamp at all.) That alignment is pure layout, and
+// jsdom does none, so a rule that went back to min-width (which lets an h:mm:ss
+// stamp shift its own line's edge, and only that line's) would pass every
 // component test. The CSS is read instead, the way gridlayout.test.ts and
 // tocgrid.test.ts read theirs.
 const HERE = dirname(fileURLToPath(import.meta.url));
