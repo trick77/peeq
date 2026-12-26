@@ -2895,7 +2895,14 @@ button.outrow:focus-visible {
   font-size: var(--text-label);
   color: var(--color-muted);
 }
-.outrow[aria-current] {
+/* Inset as a whole, so the mark's own background says which level it is on. */
+.outlist .under {
+  margin-left: 20px;
+}
+/* The hover above is the more specific rule: named here too, or a row just
+   clicked would only look hovered. */
+.outrow[aria-current],
+button.outrow[aria-current]:hover {
   background: var(--color-rail-sel);
   color: var(--color-ink);
 }

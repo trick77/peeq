@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { buildOutline } from "./chapters";
+import { Outline } from "./Outline";
+import { followTop } from "./useFollowRow";
+
+const entries = buildOutline(
+  [
+    { ts: 0, title: "Crossing", source: "llm" },
+    { ts: 100, title: "Low water", source: "llm" },
+  ],
+  [
+    { ts: 100, text: "It stops the ferry." },
+    { ts: 150, text: "It starts again." },
+  ],
+);
+
+const marked = () =>
+  [...document.querySelectorAll("[aria-current]")].map((el) => el.textContent);
+
+describe("Outline", () => {
+  it("marks the current row and no other", () => {
+    const { rerender } = render(<Outline entries={entries} seek={() => {}} />);
+    expect(marked()).toEqual([]);
+    rerender(<Outline entries={entries} current="chap-1" seek={() => {}} />);
+    expect(marked()).toEqual(["1:40Low water"]);
+    rerender(<Outline entries={entries} current="point-0" seek={() => {}} />);
+    expect(marked()).toEqual(["1:40It stops the ferry."]);
+  });
+
+  it("marks nothing where the rows are text", () => {
+    render(<Outline entries={entries} current="chap-1" />);
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(marked()).toEqual([]);
+  });
+
+  it("reports the row clicked and seeks to it", () => {
+    const seek = vi.fn();
+    const onPick = vi.fn();
+    render(<Outline entries={entries} seek={seek} onPick={onPick} />);
+    fireEvent.click(screen.getByRole("button", { name: /It stops/ }));
+    expect(onPick.mock.calls).toEqual([["point-0"]]);
+    expect(seek.mock.calls).toEqual([[100]]);
+  });
+
+  it("does neither when the click ended a text selection", () => {
+    const seek = vi.fn();
+    const onPick = vi.fn();
+    render(<Outline entries={entries} seek={seek} onPick={onPick} />);
+    const row = screen.getByRole("button", { name: /It stops/ });
+    window.getSelection()!.selectAllChildren(row);
+    fireEvent.click(row);
+    window.getSelection()!.removeAllRanges();
+    expect(onPick).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it("nests only the highlights that have a chapter", () => {
+    const { rerender } = render(<Outline entries={entries} />);
+    expect(screen.getByRole("list", { name: "Highlights" })).toHaveClass(
+      "under",
+    );
+    rerender(<Outline entries={buildOutline([], [{ ts: 5, text: "a" }])} />);
+    expect(screen.getByRole("list", { name: "Highlights" })).not.toHaveClass(
+      "under",
+    );
+  });
+});
+
+describe("following the marked row", () => {
+  const scrollTo = vi.fn();
+  // Where each row stands; the box shows 0 to 100.
+  let tops: Record<string, number>;
+
+  beforeEach(() => {
+    tops = { Crossing: 0, "Low water": 40, "It stops": 90, "It starts": 200 };
+    scrollTo.mockReset();
+    // jsdom has no layout and no Element.scrollTo.
+    Element.prototype.scrollTo = scrollTo;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (this.matches(".playoutline")) return new DOMRect(0, 0, 340, 100);
+        const row = Object.keys(tops).find((t) =>
+          this.textContent!.includes(t),
+        );
+        return new DOMRect(0, row ? tops[row] : 0, 340, 30);
+      },
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollTo;
+  });
+
+  const seek = () => {};
+  const beside = (current?: string) => (
+    <aside className="playoutline">
+      <Outline entries={entries} current={current} seek={seek} />
+    </aside>
+  );
+  const box = () => document.querySelector(".playoutline")!;
+
+  it("scrolls the box to a row outside it", () => {
+    const { rerender } = render(beside("chap-0"));
+    expect(scrollTo).not.toHaveBeenCalled();
+    rerender(beside("point-1"));
+    expect(scrollTo.mock.calls).toEqual([[{ top: 130, behavior: "smooth" }]]);
+  });
+
+  it("scrolls to a row that is only partly visible", () => {
+    render(beside("point-0"));
+    expect(scrollTo.mock.calls).toEqual([[{ top: 20, behavior: "smooth" }]]);
+  });
+
+  it("stays put while the row is visible", () => {
+    const { rerender } = render(beside("chap-0"));
+    rerender(beside("chap-1"));
+    expect(marked()).toEqual(["1:40Low water"]);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("scrolls nothing outside the box beside the video", () => {
+    render(<Outline entries={entries} current="point-1" seek={seek} />);
+    expect(marked()).toEqual(["2:30It starts again."]);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("waits for the pointer to leave, then catches up", () => {
+    const { rerender } = render(beside("chap-0"));
+    fireEvent.pointerEnter(box());
+    rerender(beside("point-1"));
+    expect(marked()).toEqual(["2:30It starts again."]);
+    expect(scrollTo).not.toHaveBeenCalled();
+    fireEvent.pointerLeave(box());
+    expect(scrollTo.mock.calls).toEqual([[{ top: 130, behavior: "smooth" }]]);
+  });
+
+  // A browser that takes a touch over for scrolling ends the pointer at once,
+  // with the finger still down.
+  it.each(["touchEnd", "touchCancel"] as const)(
+    "waits for the finger to lift (%s)",
+    (lift) => {
+      const { rerender } = render(beside("chap-0"));
+      fireEvent.pointerEnter(box());
+      fireEvent.touchStart(box(), { touches: [{}] });
+      fireEvent.pointerLeave(box());
+      rerender(beside("point-1"));
+      expect(scrollTo).not.toHaveBeenCalled();
+      fireEvent[lift](box(), { touches: [] });
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("leaves the box alone on leave when the row is visible", () => {
+    render(beside("chap-1"));
+    fireEvent.pointerEnter(box());
+    fireEvent.pointerLeave(box());
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("followTop", () => {
+  const box = { top: 100, bottom: 300 };
+  it.each([
+    ["visible", { top: 150, bottom: 180 }, null],
+    ["flush with both edges", { top: 100, bottom: 300 }, null],
+    ["below", { top: 400, bottom: 430 }, 180],
+    ["cut off below", { top: 290, bottom: 320 }, 70],
+    ["above", { top: 60, bottom: 90 }, 10],
+    ["cut off above", { top: 90, bottom: 120 }, 40],
+    ["taller than the box: its start", { top: 150, bottom: 400 }, 100],
+  ])("%s", (_, row, want) => {
+    expect(followTop(box, row, 50)).toBe(want);
+  });
+});

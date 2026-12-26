@@ -1030,20 +1030,82 @@ describe("Player", () => {
         ...over,
       });
 
-    it("lights the chapter that is playing", async () => {
+    const playTo = (seconds: number) => {
+      const vid = document.querySelector("video") as HTMLVideoElement;
+      vid.currentTime = seconds;
+      fireEvent.timeUpdate(vid);
+    };
+    const marked = () =>
+      [...document.querySelectorAll(".outrow[aria-current]")].map(
+        (el) => el.lastElementChild!.textContent,
+      );
+
+    it("marks the row reached last, chapter or highlight", async () => {
       vi.mocked(getVideo).mockResolvedValue(
         structured({ resume_position_seconds: 0 }),
       );
       render(<Player videoId="v1" onDeleted={() => {}} />);
-      const low = await screen.findByRole("button", { name: /Low water/ });
-      expect(low).not.toHaveAttribute("aria-current");
-      const vid = document.querySelector("video") as HTMLVideoElement;
-      vid.currentTime = 130;
-      fireEvent.timeUpdate(vid);
-      expect(low).toHaveAttribute("aria-current", "true");
-      expect(
-        screen.getByRole("button", { name: /Crossing/ }),
-      ).not.toHaveAttribute("aria-current");
+      await screen.findByRole("button", { name: /Low water/ });
+      expect(marked()).toEqual(["Crossing"]);
+      playTo(110);
+      expect(marked()).toEqual(["Low water"]);
+      playTo(130);
+      expect(marked()).toEqual(["It stops the ferry."]);
+    });
+
+    it("marks the highlight clicked, also at its chapter's own time", async () => {
+      vi.mocked(getVideo).mockResolvedValue(
+        structured({
+          key_points: [
+            { ts: 100, text: "The tide turns." },
+            { ts: 120, text: "It stops the ferry." },
+          ],
+        }),
+      );
+      render(<Player videoId="v1" onDeleted={() => {}} />);
+      fireEvent.click(await screen.findByRole("button", { name: /It stops/ }));
+      expect(marked()).toEqual(["It stops the ferry."]);
+      fireEvent.click(screen.getByRole("button", { name: /The tide/ }));
+      expect(marked()).toEqual(["The tide turns."]);
+      fireEvent.click(screen.getByRole("button", { name: /Low water/ }));
+      expect(marked()).toEqual(["Low water"]);
+    });
+
+    it("forgets the clicked row with the video", async () => {
+      vi.mocked(getVideo).mockImplementation(async (id) =>
+        structured({
+          id,
+          resume_position_seconds: 0,
+          key_points: [{ ts: 100, text: `The tide turns in ${id}.` }],
+        }),
+      );
+      const { rerender } = render(<Player videoId="v1" onDeleted={() => {}} />);
+      fireEvent.click(await screen.findByRole("button", { name: /in v1/ }));
+      expect(marked()).toEqual(["The tide turns in v1."]);
+      rerender(<Player videoId="v2" onDeleted={() => {}} />);
+      await screen.findByRole("button", { name: /in v2/ });
+      playTo(100);
+      expect(marked()).toEqual(["Low water"]);
+    });
+
+    it("walks through the highlights of a video without chapters", async () => {
+      vi.mocked(getVideo).mockResolvedValue(
+        structured({
+          resume_position_seconds: 0,
+          chapters: [],
+          key_points: [
+            { ts: 20, text: "It leaves." },
+            { ts: 120, text: "It stops the ferry." },
+          ],
+        }),
+      );
+      render(<Player videoId="v1" onDeleted={() => {}} />);
+      await screen.findByRole("button", { name: /It leaves/ });
+      expect(marked()).toEqual([]);
+      playTo(20);
+      expect(marked()).toEqual(["It leaves."]);
+      playTo(130);
+      expect(marked()).toEqual(["It stops the ferry."]);
     });
 
     it("is a tab where there is no room beside the video", async () => {
@@ -1066,6 +1128,7 @@ describe("Player", () => {
       render(<Player videoId="v1" onDeleted={() => {}} />);
       expect(await screen.findByText("Low water")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Low water/ })).toBeNull();
+      expect(marked()).toEqual([]);
     });
   });
 
