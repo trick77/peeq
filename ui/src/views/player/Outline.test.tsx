@@ -100,6 +100,33 @@ describe("following the marked row", () => {
   );
   const box = () => document.querySelector(".playoutline")!;
 
+  // A plain Event with the type defined on it, so it is readable whether or not
+  // jsdom has PointerEvent.
+  const pointer = (
+    type: "pointerenter" | "pointerleave",
+    pointerType: "mouse" | "touch",
+  ) =>
+    fireEvent(
+      box(),
+      Object.defineProperty(new Event(type), "pointerType", {
+        value: pointerType,
+      }),
+    );
+
+  // jsdom cannot tell keyboard focus from a click's, so the box's answer to
+  // :focus-visible is stubbed: nothing, until the test names a row.
+  const stubFocusVisible = () => {
+    let focused: Element | null = null;
+    const el = box();
+    const real = el.querySelector.bind(el);
+    vi.spyOn(el, "querySelector").mockImplementation((selector: string) =>
+      selector === ":focus-visible" ? focused : real(selector),
+    );
+    return (row: Element | null) => {
+      focused = row;
+    };
+  };
+
   it("scrolls the box to a row outside it", () => {
     const { rerender } = render(beside("chap-0"));
     expect(scrollTo).not.toHaveBeenCalled();
@@ -127,35 +154,99 @@ describe("following the marked row", () => {
 
   it("waits for the pointer to leave, then catches up", () => {
     const { rerender } = render(beside("chap-0"));
-    fireEvent.pointerEnter(box());
+    pointer("pointerenter", "mouse");
     rerender(beside("point-1"));
     expect(marked()).toEqual(["2:30It starts again."]);
     expect(scrollTo).not.toHaveBeenCalled();
-    fireEvent.pointerLeave(box());
+    pointer("pointerleave", "mouse");
     expect(scrollTo.mock.calls).toEqual([[{ top: 130, behavior: "smooth" }]]);
+  });
+
+  it("does not catch up when a touch pointer ends", () => {
+    const { rerender } = render(beside("chap-0"));
+    pointer("pointerenter", "touch");
+    rerender(beside("point-1"));
+    pointer("pointerleave", "touch");
+    expect(scrollTo).not.toHaveBeenCalled();
+    rerender(beside("point-0"));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
   // A browser that takes a touch over for scrolling ends the pointer at once,
   // with the finger still down.
   it.each(["touchEnd", "touchCancel"] as const)(
-    "waits for the finger to lift (%s)",
+    "follows again from the next row once the finger lifts (%s)",
     (lift) => {
       const { rerender } = render(beside("chap-0"));
-      fireEvent.pointerEnter(box());
+      pointer("pointerenter", "touch");
       fireEvent.touchStart(box(), { touches: [{}] });
-      fireEvent.pointerLeave(box());
+      pointer("pointerleave", "touch");
       rerender(beside("point-1"));
       expect(scrollTo).not.toHaveBeenCalled();
       fireEvent[lift](box(), { touches: [] });
-      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).not.toHaveBeenCalled();
+      rerender(beside("point-0"));
+      expect(scrollTo.mock.calls).toEqual([[{ top: 20, behavior: "smooth" }]]);
     },
   );
 
   it("leaves the box alone on leave when the row is visible", () => {
     render(beside("chap-1"));
-    fireEvent.pointerEnter(box());
-    fireEvent.pointerLeave(box());
+    pointer("pointerenter", "mouse");
+    pointer("pointerleave", "mouse");
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("holds while a row has keyboard focus, then catches up", () => {
+    const { rerender } = render(beside("chap-0"));
+    const setFocusVisible = stubFocusVisible();
+    const first = screen.getByRole("button", { name: /Crossing/ });
+    const second = screen.getByRole("button", { name: /Low water/ });
+    setFocusVisible(first);
+    rerender(beside("point-1"));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    // Between the two rows neither has the focus.
+    setFocusVisible(null);
+    fireEvent.focusOut(first, { relatedTarget: second });
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    // The mouse passing through does not end the hold.
+    setFocusVisible(second);
+    pointer("pointerenter", "mouse");
+    pointer("pointerleave", "mouse");
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    setFocusVisible(null);
+    fireEvent.focusOut(second, { relatedTarget: document.body });
+    expect(scrollTo.mock.calls).toEqual([[{ top: 130, behavior: "smooth" }]]);
+  });
+
+  it("does not catch up on lost focus while the pointer is in the box", () => {
+    const { rerender } = render(beside("chap-0"));
+    pointer("pointerenter", "mouse");
+    rerender(beside("point-1"));
+    fireEvent.focusOut(screen.getByRole("button", { name: /Crossing/ }), {
+      relatedTarget: null,
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("follows with the focus a mouse click left on a row", () => {
+    const { rerender } = render(beside("chap-0"));
+    stubFocusVisible();
+    screen.getByRole("button", { name: /Crossing/ }).focus();
+    rerender(beside("point-1"));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows where :focus-visible is not supported", () => {
+    const { rerender } = render(beside("chap-0"));
+    vi.spyOn(box(), "querySelector").mockImplementation(() => {
+      throw new DOMException("unknown pseudo-class", "SyntaxError");
+    });
+    rerender(beside("point-1"));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 });
 
