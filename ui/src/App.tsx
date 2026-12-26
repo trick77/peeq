@@ -23,47 +23,14 @@ import { seekFromSearch, useRoute } from "./route";
 import { TabBar } from "./shell/TabBar";
 import { NowDock } from "./shell/NowDock";
 import { useSpaceToPlay } from "./shell/useSpaceToPlay";
-import {
-  MOBILE_QUERY,
-  TOUCH_QUERY,
-  useMediaQuery,
-} from "./shell/useMediaQuery";
+import { MOBILE_QUERY, useMediaQuery } from "./shell/useMediaQuery";
 import { hostedVideo } from "./videoHost";
 import type { NowPlaying } from "./nowPlaying";
 import { setPlaybackState } from "./api/playback";
 
-// Where the rail's collapsed/expanded choice is kept. It is a preference about
-// this browser's window, not about the account, so it lives in localStorage
-// rather than in settings on the server — a phone and a desktop that share a
-// login should not argue about how wide a sidebar is.
-const RAIL_COLLAPSED_KEY = "peeq.rail.collapsed";
-
-// Both accessors are wrapped: App is also rendered through
-// renderToStaticMarkup in App.test.tsx, where there is no window at all, and a
-// browser with storage blocked throws on access rather than returning null.
-// Neither case is worth a broken app over a sidebar width.
-function readRailCollapsed(): boolean {
-  try {
-    return (
-      typeof window !== "undefined" &&
-      window.localStorage?.getItem(RAIL_COLLAPSED_KEY) === "1"
-    );
-  } catch {
-    return false;
-  }
-}
-
 // At module load, before any effect or route read can rewrite the URL — see
 // takeAuthFailed for why it is consumed rather than merely read.
 const AUTH_FAILED = takeAuthFailed();
-
-function writeRailCollapsed(collapsed: boolean) {
-  try {
-    window.localStorage?.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0");
-  } catch {
-    /* storage blocked — the session still works, it just forgets. */
-  }
-}
 
 // Per-view page titles used to live here, in a VIEW_META map feeding the top
 // bar's <h1>. They were dropped: the title only ever restated the rail item
@@ -355,28 +322,7 @@ export function App() {
   // Space plays and pauses whatever is on screen, on the player page or in the
   // dock — so it lives here, above both.
   useSpaceToPlay();
-  // The rail's width, remembered across reloads. Two flags rather than one:
-  // sidebarCollapsed is what the user chose on a desktop and the only thing
-  // written to storage, railCollapsed is what the shell actually renders. On a
-  // phone there is no rail to collapse — the tab bar is the navigation — so the
-  // derived value is false there while the stored preference stays untouched,
-  // and a window dragged back to full width finds it exactly as it was left.
-  // Forcing the flag itself on a narrow window would destroy that preference.
-  //
-  // A touch device (TOUCH_QUERY: an iPad with no trackpad) has a third flag,
-  // touchCollapsed: it starts collapsed every visit — the page needs the width
-  // more than the labels its icons already carry — and is never stored, so the
-  // desktop preference is neither read nor overwritten there. Asked live, so
-  // docking or undocking a trackpad switches between the two flags mid-visit.
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(readRailCollapsed);
-  const [touchCollapsed, setTouchCollapsed] = useState(true);
   const isMobile = useMediaQuery(MOBILE_QUERY);
-  const touch = useMediaQuery(TOUCH_QUERY);
-  const railCollapsed =
-    !isMobile && (touch ? touchCollapsed : sidebarCollapsed);
-  useEffect(() => {
-    writeRailCollapsed(sidebarCollapsed);
-  }, [sidebarCollapsed]);
   // The ids the Inbox grid is currently showing, in the order it shows them,
   // so a video's page can step through the inbox without going back to it.
   //
@@ -509,11 +455,6 @@ export function App() {
         : undefined,
     [readingSummaryFrom, navigate],
   );
-  const toggleCollapsed = useCallback(
-    () =>
-      touch ? setTouchCollapsed((v) => !v) : setSidebarCollapsed((v) => !v),
-    [touch],
-  );
 
   // The public share page renders above everything else — no rail, no top bar,
   // and crucially before the auth gate below, since its whole point is to work
@@ -612,7 +553,7 @@ export function App() {
   const nowPlayingDisabled = pointerSet === false;
 
   return (
-    <div className={`app-shell${railCollapsed ? " collapsed" : ""}`}>
+    <div className="app-shell">
       {/* One navigation at a time, chosen in JS rather than hidden in CSS.
           Rendering both and hiding one would put nine duplicate destinations in
           the accessibility tree, where display:none is the only thing telling
@@ -631,8 +572,6 @@ export function App() {
         <Rail
           active={navActive}
           onNavigate={setView}
-          collapsed={railCollapsed}
-          onToggleCollapsed={toggleCollapsed}
           pendingCount={pendingCount}
           activityCount={navActivityCount}
           activityLive={navActivityLive}

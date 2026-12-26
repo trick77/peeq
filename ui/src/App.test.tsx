@@ -137,7 +137,7 @@ vi.mock("./api/pending", () => ({
 // This environment's global localStorage is node's experimental one, which has
 // no clear() and is not the browser object App talks to. A tiny map stands in
 // for it, which also keeps one test's choice out of the next. Seeds the rail
-// preference, the only key a test has ever needed to arrive already set.
+// width an older version stored, the only key a test needs already set.
 function stubStorage(seed?: string) {
   const map = new Map<string, string>();
   if (seed !== undefined) map.set("peeq.rail.collapsed", seed);
@@ -771,11 +771,9 @@ describe("App queue and summaries", () => {
   });
 });
 
-// The rail's width is the one piece of UI state peeq keeps in the browser
-// rather than on the server, and the rule that matters is the one a resize
-// tests: a phone renders the tab bar instead of the rail, and must not write
-// the desktop preference away while it does.
-describe("App rail collapse", () => {
+// One rail above the breakpoint, the tab bar below it. Browsers that ran an
+// older version still hold a stored rail width; it must not change anything.
+describe("App navigation", () => {
   function setViewport(mobile: boolean) {
     vi.stubGlobal(
       "matchMedia",
@@ -799,30 +797,45 @@ describe("App rail collapse", () => {
     else delete (window as unknown as Record<string, unknown>).localStorage;
   });
 
-  it("remembers a collapsed rail", async () => {
-    setViewport(false);
-    const store = stubStorage();
-    render(<App />);
-    await screen.findByRole("button", { name: /Library/ });
+  it.each(["0", "1"])(
+    "draws the one rail whatever an older version stored (%s)",
+    async (stored) => {
+      setViewport(false);
+      const store = stubStorage(stored);
+      const { container } = render(<App />);
+      await screen.findByRole("button", { name: "Library" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+      expect(container.querySelector(".app-shell")?.className).toBe(
+        "app-shell",
+      );
+      expect(container.querySelector("aside")?.className).toBe("rail");
+      expect(
+        Array.from(
+          container.querySelectorAll(".rail-nav-label"),
+          (el) => el.textContent,
+        ),
+      ).toEqual([
+        "Playing",
+        "Library",
+        "Channels",
+        "Search",
+        "Inbox",
+        "Activity",
+        "Settings",
+        "Add",
+      ]);
+      expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
+      expect(store.get("peeq.rail.collapsed")).toBe(stored);
+    },
+  );
 
-    await waitFor(() => expect(store.get("peeq.rail.collapsed")).toBe("1"));
-    // Collapsed, the wordmark and every label are unmounted; the toggle is the
-    // way back and names itself accordingly.
-    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
-  });
-
-  it("gives a phone the tab bar and leaves the stored choice alone", async () => {
+  it("gives a phone the tab bar in place of the rail", async () => {
     setViewport(true);
-    const store = stubStorage("0");
-    render(<App />);
+    const { container } = render(<App />);
     await screen.findByRole("button", { name: "More" });
 
-    // No rail to collapse, so no toggle — and nothing has overwritten the
-    // desktop preference on the way past.
+    expect(container.querySelector("aside.rail")).toBeNull();
     expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
-    expect(store.get("peeq.rail.collapsed")).toBe("0");
   });
 });
 

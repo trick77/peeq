@@ -1,7 +1,7 @@
 import type { CookieStatus as CookieStatusValue } from "../api/enums";
 
 // FRIENDLY_STATUS_LABELS maps every cookie status the backend sends to the
-// label shown in the rail.
+// label the rail and Settings name it by.
 //
 // It is typed as a TOTAL Record over CookieStatusValue, so the compiler now
 // demands an entry for each. It previously listed an "expired" status the
@@ -36,32 +36,26 @@ export function cookieStatusLabel(status: string): string {
 // CookieStatus — the rail-foot warning about the YouTube cookie. Only for a
 // cookie that needs something: a working one is the normal state, and a
 // permanent green light teaches the eye to skip the row. It leads to
-// Settings, where the cookie is replaced. `compact` is the icon-only rail.
+// Settings, where the cookie is replaced. The rail has no room for the
+// sentence, so the name and the tooltip carry it.
 export function CookieStatus({
   status,
   onOpen,
-  compact = false,
 }: {
   status: string;
   onOpen?: () => void;
-  compact?: boolean;
 }) {
   if (status === "valid") return null;
-  const label = cookieStatusLabel(status);
+  const name = `YouTube cookie ${cookieStatusLabel(status)}`;
   return (
     <button
       type="button"
-      className={`cookie-status warn${compact ? " compact" : ""}`}
+      className="cookie-status warn"
       onClick={onOpen}
-      aria-label={compact ? `YouTube cookie ${label}` : undefined}
-      title={compact ? `YouTube cookie ${label}` : undefined}
+      aria-label={name}
+      title={name}
     >
       <span className="led" aria-hidden="true" />
-      {compact ? null : (
-        <span>
-          YouTube cookie <b>{label}</b>
-        </span>
-      )}
     </button>
   );
 }

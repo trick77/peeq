@@ -1,79 +1,115 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ComponentProps } from "react";
 import { Rail } from "./Rail";
 import { CookieStatus } from "./CookieStatus";
 
-function host(props: Parameters<typeof Rail>[0]) {
-  const el = document.createElement("div");
-  el.innerHTML = renderToStaticMarkup(<Rail {...props} />);
-  return el;
+function renderRail(props: Partial<ComponentProps<typeof Rail>> = {}) {
+  const onNavigate = vi.fn();
+  const { container } = render(
+    <Rail active="library" onNavigate={onNavigate} {...props} />,
+  );
+  const tiles = within(screen.getByRole("navigation")).getAllByRole("button");
+  return { container, onNavigate, tiles };
 }
 
-// One entry per nav button. Assertions about a single item have to be made
-// against that item's own element, not the markup string.
-function navItem(props: Parameters<typeof Rail>[0], label: string) {
-  const item = Array.from(
-    host(props).querySelectorAll("button.rail-nav-item"),
-  ).find((b) => (b.textContent ?? "").replace(/\d+$/, "").trim() === label);
-  if (!item) throw new Error(`no rail item labelled ${label}`);
-  return item;
+// The pill is aria-hidden (the tile's name says the number), so it is read off
+// the tile's own element.
+function pill(name: string) {
+  return screen.getByRole("button", { name }).querySelector(".rail-nav-count");
 }
 
 describe("Rail", () => {
-  // Work that is queued but frozen — everything paused, YouTube blocked —
-  // shows no number, because a count that never falls reads as progress.
-  it("counts Activity only while work is running", () => {
-    const base = {
-      active: "library" as const,
-      onNavigate: () => {},
-      pendingCount: 4,
-      activityCount: 2,
-    };
-    const live = navItem({ ...base, activityLive: true }, "Activity");
-    expect(live.querySelector(".labelcount")?.textContent).toBe("2");
-
-    const frozen = navItem({ ...base, activityLive: false }, "Activity");
-    expect(frozen.querySelector(".labelcount")).toBeNull();
+  it("prints one word under every icon, Now playing first and Add last", () => {
+    const { tiles } = renderRail();
+    expect(tiles.map((t) => t.textContent)).toEqual([
+      "Playing",
+      "Library",
+      "Channels",
+      "Search",
+      "Inbox",
+      "Activity",
+      "Settings",
+      "Add",
+    ]);
   });
 
-  it("keeps Add reachable in both widths", () => {
-    for (const collapsed of [false, true]) {
-      const add = host({
-        active: "add",
-        onNavigate: () => {},
-        collapsed,
-      }).querySelector('[aria-label="Add a video or channel"]');
-      expect(add?.getAttribute("aria-current")).toBe("page");
-    }
+  it("names every tile in full, for a screen reader and as its tooltip", () => {
+    const { tiles } = renderRail();
+    const names = [
+      "Now playing",
+      "Library",
+      "Channels",
+      "Search",
+      "Inbox",
+      "Activity",
+      "Settings",
+      "Add a video or channel",
+    ];
+    expect(tiles).toEqual(
+      names.map((name) => screen.getByRole("button", { name })),
+    );
+    expect(tiles.map((t) => t.title)).toEqual(names);
+  });
+
+  it("opens Add and marks it like any destination", () => {
+    const { onNavigate } = renderRail({ active: "add" });
+    const add = screen.getByRole("button", { name: "Add a video or channel" });
+    expect(add).toHaveAttribute("aria-current", "page");
+    expect(add).toHaveClass("active");
+    fireEvent.click(add);
+    expect(onNavigate).toHaveBeenCalledWith("add");
+  });
+
+  it("has no button that changes its width", () => {
+    renderRail();
+    expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
+  });
+
+  it("shows a count as a pill and says it in the name", () => {
+    renderRail({ pendingCount: 3 });
+    expect(pill("Inbox, 3")).toHaveTextContent("3");
+    expect(screen.getByRole("button", { name: "Inbox, 3" }).title).toBe(
+      "Inbox, 3",
+    );
+  });
+
+  it("caps the pill at 99+ while the name keeps the real number", () => {
+    renderRail({ pendingCount: 128 });
+    expect(pill("Inbox, 128")?.textContent).toBe("99+");
+  });
+
+  it("still prints 99 in full", () => {
+    renderRail({ pendingCount: 99 });
+    expect(pill("Inbox, 99")?.textContent).toBe("99");
+  });
+
+  it.each([undefined, 0])("shows no pill for a count of %s", (pendingCount) => {
+    const { container } = renderRail({ pendingCount });
+    expect(screen.getByRole("button", { name: "Inbox" })).toBeInTheDocument();
+    expect(container.querySelector(".rail-nav-count")).toBeNull();
+  });
+
+  // Work that is queued but frozen — everything paused, YouTube blocked —
+  // shows no number, because a count that never falls reads as progress.
+  it("counts Activity while work is running", () => {
+    renderRail({ activityCount: 2, activityLive: true });
+    expect(pill("Activity, 2")).toHaveTextContent("2");
+  });
+
+  it("shows no Activity count while nothing is running", () => {
+    renderRail({ activityCount: 2, activityLive: false });
+    expect(pill("Activity")).toBeNull();
   });
 
   // An empty Now playing is not a page worth visiting: it can only say
   // "Nothing playing", so the item says it first.
   it("disables Now playing, and only Now playing, when nothing is playing", () => {
-    const disabled = Array.from(
-      host({
-        active: "library",
-        onNavigate: () => {},
-        nowPlayingDisabled: true,
-      }).querySelectorAll<HTMLButtonElement>("button.rail-nav-item"),
-    )
-      .filter((b) => b.disabled)
-      .map((b) => b.textContent);
-    expect(disabled).toEqual(["Now playing"]);
-  });
-
-  it("says a count it cannot show as a number when collapsed", () => {
-    const inbox = Array.from(
-      host({
-        active: "library",
-        onNavigate: () => {},
-        collapsed: true,
-        onToggleCollapsed: () => {},
-        pendingCount: 3,
-      }).querySelectorAll("button.rail-nav-item"),
-    ).find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Inbox"));
-    expect(inbox?.getAttribute("aria-label")).toBe("Inbox, 3");
+    const { tiles } = renderRail({ nowPlayingDisabled: true });
+    expect(tiles.filter((t) => (t as HTMLButtonElement).disabled)).toEqual([
+      screen.getByRole("button", { name: "Now playing" }),
+    ]);
   });
 });
 
@@ -85,14 +121,20 @@ describe("CookieStatus", () => {
   it("names the problem and leads to the fix", () => {
     const onOpen = vi.fn();
     render(<CookieStatus status="stale" onOpen={onOpen} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "YouTube cookie expired" }),
-    );
+    const box = screen.getByRole("button", { name: "YouTube cookie expired" });
+    expect(box.title).toBe("YouTube cookie expired");
+    fireEvent.click(box);
     expect(onOpen).toHaveBeenCalled();
   });
 
-  it("keeps its name in the collapsed rail", () => {
-    render(<CookieStatus status="absent" compact />);
+  it("stands in the rail's foot only while the cookie needs something", () => {
+    const { container, rerender } = render(
+      <Rail active="library" onNavigate={() => {}} cookieStatus="valid" />,
+    );
+    expect(container.querySelector(".rail-foot")).toBeNull();
+    rerender(
+      <Rail active="library" onNavigate={() => {}} cookieStatus="absent" />,
+    );
     expect(
       screen.getByRole("button", { name: "YouTube cookie missing" }),
     ).toBeInTheDocument();
@@ -100,31 +142,35 @@ describe("CookieStatus", () => {
 });
 
 describe("Rail yt-dlp indicator", () => {
-  function railWith(ytdlp?: Parameters<typeof Rail>[0]["ytdlp"]) {
-    return renderToStaticMarkup(
-      <Rail active="library" onNavigate={() => {}} ytdlp={ytdlp} />,
-    );
-  }
-
-  it("names both versions and marks Settings when an update is waiting", () => {
-    const html = railWith({
-      version: "2026.07.01",
-      latest: "2026.08.15",
-      update_available: true,
+  it("marks Settings, and nothing else, when an update is waiting", () => {
+    const { container } = renderRail({
+      ytdlp: {
+        version: "2026.07.01",
+        latest: "2026.08.15",
+        update_available: true,
+      },
     });
-    expect(html).toContain("update available");
-    expect(html).toContain("01.07.2026");
-    expect(html).toContain("15.08.2026");
-    expect(html).toContain("rail-nav-dot update");
+    const settings = screen.getByRole("button", {
+      name: "Settings, yt-dlp update available",
+    });
+    expect(settings.querySelector(".rail-nav-dot.update")).not.toBeNull();
+    expect(settings.title).toBe("Settings, yt-dlp update available");
+    expect(container.querySelectorAll(".rail-nav-dot")).toHaveLength(1);
+    expect(screen.queryByText(/update available/)).toBeNull();
+    expect(container.querySelector(".rail-foot")).toBeNull();
   });
 
   it("stays silent when the installed version is current", () => {
-    const html = railWith({
-      version: "2026.08.15",
-      latest: "2026.08.15",
-      update_available: false,
+    const { container } = renderRail({
+      ytdlp: {
+        version: "2026.08.15",
+        latest: "2026.08.15",
+        update_available: false,
+      },
     });
-    expect(html).not.toContain("ytdlp-status");
-    expect(html).not.toContain("rail-nav-dot");
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".rail-nav-dot")).toBeNull();
   });
 });

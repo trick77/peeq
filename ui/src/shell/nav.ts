@@ -24,7 +24,7 @@ export type ViewId =
 export type NavItem = {
   id: ViewId;
   label: string;
-  /** What a phone's tab prints, where the label does not fit. */
+  /** What a rail tile or a phone's tab prints, where the label does not fit. */
   short?: string;
   icon: IconName;
 };
@@ -52,11 +52,13 @@ export const NAV_GROUPS: NavItem[][] = [
   [{ id: "settings", label: "Settings", icon: "settings" }],
 ];
 
-// Adding is an action, not a place to browse, so the rail draws it as a button
-// beside the wordmark. A phone has no wordmark and lists it under More.
+// Adding is an action, not a place to browse, so it is no part of NAV_GROUPS:
+// the rail puts it last, in a group of its own, and a phone lists it under
+// More.
 export const ADD_ITEM: NavItem = {
   id: "add",
   label: "Add a video or channel",
+  short: "Add",
   icon: "plus",
 };
 
