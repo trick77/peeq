@@ -915,7 +915,7 @@ describe("App session expiry", () => {
     act(() => notifyAuthExpired());
 
     expect(
-      await screen.findByRole("link", { name: "Sign in" }),
+      await screen.findByRole("link", { name: "Log in" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/session expired/i);
     expect(screen.queryByRole("button", { name: /Activity/ })).toBeNull();
