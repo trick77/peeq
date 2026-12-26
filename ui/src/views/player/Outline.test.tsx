@@ -277,6 +277,41 @@ describe("following the marked row", () => {
     expect(scrollTo.mock.calls).toEqual([[{ top: 20, behavior: "instant" }]]);
   });
 
+  it("stays put when the window gets the focus back", () => {
+    render(beside());
+    const setFocusVisible = stubFocusVisible();
+    const row = screen.getByRole("button", { name: /It stops/ });
+    setFocusVisible(row);
+    fireEvent.focusIn(row);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+
+    // A window losing the focus names no element that took it, and hands it
+    // back to the row that had it.
+    fireEvent.focusOut(row, { relatedTarget: null });
+    fireEvent.focusIn(row);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["another row", () => screen.getByRole("button", { name: /Low water/ })],
+    ["an element outside the box", () => document.body],
+  ])("reveals a row again when the focus returns from %s", (_, elsewhere) => {
+    render(beside());
+    const setFocusVisible = stubFocusVisible();
+    const row = screen.getByRole("button", { name: /It stops/ });
+    const other = elsewhere();
+    setFocusVisible(row);
+    fireEvent.focusIn(row);
+    fireEvent.focusOut(row, { relatedTarget: other });
+    fireEvent.focusIn(other);
+    fireEvent.focusOut(other, { relatedTarget: row });
+    fireEvent.focusIn(row);
+    expect(scrollTo.mock.calls).toEqual([
+      [{ top: 20, behavior: "instant" }],
+      [{ top: 20, behavior: "instant" }],
+    ]);
+  });
+
   it("does not move a row focused with a click", () => {
     render(beside());
     stubFocusVisible();
@@ -322,6 +357,10 @@ describe("followTop", () => {
     ["above", { top: 60, bottom: 90 }, 10],
     ["cut off above", { top: 90, bottom: 120 }, 40],
     ["taller than the box: its start", { top: 150, bottom: 400 }, 100],
+    // Whole pixels, and never short of the edge the row is brought to.
+    ["below, between pixels", { top: 400.3, bottom: 430.3 }, 181],
+    ["above, between pixels", { top: 60.7, bottom: 90.7 }, 10],
+    ["taller, between pixels", { top: 150.7, bottom: 400.7 }, 100],
   ])("%s", (_, row, want) => {
     expect(followTop(box, row, 50)).toBe(want);
   });
