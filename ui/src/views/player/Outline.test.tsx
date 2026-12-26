@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { buildOutline } from "./chapters";
 import { Outline } from "./Outline";
-import { followTop } from "./useFollowRow";
+import { OUTLINE_FADE, followTop } from "./useFollowRow";
 
 const entries = buildOutline(
   [
@@ -65,11 +65,31 @@ describe("Outline", () => {
       "under",
     );
   });
+
+  it("gives the text of every row the class its inset hangs on", () => {
+    const { rerender } = render(<Outline entries={entries} />);
+    const texts = (selector: string) =>
+      [...document.querySelectorAll(selector)].map((el) => el.textContent);
+    expect(texts(".outrow > .ts + .tx")).toEqual([
+      "Crossing",
+      "Low water",
+      "It stops the ferry.",
+      "It starts again.",
+    ]);
+    expect(texts("ul.under .outrow.point > .tx")).toEqual([
+      "It stops the ferry.",
+      "It starts again.",
+    ]);
+    rerender(<Outline entries={buildOutline([], [{ ts: 5, text: "a" }])} />);
+    expect(texts(".outrow.point > .tx")).toEqual(["a"]);
+    expect(texts(".under .tx")).toEqual([]);
+  });
 });
 
 describe("following the marked row", () => {
   const scrollTo = vi.fn();
-  // Where each row stands; the box shows 0 to 100.
+  // Where each row stands; the box shows 0 to 100 clear of the fade at its
+  // edges.
   let tops: Record<string, number>;
 
   beforeEach(() => {
@@ -79,7 +99,8 @@ describe("following the marked row", () => {
     Element.prototype.scrollTo = scrollTo;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function (this: Element) {
-        if (this.matches(".playoutline")) return new DOMRect(0, 0, 340, 100);
+        if (this.matches(".playoutline"))
+          return new DOMRect(0, -OUTLINE_FADE, 340, 100 + 2 * OUTLINE_FADE);
         const row = Object.keys(tops).find((t) =>
           this.textContent!.includes(t),
         );
@@ -142,6 +163,26 @@ describe("following the marked row", () => {
   it("stays put while the row is visible", () => {
     const { rerender } = render(beside("chap-0"));
     rerender(beside("chap-1"));
+    expect(marked()).toEqual(["1:40Low water"]);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["top", -10, -10],
+    ["bottom", 80, 10],
+  ])("scrolls a row out of the fade at the %s edge", (_, at, top) => {
+    // Inside the box as a whole, but under its fade.
+    tops["Low water"] = at;
+    render(beside("chap-1"));
+    expect(scrollTo.mock.calls).toEqual([[{ top, behavior: "smooth" }]]);
+  });
+
+  it.each([
+    ["top", 0],
+    ["bottom", 70],
+  ])("stays put for a row just clear of the fade at the %s edge", (_, at) => {
+    tops["Low water"] = at;
+    render(beside("chap-1"));
     expect(marked()).toEqual(["1:40Low water"]);
     expect(scrollTo).not.toHaveBeenCalled();
   });
@@ -220,6 +261,27 @@ describe("following the marked row", () => {
     setFocusVisible(null);
     fireEvent.focusOut(second, { relatedTarget: document.body });
     expect(scrollTo.mock.calls).toEqual([[{ top: 130, behavior: "smooth" }]]);
+  });
+
+  it("brings a row focused with the keyboard clear of the fade", () => {
+    // Low water stands clear, It stops partly under the fade.
+    render(beside());
+    const setFocusVisible = stubFocusVisible();
+    const clear = screen.getByRole("button", { name: /Low water/ });
+    const faded = screen.getByRole("button", { name: /It stops/ });
+    setFocusVisible(clear);
+    fireEvent.focusIn(clear);
+    expect(scrollTo).not.toHaveBeenCalled();
+    setFocusVisible(faded);
+    fireEvent.focusIn(faded);
+    expect(scrollTo.mock.calls).toEqual([[{ top: 20, behavior: "instant" }]]);
+  });
+
+  it("does not move a row focused with a click", () => {
+    render(beside());
+    stubFocusVisible();
+    fireEvent.focusIn(screen.getByRole("button", { name: /It stops/ }));
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("does not catch up on lost focus while the pointer is in the box", () => {
