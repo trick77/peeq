@@ -399,6 +399,12 @@ button {
      foot; scrolling keeps all of it reachable, not cut off. */
   overflow-y: auto;
   overflow-x: hidden;
+  /* No scrollbar: a classic one takes 15px of the 75px the 60px tiles are
+     centred in, and overflow-x then clips their right edge and the count. */
+  scrollbar-width: none;
+}
+.rail::-webkit-scrollbar {
+  display: none;
 }
 /* The iPad's home-indicator inset, under whatever is last (the foot, or the
    nav when there is no foot). A box, not .rail's padding-bottom: some
