@@ -39,7 +39,7 @@ export const Outline = memo(function Outline({
     const body = (
       <>
         <span className="ts">{formatDuration(ts)}</span>
-        <span>{text}</span>
+        <span className="tx">{text}</span>
       </>
     );
     return seek ? (

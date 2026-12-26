@@ -116,6 +116,31 @@ html {
   scrollbar-gutter: stable;
 }
 
+/* The same slim bar on every scroll surface. On `*`, because the
+   ::-webkit-scrollbar pseudo-elements do not inherit; in the base layer, so an
+   element that hides its bar still wins. The thumb is opaque: a translucent one
+   composites to a different grey on every background. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #383837 transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: #383837;
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #4b4b4a;
+  }
+}
+
 /* Text inputs follow the UI step of the type scale — except on a touch screen,
    where iOS Safari zooms the whole page in whenever you focus an input rendering
    under 16px, and never zooms back out. The scale has no 16px step (--text-ui is
@@ -2841,12 +2866,42 @@ button.sleeppick.armed {
 .reading .prose + .readnote {
   margin-top: 24px;
 }
-/* Its own scroll box, so a long outline never moves the video off the page. */
+/* Its own scroll box, so a long outline never moves the video off the page. It
+   shows no bar: the page's stands right beside it. The fade at an edge says
+   that there is more behind it. --outline-fade is set by the Player; the scroll
+   padding keeps a row focused with the keyboard clear of the fade. */
 .playoutline {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
   position: sticky;
   top: var(--page-pad-top);
   max-height: calc(100dvh - 2 * var(--page-pad-top));
   overflow-y: auto;
+  scrollbar-width: none;
+  scroll-padding-block: var(--outline-fade);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+}
+.playoutline::-webkit-scrollbar {
+  display: none;
+}
+.playoutline[data-more-above] {
+  --fade-top: var(--outline-fade);
+}
+.playoutline[data-more-below] {
+  --fade-bottom: var(--outline-fade);
 }
 .playoutline h2 {
   margin: 0 0 8px;
@@ -2857,7 +2912,7 @@ button.sleeppick.armed {
 }
 .outrow {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   width: 100%;
   padding: 8px 10px;
@@ -2883,8 +2938,13 @@ button.outrow:hover {
 button.outrow:focus-visible {
   outline-offset: -2px;
 }
+/* One fixed column at the right edge, whatever the level of the row. Placed by
+   order: the time still reads before the text. */
 .outrow .ts {
+  order: 2;
   width: 56px;
+  text-align: right;
+  white-space: nowrap;
   font-size: var(--text-label);
   line-height: inherit;
   color: var(--color-muted);
@@ -2895,9 +2955,24 @@ button.outrow:focus-visible {
   font-size: var(--text-label);
   color: var(--color-muted);
 }
-/* Inset as a whole, so the mark's own background says which level it is on. */
+/* A guide line and inset text say what belongs to the chapter. The row itself
+   keeps the full width, so its time stays in the one column and its mark is as
+   wide as a chapter's. */
 .outlist .under {
-  margin-left: 20px;
+  position: relative;
+}
+.outlist .under::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--color-border);
+  pointer-events: none;
+}
+.outlist .under .outrow.point .tx {
+  padding-left: 14px;
 }
 /* The hover above is the more specific rule: named here too, or a row just
    clicked would only look hovered. */

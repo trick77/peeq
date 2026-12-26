@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  memo,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { Button, Spinner, iconActionClass } from "../ui";
@@ -36,6 +44,8 @@ import { TranscriptCard } from "../components/TranscriptCard";
 import { UnfetchedVideo } from "./player/UnfetchedVideo";
 import { SummaryText } from "./player/SummaryText";
 import { Outline } from "./player/Outline";
+import { OUTLINE_FADE } from "./player/useFollowRow";
+import { useScrollEdges } from "./player/useScrollEdges";
 import { buildOutline, currentRow } from "./player/chapters";
 import { Details } from "./player/Details";
 import { TextTabs } from "../components/TextTabs";
@@ -200,6 +210,8 @@ function PlayerImpl({
   // error line under the video.
   const [indexStats, setIndexStats] = useState<VideoEmbeddings | null>(null);
   const outlineBeside = useMediaQuery(OUTLINE_BESIDE_QUERY);
+  const [outlineBox, setOutlineBox] = useState<HTMLElement | null>(null);
+  const outlineEdges = useScrollEdges(outlineBox);
   // One list for the rows and for the mark on them. Memoised for the Outline,
   // which would otherwise re-render on every timeupdate.
   const chapters = video?.chapters;
@@ -1621,7 +1633,14 @@ function PlayerImpl({
       </div>
 
       {outline && outlineBeside ? (
-        <aside className="playoutline" aria-label="Outline">
+        <aside
+          className="playoutline"
+          aria-label="Outline"
+          ref={setOutlineBox}
+          data-more-above={outlineEdges.above || undefined}
+          data-more-below={outlineEdges.below || undefined}
+          style={{ "--outline-fade": `${OUTLINE_FADE}px` } as CSSProperties}
+        >
           <h2>Outline</h2>
           {outline}
         </aside>

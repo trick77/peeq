@@ -2,6 +2,11 @@ import { useEffect, useRef, type RefObject } from "react";
 
 type Span = { top: number; bottom: number };
 
+// OUTLINE_FADE is how far, in px, the box beside the video fades at an edge with
+// more behind it. The one place it is set: the CSS gets it from the Player, as
+// --outline-fade.
+export const OUTLINE_FADE = 28;
+
 // followTop is the scrollTop that brings `row` fully into `box`, moving as
 // little as it takes, or null when it is there already. A row taller than the
 // box shows its start.
@@ -58,6 +63,12 @@ export function useFollowRow(
       touchstart: set("touch", true),
       touchend: set("touch", false),
       touchcancel: set("touch", false),
+      // scroll-padding alone does not do it: Firefox leaves a focused row where
+      // it is once the row is inside the box, under the fade or not.
+      focusin: (event) => {
+        if (hasKeyboardFocus(box))
+          reveal(box, event.target as Element, "instant");
+      },
       focusout: (event) => {
         const to = (event as FocusEvent).relatedTarget as Node | null;
         if (!box.contains(to)) follow(list, held);
@@ -93,15 +104,24 @@ function hasKeyboardFocus(box: Element) {
 }
 
 // follow scrolls the box to the marked row unless someone is reading there.
-// Never scrollIntoView: it scrolls the page along with the box.
 function follow(list: HTMLElement | null, held: Held) {
   const box = scrollBox(list);
   const row = list?.querySelector("[aria-current]");
-  if (!box || !row || isHeld(box, held)) return;
+  if (box && row && !isHeld(box, held)) reveal(box, row, "smooth");
+}
+
+// reveal scrolls the box until the row stands clear of the fade: a row under it
+// counts as out of sight. At either end of the list the browser clamps the
+// scroll, and there is no fade to clear.
+// Never scrollIntoView: it scrolls the page along with the box.
+function reveal(box: Element, row: Element, behavior: ScrollBehavior) {
+  const rect = box.getBoundingClientRect();
+  // At most half the box, or the span of a very low one would turn inside out.
+  const fade = Math.min(OUTLINE_FADE, rect.height / 2);
   const top = followTop(
-    box.getBoundingClientRect(),
+    { top: rect.top + fade, bottom: rect.bottom - fade },
     row.getBoundingClientRect(),
     box.scrollTop,
   );
-  if (top !== null) box.scrollTo({ top, behavior: "smooth" });
+  if (top !== null) box.scrollTo({ top, behavior });
 }
