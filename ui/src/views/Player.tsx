@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, memo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { Button, Spinner, iconActionClass } from "../ui";
@@ -36,7 +36,7 @@ import { TranscriptCard } from "../components/TranscriptCard";
 import { UnfetchedVideo } from "./player/UnfetchedVideo";
 import { SummaryText } from "./player/SummaryText";
 import { Outline } from "./player/Outline";
-import { chapterAt } from "./player/chapters";
+import { buildOutline, currentRow } from "./player/chapters";
 import { Details } from "./player/Details";
 import { TextTabs } from "../components/TextTabs";
 import { useMediaQuery } from "../shell/useMediaQuery";
@@ -200,6 +200,17 @@ function PlayerImpl({
   // error line under the video.
   const [indexStats, setIndexStats] = useState<VideoEmbeddings | null>(null);
   const outlineBeside = useMediaQuery(OUTLINE_BESIDE_QUERY);
+  // One list for the rows and for the mark on them. Memoised for the Outline,
+  // which would otherwise re-render on every timeupdate.
+  const chapters = video?.chapters;
+  const keyPoints = video?.key_points;
+  const outlineEntries = useMemo(
+    () => buildOutline(chapters ?? [], keyPoints ?? []),
+    [chapters, keyPoints],
+  );
+  // The outline row clicked last: it takes the mark from another one at the
+  // same time.
+  const [pickedRow, setPickedRow] = useState<string>();
   // The tab open under the video, and for which video: the next one starts on
   // its summary.
   const [picked, setPicked] = useState<{
@@ -383,6 +394,7 @@ function PlayerImpl({
     setDuration(0);
     setCcOn(false);
     setConfirmDelete(false);
+    setPickedRow(undefined);
     setShareStatus({ shared: false });
     // A sleep timer is a promise about the video in front of you, so opening
     // another one cancels it rather than quietly carrying over.
@@ -739,11 +751,14 @@ function PlayerImpl({
   const hasOutline = video.chapters.length > 0 || video.key_points.length > 0;
   const outline = hasOutline ? (
     <Outline
-      video={video}
-      currentTs={
-        video.has_media ? chapterAt(video.chapters, currentTime)?.ts : undefined
+      entries={outlineEntries}
+      current={
+        video.has_media
+          ? currentRow(outlineEntries, currentTime, pickedRow)
+          : undefined
       }
       seek={seekRow}
+      onPick={setPickedRow}
     />
   ) : null;
   const tabs: { id: ReadingTab; label: string }[] = [
