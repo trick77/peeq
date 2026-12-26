@@ -357,7 +357,7 @@ export function Settings({
         />
         <SwitchRow
           title="Direct links for AirPlay"
-          help="Your TV opens the video through a private link that works without signing in for 12 hours. Turning this off ends every link at once. Only AirPlay 1080p downloads play on a TV."
+          help="Your TV opens the video through a private link that works without logging in for 12 hours. Turning this off ends every link at once. Only AirPlay 1080p downloads play on a TV."
           checked={settings.direct_stream_enabled}
           onChange={(next) => void save({ direct_stream_enabled: next })}
         />

@@ -5,13 +5,13 @@ import { SignIn } from "./SignIn";
 describe("SignIn", () => {
   it("offers exactly one action, pointing at the login endpoint", () => {
     render(<SignIn />);
-    const go = screen.getByRole("link", { name: "Sign in" });
+    const go = screen.getByRole("link", { name: "Log in" });
     expect(go).toHaveAttribute("href", "/api/auth/login");
   });
 
   it("spins instead of offering a button while the session check is in flight", () => {
     render(<SignIn checking />);
-    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Checking your session",
     );
@@ -20,7 +20,7 @@ describe("SignIn", () => {
   it("says sign-in did not complete after a failed callback", () => {
     render(<SignIn failed />);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Sign-in didn't complete",
+      "Login didn't complete",
     );
   });
 
@@ -37,6 +37,6 @@ describe("SignIn", () => {
   it("says why it is here after a session expired mid-use", () => {
     render(<SignIn expired />);
     expect(screen.getByRole("alert")).toHaveTextContent(/session expired/i);
-    expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Log in" })).toBeInTheDocument();
   });
 });

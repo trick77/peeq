@@ -108,12 +108,12 @@ export function SignIn({
         ) : null}
         {failed && !unreachable ? (
           <div className="errline" role="alert">
-            Sign-in didn't complete. Try again.
+            Login didn't complete. Try again.
           </div>
         ) : null}
         {expired && !unreachable && !failed ? (
           <div className="errline" role="alert">
-            Your session expired. Sign in again to continue.
+            Your session expired. Log in again to continue.
           </div>
         ) : null}
         {checking ? (
@@ -129,7 +129,7 @@ export function SignIn({
             className={`${buttonClass("primary")} signin-go`}
             href="/api/auth/login"
           >
-            Sign in
+            Log in
           </a>
         )}
       </div>
