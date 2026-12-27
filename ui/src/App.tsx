@@ -23,6 +23,7 @@ import { seekFromSearch, useRoute } from "./route";
 import { TabBar } from "./shell/TabBar";
 import { NowDock } from "./shell/NowDock";
 import { useSpaceToPlay } from "./shell/useSpaceToPlay";
+import { useRailLabels } from "./shell/railLabels";
 import { MOBILE_QUERY, useMediaQuery } from "./shell/useMediaQuery";
 import { hostedVideo } from "./videoHost";
 import type { NowPlaying } from "./nowPlaying";
@@ -323,6 +324,7 @@ export function App() {
   // dock — so it lives here, above both.
   useSpaceToPlay();
   const isMobile = useMediaQuery(MOBILE_QUERY);
+  const [railLabelsShown, toggleRailLabels] = useRailLabels();
   // The ids the Inbox grid is currently showing, in the order it shows them,
   // so a video's page can step through the inbox without going back to it.
   //
@@ -553,7 +555,9 @@ export function App() {
   const nowPlayingDisabled = pointerSet === false;
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${!isMobile && !railLabelsShown ? " rail-compact" : ""}`}
+    >
       {/* One navigation at a time, chosen in JS rather than hidden in CSS.
           Rendering both and hiding one would put nine duplicate destinations in
           the accessibility tree, where display:none is the only thing telling
@@ -579,6 +583,8 @@ export function App() {
           cookieStatus={cookieStatus}
           onFixCookie={fixCookie}
           ytdlp={ytdlp}
+          labelsShown={railLabelsShown}
+          onToggleLabels={toggleRailLabels}
         />
       )}
       <main className="main">

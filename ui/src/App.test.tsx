@@ -829,11 +829,31 @@ describe("App navigation", () => {
     },
   );
 
+  it("starts with the labels this browser hid, and brings them back", async () => {
+    setViewport(false);
+    const store = stubStorage();
+    store.set("peeq.railLabels", "0");
+    const { container } = render(<App />);
+    const toggle = await screen.findByRole("button", { name: "Rail labels" });
+    const shell = container.querySelector(".app-shell");
+
+    expect(shell).toHaveClass("rail-compact");
+    expect(container.querySelector(".rail-nav-label")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(shell).not.toHaveClass("rail-compact");
+    expect(container.querySelector(".rail-nav-label")).not.toBeNull();
+    expect(store.get("peeq.railLabels")).toBe("1");
+  });
+
   it("gives a phone the tab bar in place of the rail", async () => {
     setViewport(true);
+    stubStorage().set("peeq.railLabels", "0");
     const { container } = render(<App />);
     await screen.findByRole("button", { name: "More" });
 
+    expect(container.querySelector(".app-shell")?.className).toBe("app-shell");
+    expect(screen.queryByRole("button", { name: "Rail labels" })).toBeNull();
     expect(container.querySelector("aside.rail")).toBeNull();
     expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
   });

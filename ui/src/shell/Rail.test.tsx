@@ -8,7 +8,13 @@ import { CookieStatus } from "./CookieStatus";
 function renderRail(props: Partial<ComponentProps<typeof Rail>> = {}) {
   const onNavigate = vi.fn();
   const { container } = render(
-    <Rail active="library" onNavigate={onNavigate} {...props} />,
+    <Rail
+      active="library"
+      onNavigate={onNavigate}
+      labelsShown
+      onToggleLabels={() => {}}
+      {...props}
+    />,
   );
   const tiles = within(screen.getByRole("navigation")).getAllByRole("button");
   return { container, onNavigate, tiles };
@@ -62,9 +68,49 @@ describe("Rail", () => {
     expect(onNavigate).toHaveBeenCalledWith("add");
   });
 
-  it("has no button that changes its width", () => {
-    renderRail();
-    expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
+  it("ends in a toggle for the labels, outside the navigation", () => {
+    const onToggleLabels = vi.fn();
+    const { container, tiles } = renderRail({ onToggleLabels });
+    const toggle = screen.getByRole("button", { name: "Rail labels" });
+    expect(tiles).not.toContain(toggle);
+    expect(container.querySelector(".rail-foot")?.lastElementChild).toBe(
+      toggle,
+    );
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveAttribute("title", "Hide labels");
+    expect(toggle).toHaveTextContent("Labels");
+    expect(toggle.querySelector(".lucide-panel-left-close")).not.toBeNull();
+    fireEvent.click(toggle);
+    expect(onToggleLabels).toHaveBeenCalledOnce();
+  });
+
+  it("without labels keeps every name, tooltip, pill and dot", () => {
+    const { tiles } = renderRail({
+      labelsShown: false,
+      pendingCount: 4,
+      ytdlp: {
+        version: "2026.06.30",
+        latest: "2026.07.15",
+        update_available: true,
+      },
+    });
+    for (const tile of tiles) {
+      expect(tile.textContent).toMatch(/^\d*$/);
+      expect(tile.title).toBe(tile.getAttribute("aria-label"));
+      expect(tile.title).not.toBe("");
+    }
+    expect(pill("Inbox, 4")).toHaveTextContent("4");
+    expect(
+      screen
+        .getByRole("button", { name: "Settings, yt-dlp update available" })
+        .querySelector(".rail-nav-dot.update"),
+    ).not.toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "Rail labels" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAttribute("title", "Show labels");
+    expect(toggle).toHaveTextContent("");
+    expect(toggle.querySelector(".lucide-panel-left-open")).not.toBeNull();
   });
 
   it("shows a count as a pill and says it in the name", () => {
@@ -127,18 +173,28 @@ describe("CookieStatus", () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
-  it("stands in the rail's foot only while the cookie needs something", () => {
-    const { container, rerender } = render(
-      <Rail active="library" onNavigate={() => {}} cookieStatus="valid" />,
-    );
-    expect(container.querySelector(".rail-foot")).toBeNull();
-    rerender(
-      <Rail active="library" onNavigate={() => {}} cookieStatus="absent" />,
-    );
-    expect(
-      screen.getByRole("button", { name: "YouTube cookie missing" }),
-    ).toBeInTheDocument();
-  });
+  it.each([true, false])(
+    "stands above the label toggle only while the cookie needs something (labels: %s)",
+    (labelsShown) => {
+      const rail = (cookieStatus: string) => (
+        <Rail
+          active="library"
+          onNavigate={() => {}}
+          labelsShown={labelsShown}
+          onToggleLabels={() => {}}
+          cookieStatus={cookieStatus}
+        />
+      );
+      const { container, rerender } = render(rail("valid"));
+      const foot = () =>
+        Array.from(container.querySelectorAll(".rail-foot button"), (el) =>
+          el.getAttribute("aria-label"),
+        );
+      expect(foot()).toEqual(["Rail labels"]);
+      rerender(rail("absent"));
+      expect(foot()).toEqual(["YouTube cookie missing", "Rail labels"]);
+    },
+  );
 });
 
 describe("Rail yt-dlp indicator", () => {
@@ -157,7 +213,7 @@ describe("Rail yt-dlp indicator", () => {
     expect(settings.title).toBe("Settings, yt-dlp update available");
     expect(container.querySelectorAll(".rail-nav-dot")).toHaveLength(1);
     expect(screen.queryByText(/update available/)).toBeNull();
-    expect(container.querySelector(".rail-foot")).toBeNull();
+    expect(container.querySelectorAll(".rail-foot button")).toHaveLength(1);
   });
 
   it("stays silent when the installed version is current", () => {

@@ -33,6 +33,8 @@ function RailImpl({
   cookieStatus,
   onFixCookie,
   ytdlp,
+  labelsShown,
+  onToggleLabels,
 }: {
   active: ViewId;
   onNavigate: (view: ViewId) => void;
@@ -65,6 +67,9 @@ function RailImpl({
    * binary both show nothing.
    */
   ytdlp?: YtdlpVersion;
+  /** Whether each icon has its word under it. The tile's name never depends on it. */
+  labelsShown: boolean;
+  onToggleLabels: () => void;
 }) {
   const cookieProblem = cookieStatus === "valid" ? undefined : cookieStatus;
   const ytdlpUpdate = Boolean(ytdlp?.update_available && ytdlp.latest);
@@ -116,9 +121,11 @@ function RailImpl({
                       />
                     ) : null}
                   </span>
-                  <span className="rail-nav-label">
-                    {item.short ?? item.label}
-                  </span>
+                  {labelsShown ? (
+                    <span className="rail-nav-label">
+                      {item.short ?? item.label}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -126,12 +133,30 @@ function RailImpl({
         ))}
       </nav>
 
-      {/* No problem, no foot: an empty one is still 12px of padding. */}
-      {cookieProblem ? (
-        <div className="rail-foot">
+      <div className="rail-foot">
+        {cookieProblem ? (
           <CookieStatus status={cookieProblem} onOpen={onFixCookie} />
-        </div>
-      ) : null}
+        ) : null}
+        {/* Outside the nav: a control, not a place. The name stays put because
+            aria-pressed already says which way it stands. */}
+        <button
+          type="button"
+          className="rail-nav-item rail-toggle"
+          onClick={onToggleLabels}
+          aria-pressed={labelsShown}
+          aria-label="Rail labels"
+          title={labelsShown ? "Hide labels" : "Show labels"}
+        >
+          <span className="rail-nav-ic">
+            {railGlyph(labelsShown ? "panelLeftClose" : "panelLeftOpen")}
+          </span>
+          {labelsShown ? (
+            <span className="rail-toggle-label" aria-hidden="true">
+              Labels
+            </span>
+          ) : null}
+        </button>
+      </div>
     </aside>
   );
 }
