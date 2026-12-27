@@ -361,22 +361,28 @@ button {
 
 /* One column on a phone: the rail is not rendered there at all, the tab bar at
    the bottom is (shell/TabBar.tsx). Above the breakpoint the rail is a real
-   grid track of one fixed width. The breakpoint is written here as
-   min-width: 768px and in JS as max-width: 767px (shell/useMediaQuery.ts); the
-   two must move together. */
+   grid track, narrower while its labels are hidden (.rail-compact). The
+   breakpoint is written here as min-width: 768px and in JS as max-width: 767px
+   (shell/useMediaQuery.ts); the two must move together. */
 .app-shell {
   display: grid;
   grid-template-columns: 1fr;
   min-height: 100vh;
   /* --rail-w mirrors the first track, for the now-playing dock: it is
      position:fixed and so cannot sit in a grid column, but it must still start
-     exactly where the page does. The two must be edited together. */
+     exactly where the page does. The two must be edited together, and neither
+     is animated: an unregistered custom property cannot be, so a moving track
+     would leave the dock behind. */
   --rail-w: 0px;
 }
 @media (min-width: 768px) {
   .app-shell {
     grid-template-columns: 76px 1fr;
     --rail-w: 76px;
+  }
+  .app-shell.rail-compact {
+    grid-template-columns: 56px 1fr;
+    --rail-w: 56px;
   }
 }
 
@@ -406,10 +412,9 @@ button {
 .rail::-webkit-scrollbar {
   display: none;
 }
-/* The iPad's home-indicator inset, under whatever is last (the foot, or the
-   nav when there is no foot). A box, not .rail's padding-bottom: some
-   engines drop a scroll container's end padding once it overflows, which is
-   exactly the short-window case this is for. */
+/* The iPad's home-indicator inset, under the foot. A box, not .rail's
+   padding-bottom: some engines drop a scroll container's end padding once it
+   overflows, which is exactly the short-window case this is for. */
 .rail::after {
   content: "";
   flex: none;
@@ -444,7 +449,12 @@ button {
   color: var(--color-rail);
   transition: background 0.15s;
 }
-.rail-nav-label {
+.rail-compact .rail-nav-item {
+  width: 40px;
+  height: 40px;
+}
+.rail-nav-label,
+.rail-toggle-label {
   font-size: var(--text-micro);
   line-height: 12px;
   white-space: nowrap;
@@ -522,9 +532,18 @@ button {
 
 .rail-foot {
   margin-top: auto;
-  /* The iPad's home-indicator inset is .rail::after, not this: the foot is only
-     there while the cookie is broken. */
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* .rail-nav's side inset, so the toggle stands in the tiles' column. */
+  padding: 8px;
+}
+/* Quieter than the tiles above it: it changes the rail, it leads nowhere. */
+.rail-toggle {
+  color: var(--color-faint);
+}
+.rail-toggle:hover {
+  color: var(--color-rail);
 }
 
 /* Activity: what runs now as cards, everything else as one kind of line. */

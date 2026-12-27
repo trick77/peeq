@@ -38,6 +38,8 @@ import {
   LoaderCircle,
   EllipsisVertical,
   Ellipsis,
+  PanelLeftClose,
+  PanelLeftOpen,
   Share2,
   X,
   type LucideIcon,
@@ -100,6 +102,8 @@ const COMPONENTS = {
   share: Share2, // share-link action (player action row + share popover)
   moreVertical: EllipsisVertical, // the row's 3-dot actions trigger
   more: Ellipsis, // the phone tab bar's fifth tab, holding what does not fit
+  panelLeftClose: PanelLeftClose, // the rail's label toggle, labels shown
+  panelLeftOpen: PanelLeftOpen, // … and labels hidden
   x: X, // clear a search box; stop and close the now-playing dock
   spinner: LoaderCircle, // spun by .ui-spin — every async wait spins
 } satisfies Record<string, LucideIcon>;
