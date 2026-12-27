@@ -247,8 +247,9 @@ export function Channel({
 
   // Measure after layout, and only while the clamp is actually on: an
   // expanded paragraph never overflows, so measuring one would say "no
-  // overflow" and take the Less button away mid-read. Re-measured on resize
-  // because the answer depends on how wide the column is.
+  // overflow" and take the Less button away mid-read. The element is
+  // watched, not the window: the answer depends on how wide the column is, and
+  // the rail's label toggle changes that without a window resize.
   useLayoutEffect(() => {
     if (descOpen) return;
     const el = descRef.current;
@@ -259,8 +260,9 @@ export function Channel({
     const measure = () =>
       setDescOverflows(el.scrollHeight > el.clientHeight + 1);
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [detail?.description, descOpen]);
 
   async function handleToggleSubscribe() {

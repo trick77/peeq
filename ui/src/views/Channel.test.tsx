@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Channel } from "./Channel";
 import type { ChannelDetail, PendingItem } from "../api/types";
@@ -784,5 +784,37 @@ describe("Channel YouTube metadata", () => {
     await waitFor(() =>
       expect(vi.mocked(getChannel).mock.calls.length).toBeGreaterThan(before),
     );
+  });
+});
+
+describe("Channel description", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Hiding the rail's labels changes the column's width without a window
+  // resize, so the element itself has to be watched.
+  it("offers More once its own box gets too narrow", async () => {
+    const watched = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly notify: () => void) {}
+        observe(el: Element) {
+          watched.set(el, this.notify);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.mocked(getChannel).mockResolvedValue(detail());
+    render(
+      <Channel channelId="UCa" onOpenVideo={() => {}} onBack={() => {}} />,
+    );
+    const desc = await screen.findByText("Field documentaries.");
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+
+    Object.defineProperty(desc, "scrollHeight", { value: 120 });
+    Object.defineProperty(desc, "clientHeight", { value: 100 });
+    act(() => watched.get(desc)?.());
+    expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
   });
 });
