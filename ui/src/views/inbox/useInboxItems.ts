@@ -118,7 +118,6 @@ export function useInboxItems({
 
   useEffect(() => {
     fetchList(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
@@ -128,7 +127,6 @@ export function useInboxItems({
     if (liveTick === seenTick.current) return;
     seenTick.current = liveTick;
     refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveTick]);
 
   function remove(videoID: string) {
