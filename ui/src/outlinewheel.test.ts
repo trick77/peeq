@@ -16,10 +16,11 @@ const holders = [
     /@media([^{]*)\{\s*((?:\.playoutline\[[a-z-]+\],?\s*)+)\{([^}]*)\}\s*\}/g,
   ),
 ]
-  .filter(([, , , body]) => /\boverscroll-behavior:\s*contain\b/.test(body))
-  .map(([, query, selectors]) => ({
+  .filter(([, , , body]) => /\boverscroll-behavior/.test(body))
+  .map(([, query, selectors, body]) => ({
     query: query.trim(),
     selectors: selectors.split(",").map((s) => s.trim()),
+    body: body.trim(),
   }));
 
 describe("outline beside the video", () => {
@@ -38,12 +39,20 @@ describe("outline beside the video", () => {
     ]);
   });
 
+  it("holds it up and down only", () => {
+    // The shorthand would hold a sideways swipe too, and the box scrolls no
+    // such way: over the outline the swipe would stop going back in history.
+    expect(holders.map((h) => h.body)).toEqual([
+      "overscroll-behavior-y: contain;",
+    ]);
+  });
+
   it("never holds the scroll outside that media block", () => {
     const outside = CSS.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, "");
     const rules = [
       ...outside.matchAll(/([^{}]*\.playoutline[^{}]*)\{([^}]*)\}/g),
     ]
-      .filter(([, , body]) => /\boverscroll-behavior:/.test(body))
+      .filter(([, , body]) => /\boverscroll-behavior/.test(body))
       .map(([, sel]) => sel.trim());
     expect(rules).toEqual([]);
   });
