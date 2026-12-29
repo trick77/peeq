@@ -45,6 +45,7 @@ import { UnfetchedVideo } from "./player/UnfetchedVideo";
 import { SummaryText } from "./player/SummaryText";
 import { Outline } from "./player/Outline";
 import { OUTLINE_FADE } from "./player/useFollowRow";
+import { useHoldWheel } from "./player/useHoldWheel";
 import { useScrollEdges } from "./player/useScrollEdges";
 import { buildOutline, currentRow } from "./player/chapters";
 import { Details } from "./player/Details";
@@ -212,6 +213,7 @@ function PlayerImpl({
   const outlineBeside = useMediaQuery(OUTLINE_BESIDE_QUERY);
   const [outlineBox, setOutlineBox] = useState<HTMLElement | null>(null);
   const outlineEdges = useScrollEdges(outlineBox);
+  useHoldWheel(outlineBox);
   // One list for the rows and for the mark on them. Memoised for the Outline,
   // which would otherwise re-render on every timeupdate.
   const chapters = video?.chapters;

@@ -2812,17 +2812,6 @@ button.sleeppick.armed {
 .playoutline[data-more-below] {
   --fade-bottom: var(--outline-fade);
 }
-/* A wheel at the end of the list stays in the box instead of moving the video
-   off the page. Mouse only: a finger keeps taking the page along once the list
-   ends. Only while the list overflows, so a short outline never swallows the
-   wheel. Only up and down: the box scrolls no other way, and a sideways swipe
-   over it still goes back in history. */
-@media (hover: hover) and (pointer: fine) {
-  .playoutline[data-more-above],
-  .playoutline[data-more-below] {
-    overscroll-behavior-y: contain;
-  }
-}
 .playoutline h2 {
   margin: 0 0 8px;
   padding: 0 10px;
