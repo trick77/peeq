@@ -22,20 +22,17 @@ type countingCompleter struct {
 	calls int
 }
 
-func (c *countingCompleter) Complete(_ context.Context, m []llm.Message) (string, error) {
+func (c *countingCompleter) Complete(context.Context, []llm.Message) (string, error) {
 	c.calls++
-	// The classify step wants a bare category id, and NormalizeCategory would
-	// turn prose into "uncategorized" — which is also what a skipped classify
-	// leaves behind. Answering it properly keeps the two distinguishable. The
-	// subcategory prompt is checked first: "subcategory ids" contains
-	// "category id".
-	switch {
-	case strings.Contains(m[0].Content, "subcategory ids"):
-		return `{"subcategories":["models"]}`, nil
-	case strings.Contains(m[0].Content, "category id"):
-		return "ai", nil
-	}
 	return c.reply, nil
+}
+
+// wantLabelledOnce asserts one category and one subcategory decision so far.
+func wantLabelledOnce(t *testing.T, h *workerHarness) {
+	t.Helper()
+	if c := h.decider.calls; c["classify"] != 1 || c["subcategories"] != 1 || len(c) != 2 {
+		t.Fatalf("decisions = %v, want one classify and one subcategories", c)
+	}
 }
 
 // writeVTT puts a minimal speech transcript at full. It has to read as speech:
@@ -136,7 +133,7 @@ func TestInboxVideoIsCategorizedButNotIndexed(t *testing.T) {
 	embedder := &countingEmbedder{dim: 1536}
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(completer), Embedder: embedder,
+		Summarizer: h.summarizer(completer), Embedder: embedder,
 		EmbedModel: "test-model", EmbedDim: 1536})
 	if _, err := w.processOne(t.Context()); err != nil {
 		t.Fatalf("processOne: %v", err)
@@ -173,11 +170,11 @@ func TestInboxVideoIsCategorizedButNotIndexed(t *testing.T) {
 	if embedder.calls != 0 {
 		t.Fatalf("embedder called %d times, want 0", embedder.calls)
 	}
-	// Four calls: summary, classify, subcategories, in-depth. Anything more
-	// means a deferred step ran anyway.
-	if completer.calls != 4 {
-		t.Fatalf("completer called %d times, want exactly 4 (summary + classify + subcategories + in-depth)", completer.calls)
+	// Anything more means a deferred step ran anyway.
+	if completer.calls != 2 {
+		t.Fatalf("completer called %d times, want exactly 2 (summary + in-depth)", completer.calls)
 	}
+	wantLabelledOnce(t, h)
 }
 
 // TestInboxVideoOnAKeepReadsChannelIsIndexed is what the channel setting buys.
@@ -204,7 +201,7 @@ func TestInboxVideoOnAKeepReadsChannelIsIndexed(t *testing.T) {
 	embedder := &countingEmbedder{dim: 1536}
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(completer), Embedder: embedder,
+		Summarizer: h.summarizer(completer), Embedder: embedder,
 		EmbedModel: "test-model", EmbedDim: 1536})
 	if _, err := w.processOne(t.Context()); err != nil {
 		t.Fatalf("processOne: %v", err)
@@ -234,9 +231,10 @@ func TestInboxVideoOnAKeepReadsChannelIsIndexed(t *testing.T) {
 	if v.KeyPoints != "" && v.KeyPoints != "[]" {
 		t.Fatalf("key_points = %q, want them still deferred", v.KeyPoints)
 	}
-	if completer.calls != 4 {
-		t.Fatalf("completer called %d times, want exactly 4 (summary + classify + subcategories + in-depth)", completer.calls)
+	if completer.calls != 2 {
+		t.Fatalf("completer called %d times, want exactly 2 (summary + in-depth)", completer.calls)
 	}
+	wantLabelledOnce(t, h)
 }
 
 // An inbox read's summary is done before its index is written: an embedder
@@ -254,7 +252,7 @@ func TestInboxRead_embedFailureKeepsTheSummary(t *testing.T) {
 	log, logs := faulttest.Capture()
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Channels: channels.New(h.db), Rag: h.rag,
-		Summarizer: New(stepFaults{}), Embedder: failingEmbedder{},
+		Summarizer: h.summarizer(stepFaults{}), Embedder: failingEmbedder{},
 		EmbedModel: "test-model", EmbedDim: 1536, Logger: log,
 	})
 
@@ -298,7 +296,7 @@ func TestDownloadingAnInboxVideoSkipsTheSummaryAndRunsTheRest(t *testing.T) {
 	embedder := &countingEmbedder{dim: 1536}
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(completer), Embedder: embedder,
+		Summarizer: h.summarizer(completer), Embedder: embedder,
 		EmbedModel: "test-model", EmbedDim: 1536})
 	if _, err := w.processOne(t.Context()); err != nil {
 		t.Fatalf("inbox pass: %v", err)
@@ -339,6 +337,7 @@ func TestDownloadingAnInboxVideoSkipsTheSummaryAndRunsTheRest(t *testing.T) {
 	if got := completer.calls - afterInbox; got != 1 {
 		t.Fatalf("second pass made %d LLM calls, want 1 (key points only)", got)
 	}
+	wantLabelledOnce(t, h)
 }
 
 // TestOrdinaryNewVideoIsNotTreatedAsAnInboxRead guards the trap that 'new' is
@@ -367,7 +366,7 @@ func TestOrdinaryNewVideoIsNotTreatedAsAnInboxRead(t *testing.T) {
 	embedder := &countingEmbedder{dim: 1536}
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(completer), Embedder: embedder,
+		Summarizer: h.summarizer(completer), Embedder: embedder,
 		EmbedModel: "test-model", EmbedDim: 1536})
 	if _, err := w.processOne(t.Context()); err != nil {
 		t.Fatalf("processOne: %v", err)

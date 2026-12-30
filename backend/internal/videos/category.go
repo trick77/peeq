@@ -12,14 +12,14 @@ import (
 // Category is one entry of the fixed enum. ID is the stable machine string
 // stored on videos.category; Label is display-only.
 //
-// Hint is prompt-steering, not display copy: it is rendered into the classify
-// prompt to separate categories a model would otherwise confuse (a car review
+// Hint is steering, not display copy: it goes into the option the decision
+// model reads, to separate categories a model would otherwise confuse (a car review
 // is automotive, not tech; a workshop build is engineering, a kitchen
 // renovation is home). It is deliberately NOT mirrored into the TS enum, and
 // nothing in the UI may show it. Only ambiguous categories carry one.
 //
 // A hint is also what stops a category losing by default. An unhinted option is
-// one line of prompt against a hinted one's three, so when the fit is loose the
+// a bare label against a hinted one's full line, so when the fit is loose the
 // hinted bucket wins — which is how a video about who built the smallest nuclear
 // bomb landed in politics rather than science. Any category that can be
 // described in political, institutional or military vocabulary needs its own
@@ -30,8 +30,8 @@ type Category struct {
 	Hint  string
 }
 
-// UncategorizedCategory is the fallback id: used for no-transcript videos and
-// for any classifier reply that isn't an exact enum id.
+// UncategorizedCategory is the fallback id: a video without a transcript, or
+// one not classified yet.
 const UncategorizedCategory = "uncategorized"
 
 // Categories is the fixed, ordered enum. Order drives the Library chip order,
@@ -40,7 +40,7 @@ const UncategorizedCategory = "uncategorized"
 //
 // The lifestyle half of the list — politics, sports, food, travel, automotive,
 // home, arts, music — was added after a cycling channel kept landing in
-// entertainment: the classify prompt forces a choice, so a missing category
+// entertainment: classification forces a choice, so a missing category
 // does not produce 'uncategorized', it produces a confidently wrong one.
 var Categories = []Category{
 	{"ai", "Artificial Intelligence", "machine learning, LLMs, model research, AI products and their effects"},
@@ -92,7 +92,7 @@ func CategoryLabel(id string) string {
 // ClassifiableCategories is Categories minus the uncategorized fallback: the
 // set a classifier is allowed to choose from. 'uncategorized' is a state the
 // app assigns (not yet classified, or the call failed), never an answer the
-// model may give — offering it in the prompt just invites the punt.
+// model may give — offering it just invites the punt.
 func ClassifiableCategories() []Category {
 	out := make([]Category, 0, len(Categories)-1)
 	for _, c := range Categories {
@@ -113,7 +113,8 @@ func ValidCategory(id string) bool {
 	return false
 }
 
-// NormalizeCategory maps a raw model reply to a valid id, repairing the
+// NormalizeCategory maps the category a chat model wrote (Ask's query
+// understanding) to a valid id, repairing the
 // wrappers models habitually add rather than discarding an answer that is
 // actually correct: "**ai**", "Category: ai", a fenced reply, or the display
 // label "Science & Research" all used to fall through to uncategorized.

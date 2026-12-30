@@ -21,13 +21,14 @@
 - Models = config, no model id default. Every model fact (host, key var, levels, limits, rates) is llmwire's profile's: never restate here, fix upstream.
 - Embed model switch with vectors stored → migration rebuilding `vec_chunks`, clearing `vec_model`, `embed_rev = 0` (else nothing re-embeds). No auto re-index. Empty library may switch same-width.
 - Wire = `toolkit/llmwire`, never reimplemented (no `ExtraBody`, ever). One `llmwire.Client` per `llm.Client`, not per call: session id lives on it.
-- Reasoning: default = persisted decisions (classify, subcategories); `ReasoningBalanced` = all prose, offline (summary, in-depth, key points: a default can be the deepest level, ate the whole cap, empty text) + Ask; `ReasoningMinimal` = only a latency-bound gate failing harmlessly, latency reason at call site. Measured: minimal classified ambiguous videos unstably, wrong category persists forever.
-- Cap the answer (`llm.WithMaxAnswerTokens`), llmwire adds the reasoning allowance. GENEROUS: out-thinking it → "length", empty content, NO error. Bit classify once (permanent 'uncategorized').
+- Reasoning: `ReasoningBalanced` = all prose, offline (summary, in-depth, key points: a default can be the deepest level, ate the whole cap, empty text) + Ask; `ReasoningMinimal` = only a latency-bound gate failing harmlessly, latency reason at call site.
+- Cap the answer (`llm.WithMaxAnswerTokens`), llmwire adds the reasoning allowance. GENEROUS: out-thinking it → "length", empty content, NO error.
 - Idle bound re-arms on `data:` frames only (reasoning deltas too), never keepalives.
-- Lookup no reader sees (id, label) → `llm.ShortGate`; never reader-facing text.
+- Category + subcategories = decision model (`llm.Client.Decide`), never an LLM, no fallback to one. Answers persist, never asked again: refusal, bad shape, failed call = error, item stays unlabelled; never 'uncategorized' or "nothing fits".
+- Ask query understanding → `llm.ShortGate`; never reader-facing text.
 - Summarizer → `forSummary`, never `parsed` (sponsor reads).
 - JSON → `llm.AsJSONObject`; "as JSON" prompt alone: 0/8 parseable, 8/8 with it. On `ShortGate` llmwire may refuse it: cut the object out of the reply.
-- `BACKEND_CHAT_MODEL` changed → run `httpapi/ask_latency_probe_test.go`.
+- `BACKEND_CHAT_MODEL` changed → run `httpapi/ask_latency_probe_test.go`. `BACKEND_DECISION_MODEL` changed → `summarize/decision_compare_test.go`; it also settles `subcategoryThreshold`, provisional until then.
 
 ## MCP
 - OIDC bypasses: share/grant routes, `/api/machine` (extension token, cookie write), `/mcp` (`BACKEND_MCP_TOKEN`, reads + `add_videos`). One token never opens another's route.

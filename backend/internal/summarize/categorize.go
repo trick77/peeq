@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/ship/kit/logging"
@@ -38,33 +37,28 @@ func (w *Worker) classifyStep(video *videos.Video, run *analysisRun, summary str
 		w.emit(video.ID, videos.SummaryRunning, PhaseClassifying)
 	}
 	cctx, done := run.step("classify")
-	raw, err := w.d.Summarizer.Classify(cctx, video.Title, summary, videos.ClassifiableCategories())
+	category, err := w.d.Summarizer.Classify(cctx, video.Title, summary, videos.ClassifiableCategories())
 	if err != nil {
 		w.d.Logger.Warn("classify failed", append(run.ident(), "duration", run.stepElapsed(), logging.Err(err))...)
 		return ""
 	}
-	category := videos.NormalizeCategory(raw)
-	applied, err := w.d.Videos.SetCategoryIfUnset(video.ID, category)
+	applied, err := w.d.Videos.SetCategoryIfUnset(video.ID, category.Key)
 	if err != nil {
 		w.d.Logger.Error("set category failed", append(run.ident(), logging.Err(err))...)
 		return ""
 	}
 	// applied=false means the user picked a category by hand while this call
 	// was in flight, and theirs won.
-	done("category", category, "applied", applied)
-	// An unusable reply normalizes to uncategorized, and writing that over
-	// itself still counts as applied. It is no category to label under: the
-	// marker labelStep would leave hides the video from the subcategory sweep
-	// after the classify sweep finds its real category.
-	if !applied || category == videos.UncategorizedCategory {
+	done("category", category.Key, "probability", category.Probability, "applied", applied)
+	if !applied {
 		return ""
 	}
-	return category
+	return category.Key
 }
 
 // labelStep labels the video with subcategories of its category. It runs
-// after the summary is persisted 'done' and makes no emit, so a slow gate
-// call never holds back a page waiting on the summary.
+// after the summary is persisted 'done' and makes no emit, so a slow
+// decision never holds back a page waiting on the summary.
 //
 // classified is what classifyStep wrote this run. A fresh category dropped
 // any old labels, so there is nothing to look up. Otherwise the row's own
@@ -97,23 +91,23 @@ func (w *Worker) labelStep(ctx context.Context, video *videos.Video, run *analys
 		w.logLabelFailure(err, append(run.ident(), "duration", run.stepElapsed()))
 		return
 	}
-	done("subcategories", strings.Join(subs, ","), "applied", applied)
+	done(append(labelAttrs(subs), "applied", applied)...)
 }
 
 // errLabelStore marks a labelVideo failure that came from the store rather
-// than the model, so it logs at error, not as routine gate noise.
+// than the model, so it logs at error, not as routine model noise.
 var errLabelStore = errors.New("store subcategories")
 
 // labelVideo asks for v's subcategories under its category and stores them
 // while the row still has the category and summary they were chosen from.
 // The analysis step and the idle sweep share it, so both write labels on the
 // same terms.
-func (w *Worker) labelVideo(ctx context.Context, v *videos.Video) (subs []string, applied bool, err error) {
+func (w *Worker) labelVideo(ctx context.Context, v *videos.Video) (subs []Label, applied bool, err error) {
 	subs, err = w.d.Summarizer.ClassifySubcategories(ctx, v.Title, v.Summary, v.Category)
 	if err != nil {
 		return nil, false, err
 	}
-	applied, err = w.d.Videos.SetSubcategoriesIfCurrent(ctx, v.ID, v.Category, v.Summary, subs)
+	applied, err = w.d.Videos.SetSubcategoriesIfCurrent(ctx, v.ID, v.Category, v.Summary, labelKeys(subs))
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", errLabelStore, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,8 +84,6 @@ func (u *usageCompleter) Complete(ctx context.Context, m []llm.Message) (string,
 	switch {
 	case strings.Contains(sys, "cohesive summary"):
 		return "Overall prose summary.", nil
-	case strings.Contains(sys, "category id"):
-		return "ai", nil
 	case strings.Contains(sys, "JSON"):
 		return `{"key_points":[{"ts":0,"text":"a point"}]}`, nil
 	}
@@ -100,8 +99,6 @@ func (keypointsErrCompleter) Complete(_ context.Context, m []llm.Message) (strin
 	switch {
 	case strings.Contains(sys, "cohesive summary"):
 		return "Overall prose summary.", nil
-	case strings.Contains(sys, "category id"):
-		return "ai", nil
 	case strings.Contains(sys, "JSON"):
 		return "", errors.New("keypoints boom")
 	}
@@ -142,13 +139,26 @@ func TestWorkerBanksTheRunsSpend(t *testing.T) {
 
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(comp), Embedder: fakeWorkerEmbedder{dim: 1536},
+		Summarizer: h.summarizer(comp), Embedder: fakeWorkerEmbedder{dim: 1536},
 		EmbedModel: "test-model", EmbedDim: 1536, Logger: log})
 	if _, err := w.processOne(context.Background()); err != nil {
 		t.Fatalf("processOne: %v", err)
 	}
-	if fin := findRec(buf.records(t), "analysis finished"); fin == nil || fin["outcome"] != "done" {
+	recs := buf.records(t)
+	if fin := findRec(recs, "analysis finished"); fin == nil || fin["outcome"] != "done" {
 		t.Fatalf("finished record = %v", fin)
+	}
+	// A label's line says how sure the decision was.
+	var labels []any
+	for _, r := range recs {
+		for _, key := range []string{"category", "probability", "subcategories", "probabilities"} {
+			if r[key] != nil {
+				labels = append(labels, r[key])
+			}
+		}
+	}
+	if want := []any{"ai", 0.9, "ai/models", "0.90"}; !slices.Equal(labels, want) {
+		t.Errorf("logged labels = %v, want %v", labels, want)
 	}
 	v, err := h.videos.Get("v1")
 	if err != nil {
@@ -168,7 +178,7 @@ func TestWorkerLogsAFailedStepUnderErr(t *testing.T) {
 	log, buf := captureLogger()
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(keypointsErrCompleter{}), Embedder: fakeWorkerEmbedder{dim: 1536},
+		Summarizer: h.summarizer(keypointsErrCompleter{}), Embedder: fakeWorkerEmbedder{dim: 1536},
 		EmbedModel: "test-model", EmbedDim: 1536, Logger: log})
 	if _, err := w.processOne(context.Background()); err == nil {
 		t.Fatal("expected processOne to surface the key-points failure")

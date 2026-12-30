@@ -6,8 +6,8 @@ import { CATEGORIES } from "./categories";
 
 // The Go enum in backend/internal/videos/category.go is the authority;
 // categories.ts mirrors its ids and order. Labels are deliberately NOT compared:
-// the Go label is the descriptive, classifier-facing form (shown in the classify
-// prompt and matched against the model's reply in NormalizeCategory), while the
+// the Go label is the descriptive, classifier-facing form (an option's
+// description, and matched against Ask's reply in NormalizeCategory), while the
 // TS label is the short display form on the category pills. `id` is the sync key
 // between the two. This test still catches an id rename, a reorder, or a
 // dropped/added category on either side.

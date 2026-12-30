@@ -1,9 +1,9 @@
 // Mirrors backend/internal/videos/category.go (the authority) on id and order.
 // The labels here are the SHORT display forms shown on the category pills — the
 // lead noun of each backend label, to keep the pills narrow. The backend keeps
-// the fuller "A & B" labels, which the classifier matches its replies against,
+// the fuller "A & B" labels, which the classifier reads as its options,
 // so `id` (unchanged) is the sync key between the two, not the label text. The
-// Go enum's Hint field (prompt steering) is not shown and not mirrored. Colors
+// Go enum's Hint field (classifier steering) is not shown and not mirrored. Colors
 // are a muted scanning aid used only as small dots; ai uses the warm accent,
 // the fallback uses --color-faint.
 export type CategoryMeta = { id: string; label: string; color: string };

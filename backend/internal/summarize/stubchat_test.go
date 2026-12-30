@@ -21,8 +21,8 @@ func newStubChat(t *testing.T, reply string) (*llm.Client, *llmwiretest.Server) 
 	srv := llmwiretest.NewServer(t)
 	srv.SetReply(reply)
 	client, err := llm.NewClient(llm.Config{
-		Model: llmwiretest.ChatModel, GateModel: stubGateModel, Registry: llmwiretest.Registry(),
-		BaseURL: srv.URL, APIKey: "k",
+		Model: llmwiretest.ChatModel, GateModel: stubGateModel, DecisionModel: llmwiretest.DecideModel,
+		Registry: llmwiretest.Registry(), BaseURL: srv.URL, APIKey: "k",
 	}, srv.Server.Client())
 	if err != nil {
 		t.Fatal(err)

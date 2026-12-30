@@ -49,7 +49,7 @@ func newRetryWorker(h *workerHarness, c *inDepthCompleter, clock *retryClock, o 
 	}
 	d := WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(c), Embedder: emb,
+		Summarizer: h.summarizer(c), Embedder: emb,
 		EmbedModel: "test-model", EmbedDim: 1536,
 		Now: clock.now,
 	}

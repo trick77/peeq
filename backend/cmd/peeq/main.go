@@ -146,7 +146,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	summarizer := summarize.New(chatClient, summarize.WithSummaryChunkTokens(cfg.SummaryChunkTokens))
+	summarizer := summarize.New(chatClient, summarize.WithDecider(chatClient),
+		summarize.WithSummaryChunkTokens(cfg.SummaryChunkTokens))
 
 	ctx, stop := kitrun.Context(context.Background())
 	defer stop()
@@ -808,14 +809,18 @@ func newAuth(ctx context.Context, cfg config.Config) (*auth.OIDC, *auth.Sessions
 // it would park a typed question behind however much of that backlog is in
 // flight. The Ask one has no pacing and a much shorter cap: a person is
 // waiting for it, and an answer that has not started arriving in a minute or
-// so is better abandoned than waited out.
+// so is better abandoned than waited out. Only the first classifies, so only
+// it gets the decision model.
 func newModelClients(cfg config.Config) (*rag.EmbedClient, *llm.Client, *llm.Client, error) {
 	embedClient, err := rag.NewEmbedClient(rag.EmbedConfig{Model: cfg.EmbedModel, Logger: slog.Default()}, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := llm.RequireDecisionModel(nil, cfg.DecisionModel); err != nil {
+		return nil, nil, nil, err
+	}
 	chatClient, err := llm.NewClient(llm.Config{
-		Model: cfg.ChatModel, GateModel: cfg.GateModel,
+		Model: cfg.ChatModel, GateModel: cfg.GateModel, DecisionModel: cfg.DecisionModel,
 		RequestInterval: cfg.SummarizeRequestDelay, Logger: slog.Default(),
 		StreamIdleTimeout: cfg.ChatStreamIdleTimeout, CallTimeout: cfg.ChatCallTimeout,
 	}, nil)

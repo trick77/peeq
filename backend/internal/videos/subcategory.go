@@ -1,11 +1,5 @@
 package videos
 
-import (
-	"encoding/json"
-	"slices"
-	"strings"
-)
-
 // Subcategory is one entry of the fixed subcategory vocabulary: a finer label
 // under a category. A video carries up to MaxSubcategories of its own
 // category's; a channel up to the same number from any category, since a
@@ -26,12 +20,11 @@ type Subcategory struct {
 func (s Subcategory) Key() string { return s.Category + "/" + s.ID }
 
 const (
-	// OtherSubcategory closes every category's list. The classify prompts
-	// force a choice, and a forced choice without an escape lands a misfit on
-	// a confidently wrong neighbour — the category enum's own lesson.
+	// OtherSubcategory closes every category's list: the label of what belongs
+	// to the category and to none of its named subcategories.
 	OtherSubcategory = "other"
-	// MaxSubcategories caps a video's or channel's labels. Without a cap the
-	// model files everything under everything; the first label is the primary.
+	// MaxSubcategories caps a video's or channel's labels. Without a cap
+	// everything is filed under everything; the first label is the primary.
 	MaxSubcategories = 3
 )
 
@@ -227,57 +220,4 @@ func LookupSubcategory(key string) (Subcategory, bool) {
 		}
 	}
 	return Subcategory{}, false
-}
-
-// NormalizeSubcategories turns a classify reply into at most MaxSubcategories
-// keys from allowed, in the reply's order, deduplicated. The reply is the JSON
-// object {"subcategories": [...]} the prompts ask for, each entry a full key
-// or an id. The calls run on the gate model without JSON mode (it may not
-// support it), so the object is cut out of whatever fence or prose wraps it.
-// An id counts only when it is unique within allowed: 'other' offered across
-// categories names no category at all. Unknown entries are dropped, never
-// guessed.
-//
-// ok reports whether the reply is an ANSWER: a parseable object whose list is
-// empty ("nothing fits") or names at least one usable key. A reply that does
-// not parse, lacks the list, or names only junk is not one — and an empty or
-// cut reply (a call that out-thinks its cap ends "length" with no content and
-// no error) must not be persisted as "nothing fits", or the sweep never asks
-// again. The caller parks those instead.
-func NormalizeSubcategories(reply string, allowed []Subcategory) (keys []string, ok bool) {
-	start, end := strings.IndexByte(reply, '{'), strings.LastIndexByte(reply, '}')
-	if start < 0 || end < start {
-		return nil, false
-	}
-	var parsed struct {
-		Subcategories *[]string `json:"subcategories"`
-	}
-	if json.Unmarshal([]byte(reply[start:end+1]), &parsed) != nil || parsed.Subcategories == nil {
-		return nil, false
-	}
-	if len(*parsed.Subcategories) == 0 {
-		return nil, true
-	}
-	byKey := map[string]string{}
-	idCount := map[string]int{}
-	for _, a := range allowed {
-		byKey[a.Key()] = a.Key()
-		idCount[a.ID]++
-	}
-	for _, a := range allowed {
-		if idCount[a.ID] == 1 {
-			byKey[a.ID] = a.Key()
-		}
-	}
-	for _, raw := range *parsed.Subcategories {
-		key, found := byKey[strings.ToLower(strings.TrimSpace(raw))]
-		if !found || slices.Contains(keys, key) {
-			continue
-		}
-		keys = append(keys, key)
-		if len(keys) == MaxSubcategories {
-			break
-		}
-	}
-	return keys, len(keys) > 0
 }

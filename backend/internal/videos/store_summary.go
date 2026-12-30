@@ -245,7 +245,7 @@ func (s *Store) AddChatUsage(id string, u ChatUsage) error {
 }
 
 // SetCategory persists a video's classification. The value must already be a
-// valid enum id or 'uncategorized' (callers use videos.NormalizeCategory).
+// valid enum id or 'uncategorized'.
 //
 // It also maintains category_manual, the flag that survives a bulk
 // reclassification (see migration 0004). One rule covers both callers, because
