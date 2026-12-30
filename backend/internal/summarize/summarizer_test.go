@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/peeq/internal/subtitles"
 	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/toolkit/llmwire"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
 
 // fakeCompleter dispatches on the system prompt rather than call order: the
@@ -202,9 +203,9 @@ func TestSummarizeText_emptyTranscriptErrors(t *testing.T) {
 }
 
 // A transcript that fits the budget is summarized in a SINGLE call — the whole
-// point of the redesign — and that call takes the model's default reasoning,
-// because it is the synthesis a person actually reads.
-func TestSummarizeText_singlePassIsOneCallAtDefaultReasoning(t *testing.T) {
+// point of the redesign — and that call asks for balanced reasoning (see
+// storedTextCtx).
+func TestSummarizeText_singlePassIsOneCallAtBalancedReasoning(t *testing.T) {
 	var calls int
 	var efforts []llm.Reasoning
 	s := New(completerFunc(func(ctx context.Context, _ []llm.Message) (string, error) {
@@ -222,8 +223,69 @@ func TestSummarizeText_singlePassIsOneCallAtDefaultReasoning(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("single-pass made %d calls, want exactly 1", calls)
 	}
-	if len(efforts) != 1 || efforts[0] != llm.ReasoningDefault {
-		t.Fatalf("single-pass reasoning = %v, want one call at the model's default", efforts)
+	if len(efforts) != 1 || efforts[0] != llm.ReasoningBalanced {
+		t.Fatalf("single-pass reasoning = %v, want one balanced call", efforts)
+	}
+}
+
+// Every call that writes stored text sends the balanced level, on every path:
+// asserted on the wire, so a step that builds its own context cannot slip back
+// to the model's default. Classify and the subcategories stay at the default:
+// TestClassifyRunsOnTheGateModelAndTheSummaryDoesNot,
+// TestSubcategoryCallsAreGatesAtDefaultReasoning.
+func TestStoredTextCallsSendBalancedReasoning(t *testing.T) {
+	ctx := context.Background()
+	video := func(n int) subtitles.Parsed {
+		return subtitles.Parsed{Transcript: strings.Repeat("word ", n*10), Cues: manyCues(n)}
+	}
+	chunked := []Option{WithSummaryChunkTokens(300)}
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		// several: the path maps and combines, so it makes more than two calls.
+		several bool
+		run     func(*Summarizer) error
+	}{
+		{"summary text", nil, false, func(s *Summarizer) error {
+			_, err := s.SummarizeText(ctx, "a short transcript")
+			return err
+		}},
+		{"summary video", nil, false, func(s *Summarizer) error {
+			_, err := s.SummarizeVideo(ctx, "T", 600, video(20))
+			return err
+		}},
+		{"summary map and reduce", chunked, true, func(s *Summarizer) error {
+			_, err := s.SummarizeVideo(ctx, "T", 7200, video(400))
+			return err
+		}},
+		{"in-depth", nil, false, func(s *Summarizer) error {
+			_, err := s.InDepth(ctx, "T", 600, manyCues(20))
+			return err
+		}},
+		{"in-depth map and merge", chunked, true, func(s *Summarizer) error {
+			_, err := s.InDepth(ctx, "T", 7200, manyCues(400))
+			return err
+		}},
+		{"key points", nil, false, func(s *Summarizer) error {
+			_, _, err := s.KeyPoints(ctx, "A summary.", manyCues(3), nil)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, srv := newStubChat(t, `{"key_points":[]}`)
+			if err := tc.run(New(client, tc.opts...)); err != nil {
+				t.Fatal(err)
+			}
+			reqs := srv.Requests()
+			if tc.several && len(reqs) < 3 || !tc.several && len(reqs) != 1 {
+				t.Fatalf("saw %d calls, want several = %v", len(reqs), tc.several)
+			}
+			for i, r := range reqs {
+				if got := r.Reasoning(); got != llmwiretest.BalancedSent {
+					t.Errorf("call %d sent reasoning %q, want %q", i, got, llmwiretest.BalancedSent)
+				}
+			}
+		})
 	}
 }
 
@@ -262,10 +324,10 @@ func TestSummarizeText_emptyReduceErrors(t *testing.T) {
 
 // A transcript ABOVE the (here deliberately tiny) budget falls back to coarse
 // map-reduce: several section calls, then one reduce call that writes the
-// summary the reader sees. Neither stage asks for less reasoning — the map's
+// summary the reader sees. Both stages ask for the same reasoning — the map's
 // prose is what the reduce writes from, so trimming it would cost the reader's
 // summary one step later.
-func TestSummarizeText_coarseFallbackRunsBothStagesAtDefaultReasoning(t *testing.T) {
+func TestSummarizeText_coarseFallbackRunsBothStagesAtBalancedReasoning(t *testing.T) {
 	var mapEfforts, reduceEfforts []llm.Reasoning
 	s := New(completerFunc(func(ctx context.Context, m []llm.Message) (string, error) {
 		if strings.Contains(m[0].Content, "cohesive summary") {
@@ -283,8 +345,8 @@ func TestSummarizeText_coarseFallbackRunsBothStagesAtDefaultReasoning(t *testing
 		t.Fatalf("coarse fallback made %d section calls, want >1 (else it wasn't the map path)", len(mapEfforts))
 	}
 	for i, e := range append(append([]llm.Reasoning{}, mapEfforts...), reduceEfforts...) {
-		if e != llm.ReasoningDefault {
-			t.Errorf("call %d ran at reasoning %q, want the model's default", i, e)
+		if e != llm.ReasoningBalanced {
+			t.Errorf("call %d ran at reasoning %q, want balanced", i, e)
 		}
 	}
 	if len(reduceEfforts) != 1 {
@@ -336,10 +398,10 @@ func TestClassify_isAShortGateAtDefaultReasoning(t *testing.T) {
 	}
 }
 
-// The key-points call runs at the model's default reasoning, which can think
-// well past a default allowance, and a cut there truncates the JSON and drops
-// every point. Its wire cap must not fall below the 16000-token total it had
-// when the cap still counted reasoning by hand.
+// The key-points call can think well past its reasoning allowance, and a cut
+// there truncates the JSON and drops every point. On a model without a measured
+// allowance its wire cap must not fall below the 16000-token total it had when
+// the cap still counted reasoning by hand.
 func TestKeyPoints_wireCapKeepsTheOldTotalHeadroom(t *testing.T) {
 	client, srv := newStubChat(t, `{"key_points":[{"ts":0,"text":"intro"}]}`)
 	s := New(client)
@@ -347,8 +409,12 @@ func TestKeyPoints_wireCapKeepsTheOldTotalHeadroom(t *testing.T) {
 	if _, _, err := s.KeyPoints(context.Background(), "A summary.", cues, []Chapter{{TS: 0, Title: "Intro", Source: "yt-dlp"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := srv.Last().MaxTokens(); !ok || got < 16000 {
-		t.Fatalf("key-points wire cap = %d (sent %v), want at least the old 16000 total", got, ok)
+	want := keypointsMaxAnswerTokens + llmwiretest.BalancedOverhead
+	if got, ok := srv.Last().MaxTokens(); !ok || got != want {
+		t.Fatalf("key-points wire cap = %d (sent %v), want the answer cap plus the balanced allowance, %d", got, ok, want)
+	}
+	if got := keypointsMaxAnswerTokens + llmwire.DefaultReasoningOverhead; got < 16000 {
+		t.Fatalf("key-points cap without a measured allowance = %d, want at least the old 16000 total", got)
 	}
 }
 

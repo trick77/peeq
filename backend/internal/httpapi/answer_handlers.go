@@ -502,8 +502,8 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	// The one call in peeq a person waits on: it writes cited prose from a dozen
 	// excerpts while a spinner is on screen.
 	//
-	// Balanced reasoning, not the model's default: the only place peeq asks for
-	// less than the default on prose, and it is a latency decision. The stream
+	// Balanced reasoning, not the model's default. The stored texts ask for it
+	// too (summarize.storedTextCtx); here it is a latency decision. The stream
 	// cannot start until reasoning ends, so depth is paid entirely in
 	// time-to-first-token while a reader watches a blank panel — and this is
 	// grounded extraction from excerpts retrieval already chose; the hard part

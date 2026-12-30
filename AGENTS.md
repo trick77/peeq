@@ -21,7 +21,7 @@
 - Models = config, no model id default. Every model fact (host, key var, levels, limits, rates) is llmwire's profile's: never restate here, fix upstream.
 - Embed model switch with vectors stored → migration rebuilding `vec_chunks`, clearing `vec_model`, `embed_rev = 0` (else nothing re-embeds). No auto re-index. Empty library may switch same-width.
 - Wire = `toolkit/llmwire`, never reimplemented (no `ExtraBody`, ever). One `llmwire.Client` per `llm.Client`, not per call: session id lives on it.
-- Reasoning: default = offline prose + persisted decisions; `ReasoningBalanced` = prose a person waits on (Ask); `ReasoningMinimal` = only a latency-bound gate failing harmlessly, latency reason at call site. Measured: minimal classified ambiguous videos unstably, wrong category persists forever.
+- Reasoning: default = persisted decisions (classify, subcategories); `ReasoningBalanced` = all prose, offline (summary, in-depth, key points: a default can be the deepest level, ate the whole cap, empty text) + Ask; `ReasoningMinimal` = only a latency-bound gate failing harmlessly, latency reason at call site. Measured: minimal classified ambiguous videos unstably, wrong category persists forever.
 - Cap the answer (`llm.WithMaxAnswerTokens`), llmwire adds the reasoning allowance. GENEROUS: out-thinking it → "length", empty content, NO error. Bit classify once (permanent 'uncategorized').
 - Idle bound re-arms on `data:` frames only (reasoning deltas too), never keepalives.
 - Lookup no reader sees (id, label) → `llm.ShortGate`; never reader-facing text.

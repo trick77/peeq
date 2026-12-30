@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/trick77/peeq/internal/llm"
-	"github.com/trick77/toolkit/llmwire"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
 
 // TestSummarizeText_mapCallsAreCapped: every chat call carries an answer cap
@@ -24,9 +24,9 @@ func TestSummarizeText_mapCallsAreCapped(t *testing.T) {
 			continue
 		}
 		maps++
-		want := summaryMaxAnswerTokens + llmwire.DefaultReasoningOverhead
+		want := summaryMaxAnswerTokens + llmwiretest.BalancedOverhead
 		if got, ok := req.MaxTokens(); !ok || got != want {
-			t.Fatalf("map call %d cap = %d (sent %v), want the answer cap %d plus the default allowance", i, got, ok, want)
+			t.Fatalf("map call %d cap = %d (sent %v), want the answer cap plus the balanced allowance, %d", i, got, ok, want)
 		}
 	}
 	if maps < 2 {

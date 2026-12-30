@@ -19,8 +19,8 @@ func manyCues(n int) []subtitles.Cue {
 	return cues
 }
 
-// A transcript inside the budget is one call at the model's default reasoning:
-// nobody waits on it, and it is prose a reader sees, so it is no short gate.
+// A transcript inside the budget is one call at balanced reasoning (see
+// storedTextCtx), and it is prose a reader sees, so it is no short gate.
 // The user message carries what the prompt promises: title, length, word
 // target and a clock-stamped cue index the model copies timestamps from.
 func TestInDepth_singlePassIsOneCallWithClockStampedCues(t *testing.T) {
@@ -46,8 +46,8 @@ func TestInDepth_singlePassIsOneCallWithClockStampedCues(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("calls = %d, want 1", calls)
 	}
-	if reasoning != llm.ReasoningDefault || gate {
-		t.Fatalf("reasoning=%q gate=%v, want default reasoning and no short gate", reasoning, gate)
+	if reasoning != llm.ReasoningBalanced || gate {
+		t.Fatalf("reasoning=%q gate=%v, want balanced reasoning and no short gate", reasoning, gate)
 	}
 	if sys != videoSystemPrompt {
 		t.Fatalf("system prompt = %q, want the shared video prompt", sys)
