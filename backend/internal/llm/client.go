@@ -399,7 +399,10 @@ func (c *Client) CompleteStream(ctx context.Context, messages []Message, onDelta
 	fr := res.wire.FinishReason
 	tolerated := deterministicCut(fr) && (fr != "length" || !failOnCutFrom(ctx))
 	if failOnEarlyFinishFrom(ctx) && fr != "" && fr != "stop" && !tolerated {
-		return "", fmt.Errorf("chat ended early: finish_reason=%s", fr)
+		if fr == finishNetworkError {
+			return "", fmt.Errorf("chat broke off: finish_reason=%s", fr)
+		}
+		return "", fmt.Errorf("%w: finish_reason=%s", ErrEndedEarly, fr)
 	}
 	return res.wire.Content, nil
 }

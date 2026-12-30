@@ -176,8 +176,12 @@ func TestComplete_failOnEarlyFinish(t *testing.T) {
 	// content_filter under the flag → error, so a truncated answer is not
 	// persisted (the summary call retries instead). Without the flag the
 	// partial content is success — what every other caller relies on.
+	broken := finishServer(t, "network_error")
+	if _, err := broken.Complete(FailOnEarlyFinish(context.Background()), []Message{{Role: "user", Content: "hi"}}); err == nil || IsPromptFault(err) {
+		t.Errorf("network_error: %v, want an error that is not the prompt's", err)
+	}
 	c := finishServer(t, "content_filter")
-	if _, err := c.Complete(FailOnEarlyFinish(context.Background()), []Message{{Role: "user", Content: "hi"}}); err == nil {
+	if _, err := c.Complete(FailOnEarlyFinish(context.Background()), []Message{{Role: "user", Content: "hi"}}); !IsPromptFault(err) {
 		t.Error("want an error when content_filter ends the answer under FailOnEarlyFinish")
 	}
 	if out, err := c.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}); err != nil || out != "partial" {

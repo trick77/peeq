@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/peeq/internal/activity"
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/logx"
 	"github.com/trick77/peeq/internal/rag"
@@ -15,9 +16,19 @@ import (
 )
 
 // inDepthBackoff is the wait after each failed attempt; the last step repeats.
-// There is no last attempt: a row leaves in_depth_retry only when the text is
-// written and indexed, or when the video no longer has a summary to build on.
+// maxInDepthAttempts ends it for a video that is itself the problem.
 var inDepthBackoff = []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
+
+// maxInDepthAttempts is the attempt, about five days in, from which a failure
+// of the video's own (llm.IsPromptFault, a content filter above all) is final.
+// An outage, an expired key or a failing embed hits every video and passes:
+// those are retried daily without end, or a week without credit would give up
+// the whole queue.
+const maxInDepthAttempts = 10
+
+// inDepthNever parks a given-up row: never due, but still there, or the boot
+// backfill would queue the video afresh. A re-analysis deletes it.
+var inDepthNever = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // inDepthLoudAfter is the attempt from which a failure logs at Error: a video
 // that has failed this often is stuck, not unlucky.
@@ -30,14 +41,34 @@ func inDepthWait(attempts int) time.Duration {
 // deferInDepth queues (or re-queues) the video's in-depth retry after attempts
 // earlier ones, keeping err as the row's last_error. Redacted: the row is read
 // outside the log handler that would otherwise scrub a URL from it. When the
-// write fails, retries pause for the same wait instead.
+// write fails, retries pause for the same wait instead. Giving up parks the row
+// and says so in Activity: nothing else would show it.
 func (w *Worker) deferInDepth(id string, attempts int, err error) {
 	attempts++
-	wait := inDepthWait(attempts)
-	if derr := w.d.Videos.DeferInDepthRetry(id, logx.RedactErr(err).Error(), attempts, w.d.Now().Add(wait)); derr != nil {
-		w.d.Logger.Error("queue in-depth retry failed", "video_id", id, logging.Err(derr))
-		w.inDepthPausedUntil = w.d.Now().Add(wait)
+	next := w.d.Now().Add(inDepthWait(attempts))
+	giveUp := attempts >= maxInDepthAttempts && llm.IsPromptFault(err)
+	if giveUp {
+		next = inDepthNever
 	}
+	lastErr := logx.RedactErr(err).Error()
+	if derr := w.d.Videos.DeferInDepthRetry(id, lastErr, attempts, next); derr != nil {
+		w.d.Logger.Error("queue in-depth retry failed", "video_id", id, logging.Err(derr))
+		w.inDepthPausedUntil = w.d.Now().Add(inDepthWait(attempts))
+		return
+	}
+	if !giveUp {
+		return
+	}
+	w.d.Logger.Error("in-depth retry given up", "video_id", id, "attempts", attempts, logging.Err(err))
+	title := ""
+	if video, verr := w.d.Videos.Get(id); verr == nil && video != nil {
+		title = video.Title
+	}
+	activity.Record(w.d.Activity, activity.Event{
+		Kind: activity.KindSummary, Outcome: activity.OutcomeWarn,
+		SubjectID: id, Subject: title,
+		Summary: "in-depth summary given up", Detail: lastErr,
+	})
 }
 
 // deferInDepthFromJob is deferInDepth for a job's own in-depth step: it carries
