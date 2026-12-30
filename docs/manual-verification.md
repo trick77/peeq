@@ -33,8 +33,8 @@ Run after any change to channels, scanning, or the download pipeline.
 
 Run after any change to captions, embeddings, summaries, chapters, or global search.
 
-1. Boot with a real YouTube cookie, `BACKEND_CHAT_MODEL` and `BACKEND_EMBED_MODEL` set, and
-   the `LLMWIRE_<PROVIDER>_API_KEY` each model's provider needs (hosts are llmwire's, see
+1. Boot with a real YouTube cookie, `BACKEND_CHAT_MODEL`, `BACKEND_DECISION_MODEL` and
+   `BACKEND_EMBED_MODEL` set, and the `LLMWIRE_<PROVIDER>_API_KEY` each model's provider needs (hosts are llmwire's, see
    AGENTS.md). peeq refuses to start on a missing key or an unset/unsuitable model, naming it.
 2. Download a real video and confirm its captions are present:
    - Check that VTT captions are extracted (if the video has YouTube-hosted captions or subtitles).

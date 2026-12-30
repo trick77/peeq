@@ -16,14 +16,15 @@ import (
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/summaryjobs"
 	"github.com/trick77/peeq/internal/videos"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
 
-// failCompleter fails the test if it is ever called: used to prove the
-// no_transcript short-circuit never reaches the Summarizer.
+// failCompleter fails the test if it is ever called: used to prove that the
+// no_transcript short-circuit and the classification never ask the chat model.
 type failCompleter struct{ t *testing.T }
 
 func (f failCompleter) Complete(_ context.Context, _ []llm.Message) (string, error) {
-	f.t.Fatal("Completer.Complete should not be called for a no-transcript video")
+	f.t.Fatal("Completer.Complete should not be called here")
 	return "", nil
 }
 
@@ -44,9 +45,6 @@ func (fakeWorkerCompleter) Complete(_ context.Context, m []llm.Message) (string,
 		sys := promptText(m)
 		if strings.Contains(sys, "cohesive summary") {
 			return "Overall prose summary.", nil
-		}
-		if strings.Contains(sys, "category id") {
-			return "ai", nil
 		}
 		if strings.Contains(sys, "JSON") {
 			return `{"chapters":[{"ts":0,"title":"Opening"},{"ts":2,"title":"Testing"}],` +
@@ -106,13 +104,13 @@ type fakeActivityRecorder struct{ events []activity.Event }
 
 func (f *fakeActivityRecorder) Record(e activity.Event) { f.events = append(f.events, e) }
 
-// keyPointsFailCompleter answers summary and classify but fails the key-points
+// keyPointsFailCompleter answers the summary but fails the key-points
 // call while kpFail > 0 (a negative value fails forever).
 type keyPointsFailCompleter struct{ kpFail, kpCalls int }
 
 func (c *keyPointsFailCompleter) Complete(ctx context.Context, m []llm.Message) (string, error) {
 	sys := promptText(m)
-	if !strings.Contains(sys, "cohesive summary") && !strings.Contains(sys, "category id") && strings.Contains(sys, "JSON") {
+	if !strings.Contains(sys, "cohesive summary") && strings.Contains(sys, "JSON") {
 		c.kpCalls++
 		if c.kpFail != 0 {
 			c.kpFail--
@@ -127,6 +125,7 @@ type workerHarness struct {
 	videos   *videos.Store
 	jobs     *summaryjobs.Store
 	rag      *rag.Store
+	decider  *fakeDecider
 	mediaDir string
 }
 
@@ -148,13 +147,17 @@ func newWorkerHarness(t *testing.T) *workerHarness {
 		// and assert on what the retry does, not on how long it waits.
 		jobs:     summaryjobs.NewWithBackoff(db, nil),
 		rag:      rag.NewStore(db),
+		decider:  newFakeDecider(t),
 		mediaDir: t.TempDir()}
 }
+
+// summarizer is c for the prose and the harness's decider for the labels.
+func (h *workerHarness) summarizer(c Completer) *Summarizer { return New(c, WithDecider(h.decider)) }
 
 func newTestWorker(h *workerHarness, c Completer, e Embedder) *Worker {
 	return NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(c), Embedder: e,
+		Summarizer: h.summarizer(c), Embedder: e,
 		EmbedModel: "test-model", EmbedDim: 1536})
 }
 
@@ -212,7 +215,7 @@ func TestWorkerHappyPathPersistsSummaryAndChunks(t *testing.T) {
 	var events []string
 	w := NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(fakeWorkerCompleter{}), Embedder: fakeWorkerEmbedder{dim: 1536},
+		Summarizer: h.summarizer(fakeWorkerCompleter{}), Embedder: fakeWorkerEmbedder{dim: 1536},
 		EmbedModel: "test-model", EmbedDim: 1536,
 		OnPhase: func(id, status, phase string) { events = append(events, id+":"+status+":"+phase) }})
 	did, err := w.processOne(t.Context())
@@ -253,23 +256,48 @@ func TestWorkerHappyPathPersistsSummaryAndChunks(t *testing.T) {
 	}
 }
 
-// A classify failure is logged, not fatal: the job finishes done and the
-// category stays 'uncategorized'.
-func TestClassifyErrorLeavesUncategorizedAndJobSucceeds(t *testing.T) {
-	h := newWorkerHarness(t)
-	seedVideo(t, h, "v7")
-	c := completerFunc(func(ctx context.Context, m []llm.Message) (string, error) {
-		if strings.Contains(promptText(m), "category id") {
-			return "", errors.New("classify boom")
+// A decision that did not answer is logged, not fatal, and leaves nothing
+// behind: the job finishes done, the video stays in the sweep's backlog, and
+// the sweep of a later process labels it.
+func TestUnusableDecisionsLeaveTheVideoForTheSweep(t *testing.T) {
+	for name, breakIt := range unusable {
+		for _, step := range []struct{ question, category string }{
+			{"category", videos.UncategorizedCategory},
+			{"ai/models", "ai"},
+		} {
+			t.Run(name+"/"+step.question, func(t *testing.T) {
+				h := newWorkerHarness(t)
+				seedVideo(t, h, "v7")
+				if step.category != videos.UncategorizedCategory {
+					h.exec(t, `UPDATE videos SET category = 'ai'`)
+				}
+				breakIt(h.decider.srv, step.question)
+				w := newTestWorker(h, fakeWorkerCompleter{}, fakeWorkerEmbedder{dim: 1536})
+				if !mustProcess(t, w) {
+					t.Fatal("no job processed")
+				}
+				// The idle turns of the same process try and park it.
+				for i := 0; i < 5 && mustProcess(t, w); i++ {
+				}
+				v, _ := h.videos.Get("v7")
+				if v.SummaryStatus != "done" || v.Category != step.category {
+					t.Fatalf("status=%q category=%q, want done + %s", v.SummaryStatus, v.Category, step.category)
+				}
+				if got := h.read(t, `SELECT COUNT(*) FROM video_subcategory_state`); got != "0" {
+					t.Fatal("subcategories recorded as answered")
+				}
+
+				h.decider.srv.SetError(0, "")
+				h.decider.srv.SetAnswer("category", llmwiretest.Choose("ai", 0.9))
+				setSubcategories(h.decider.srv, map[string]float64{"ai/models": 0.9})
+				next := newTestWorker(h, fakeWorkerCompleter{}, fakeWorkerEmbedder{dim: 1536})
+				for i := 0; i < 5 && mustProcess(t, next); i++ {
+				}
+				if got := h.read(t, `SELECT category || ' ' || (SELECT group_concat(subcategory) FROM video_subcategories) FROM videos`); got != "ai ai/models" {
+					t.Fatalf("labels after the sweep = %q", got)
+				}
+			})
 		}
-		return fakeWorkerCompleter{}.Complete(ctx, m)
-	})
-	if did, err := newTestWorker(h, c, fakeWorkerEmbedder{dim: 1536}).processOne(t.Context()); err != nil || !did {
-		t.Fatalf("processOne did=%v err=%v", did, err)
-	}
-	v, _ := h.videos.Get("v7")
-	if v.SummaryStatus != "done" || v.Category != "uncategorized" {
-		t.Fatalf("status=%q category=%q, want done + uncategorized", v.SummaryStatus, v.Category)
 	}
 }
 
@@ -313,7 +341,7 @@ func TestTerminalFailureRecordsExactlyOneActivityRow(t *testing.T) {
 		rec := &fakeActivityRecorder{}
 		w := NewWorker(WorkerDeps{
 			Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-			Summarizer: New(c), Embedder: failingEmbedder{},
+			Summarizer: h.summarizer(c), Embedder: failingEmbedder{},
 			EmbedModel: "test-model", EmbedDim: 1536, Activity: rec})
 		if _, err := w.processOne(t.Context()); err == nil {
 			t.Fatal("processOne err = nil, want the seeded failure")
@@ -639,7 +667,7 @@ func (c sponsorSpyCompleter) Complete(ctx context.Context, m []llm.Message) (str
 	for _, msg := range m {
 		*c.seen = append(*c.seen, msg.Content)
 	}
-	if sys := promptText(m); !strings.Contains(sys, "cohesive summary") && !strings.Contains(sys, "category id") && strings.Contains(sys, "JSON") {
+	if sys := promptText(m); !strings.Contains(sys, "cohesive summary") && strings.Contains(sys, "JSON") {
 		return `{"chapters":[{"ts":8,"title":"The sponsor offer"},{"ts":20,"title":"Real topic"}],` +
 			`"key_points":[{"ts":8,"text":"use code PEEQ"},{"ts":20,"text":"a real point"}]}`, nil
 	}

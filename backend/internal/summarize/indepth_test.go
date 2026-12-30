@@ -63,17 +63,17 @@ func TestInDepth_singlePassIsOneCallWithClockStampedCues(t *testing.T) {
 }
 
 // The step fakes route on these phrases. An in-depth prompt carrying one would
-// be answered as a summary, a category or key-points JSON, and the shared
+// be answered as a summary or key-points JSON, and the shared
 // system prompt must carry none at all, its own task's included.
 func TestInDepth_promptsAvoidTheOtherStepsMarkers(t *testing.T) {
 	for name, p := range map[string]string{"single": inDepthTask, "map": inDepthSectionPrompt, "merge": inDepthMergePrompt} {
-		for _, marker := range []string{"cohesive summary", "category id", "JSON"} {
+		for _, marker := range []string{"cohesive summary", "JSON"} {
 			if strings.Contains(p, marker) {
 				t.Errorf("%s prompt contains %q", name, marker)
 			}
 		}
 	}
-	for _, marker := range []string{"cohesive summary", "in-depth summary", "category id", "JSON"} {
+	for _, marker := range []string{"cohesive summary", "in-depth summary", "JSON"} {
 		if strings.Contains(videoSystemPrompt, marker) {
 			t.Errorf("shared system prompt contains %q", marker)
 		}

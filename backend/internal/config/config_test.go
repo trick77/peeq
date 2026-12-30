@@ -46,8 +46,8 @@ func TestLoad_defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ChatModel != "" || cfg.GateModel != "" || cfg.EmbedModel != "" {
-		t.Fatalf("a model was defaulted: %q %q %q", cfg.ChatModel, cfg.GateModel, cfg.EmbedModel)
+	if cfg.ChatModel != "" || cfg.GateModel != "" || cfg.DecisionModel != "" || cfg.EmbedModel != "" {
+		t.Fatalf("a model was defaulted: %q %q %q %q", cfg.ChatModel, cfg.GateModel, cfg.DecisionModel, cfg.EmbedModel)
 	}
 	if cfg.AllowAnonymousYoutube || cfg.MCPToken != "" {
 		t.Fatalf("anon=%v mcp=%q, want off/unset", cfg.AllowAnonymousYoutube, cfg.MCPToken)
@@ -73,6 +73,7 @@ func TestLoad_parsesSetValues(t *testing.T) {
 	for k, v := range map[string]string{
 		"BACKEND_CHAT_MODEL":               "chat-m",
 		"BACKEND_GATE_MODEL":               "gate-m",
+		"BACKEND_DECISION_MODEL":           "decision-m",
 		"BACKEND_EMBED_MODEL":              "embed-m",
 		"BACKEND_SUMMARIZE_REQUEST_DELAY":  "250ms",
 		"BACKEND_SUMMARIZE_VIDEO_DELAY":    "0s",
@@ -92,8 +93,8 @@ func TestLoad_parsesSetValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ChatModel != "chat-m" || cfg.GateModel != "gate-m" || cfg.EmbedModel != "embed-m" {
-		t.Fatalf("models = %q %q %q", cfg.ChatModel, cfg.GateModel, cfg.EmbedModel)
+	if cfg.ChatModel != "chat-m" || cfg.GateModel != "gate-m" || cfg.DecisionModel != "decision-m" || cfg.EmbedModel != "embed-m" {
+		t.Fatalf("models = %q %q %q %q", cfg.ChatModel, cfg.GateModel, cfg.DecisionModel, cfg.EmbedModel)
 	}
 	if cfg.SummarizeRequestDelay != 250*time.Millisecond || cfg.SummarizeVideoDelay != 0 ||
 		cfg.ChatStreamIdleTimeout != 45*time.Second || cfg.SessionTTL != 7*24*time.Hour ||

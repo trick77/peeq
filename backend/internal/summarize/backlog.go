@@ -12,7 +12,7 @@ import (
 // classifyOne repairs one video from the classification backlog: a video,
 // inbox reads included, that has a summary but is still 'uncategorized'. It
 // runs only when the summary queue is empty, so real work always wins, and
-// reports did=true only when it actually made an LLM call — returning true on
+// reports did=true only when it actually made a model call — returning true on
 // an empty backlog would spin the Run loop, which skips its poll interval
 // whenever a turn did work.
 //
@@ -29,17 +29,16 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	// Same identity/token plumbing as a full analysis, so a backlog sweep is as
+	// Same identity plumbing as a full analysis, so a backlog sweep is as
 	// readable as a normal run — including the "still waiting" heartbeat.
-	totals := &llm.Totals{}
-	cctx := llm.WithTotals(llm.WithCall(ctx, llm.CallInfo{
+	cctx := llm.WithCall(ctx, llm.CallInfo{
 		VideoID: video.ID, Title: video.Title, Channel: video.ChannelName,
 		Step: "classify-backlog",
-	}), totals)
+	})
 	ident := []any{"video_id", video.ID, "title", video.Title, "channel", video.ChannelName}
 	started := time.Now()
 
-	raw, cerr := w.d.Summarizer.Classify(cctx, video.Title, video.Summary, videos.ClassifiableCategories())
+	category, cerr := w.d.Summarizer.Classify(cctx, video.Title, video.Summary, videos.ClassifiableCategories())
 	elapsed := time.Since(started)
 	if cerr != nil {
 		// Park it for this process so the sweep advances to the next video
@@ -48,12 +47,11 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 		w.d.Logger.Warn("backlog classify failed", append(ident, "duration", elapsed, logging.Err(cerr))...)
 		return true, nil
 	}
-	category := videos.NormalizeCategory(raw)
 	// Guarded, because the classify call above is slow enough for the user to
 	// have picked a category on the Player in the meantime. A no-op write is
 	// not a failure and needs no parking: the video no longer matches
 	// NextUnclassified, so the sweep will not offer it again.
-	applied, serr := w.d.Videos.SetCategoryIfUnset(video.ID, category)
+	applied, serr := w.d.Videos.SetCategoryIfUnset(video.ID, category.Key)
 	if serr != nil {
 		w.classifyFailed[video.ID] = true
 		w.d.Logger.Error("backlog set category failed", append(ident, "duration", elapsed, logging.Err(serr))...)
@@ -63,12 +61,7 @@ func (w *Worker) classifyOne(ctx context.Context) (bool, error) {
 		w.d.Logger.Info("backlog video was categorized meanwhile; keeping it", "video_id", video.ID)
 		return true, nil
 	}
-	if category == videos.UncategorizedCategory {
-		// The call succeeded but the reply was unusable. Park it too: retrying
-		// the same prompt every turn would just burn requests.
-		w.classifyFailed[video.ID] = true
-	}
-	attrs := append(ident, "category", category, "duration", elapsed)
-	w.d.Logger.Info("classified backlog video", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	w.d.Logger.Info("classified backlog video", append(ident,
+		"category", category.Key, "probability", category.Probability, "duration", elapsed)...)
 	return true, nil
 }

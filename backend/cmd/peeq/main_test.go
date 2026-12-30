@@ -43,17 +43,38 @@ func TestNewModelClients_namesTheMissingVariable(t *testing.T) {
 		t.Fatal("llmwire ships no embeddings model")
 	}
 	cfg := config.Config{ChatModel: chat[0], EmbedModel: embed}
-	chatProfile, _ := reg.Lookup(cfg.ChatModel)
-	embedProfile, _ := reg.Lookup(cfg.EmbedModel)
-	keyVar := func(provider string) string { return "LLMWIRE_" + strings.ToUpper(provider) + "_API_KEY" }
-	vars := []string{keyVar(chatProfile.Provider), keyVar(embedProfile.Provider)}
-	for _, v := range vars {
+	vars := map[string]bool{}
+	setKey := func(id string) {
+		p, err := reg.Lookup(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := "LLMWIRE_" + strings.ToUpper(p.Provider) + "_API_KEY"
+		vars[v] = true
 		t.Setenv(v, "x")
 	}
-	if _, _, _, err := newModelClients(cfg); err != nil {
-		t.Fatalf("both keys set: %v", err)
+	setKey(cfg.ChatModel)
+	setKey(cfg.EmbedModel)
+	// Unset, unknown, or a chat model: nothing would classify, so no boot.
+	for _, id := range []string{"", "no-such-model", chat[0]} {
+		cfg.DecisionModel = id
+		if _, _, _, err := newModelClients(cfg); err == nil || !strings.Contains(err.Error(), "BACKEND_DECISION_MODEL") ||
+			!strings.Contains(err.Error(), reg.DecisionModels()[0]) {
+			t.Fatalf("decision model %q: got %v, want the variable and the choices named", id, err)
+		}
 	}
-	for _, v := range vars {
+	for _, id := range reg.Models() {
+		// A model behind a gateway needs that gateway's host too.
+		if p, _ := reg.Lookup(id); p.Endpoint == llmwire.EndpointDecisions && p.Gateway == "" {
+			cfg.DecisionModel = id
+			break
+		}
+	}
+	setKey(cfg.DecisionModel)
+	if _, _, _, err := newModelClients(cfg); err != nil {
+		t.Fatalf("all keys set: %v", err)
+	}
+	for v := range vars {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv(v, "")
 			_, _, _, err := newModelClients(cfg)

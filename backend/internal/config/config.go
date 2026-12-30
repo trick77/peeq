@@ -55,13 +55,15 @@ type Config struct {
 	// unsuitable id, listing the valid choices.
 	//
 	// ChatModel (BACKEND_CHAT_MODEL) writes summaries, key points and Ask
-	// answers. GateModel (BACKEND_GATE_MODEL) answers the short gates —
-	// classification and query understanding; empty uses ChatModel.
+	// answers. GateModel (BACKEND_GATE_MODEL) answers Ask's query
+	// understanding; empty uses ChatModel. DecisionModel
+	// (BACKEND_DECISION_MODEL) picks categories and subcategories.
 	// EmbedModel (BACKEND_EMBED_MODEL) embeds for search; its vector width
 	// must match the one vec_chunks was built at, or boot refuses.
-	ChatModel  string
-	GateModel  string
-	EmbedModel string
+	ChatModel     string
+	GateModel     string
+	DecisionModel string
+	EmbedModel    string
 
 	// SearchMaxDistance bounds the semantic lane: hits at or beyond this L2
 	// distance are dropped rather than ranked. Vectors are unit length, so
@@ -163,14 +165,15 @@ func Load() (Config, error) {
 func load(lookup func(string) string) (Config, error) {
 	r := env.New(lookup)
 	cfg := Config{
-		Addr:       r.String("BACKEND_ADDR", ":8080"),
-		DBPath:     r.String("BACKEND_DB_PATH", "/data/peeq.db"),
-		MediaDir:   r.String("BACKEND_MEDIA_DIR", "/data/media"),
-		YtdlpDir:   r.String("BACKEND_YTDLP_DIR", "/data/bin"),
-		AuthMode:   AuthMode(r.Enum("BACKEND_AUTH_MODE", "", string(AuthModeOIDC), string(AuthModeDev))),
-		ChatModel:  r.String("BACKEND_CHAT_MODEL", ""),
-		GateModel:  r.String("BACKEND_GATE_MODEL", ""),
-		EmbedModel: r.String("BACKEND_EMBED_MODEL", ""),
+		Addr:          r.String("BACKEND_ADDR", ":8080"),
+		DBPath:        r.String("BACKEND_DB_PATH", "/data/peeq.db"),
+		MediaDir:      r.String("BACKEND_MEDIA_DIR", "/data/media"),
+		YtdlpDir:      r.String("BACKEND_YTDLP_DIR", "/data/bin"),
+		AuthMode:      AuthMode(r.Enum("BACKEND_AUTH_MODE", "", string(AuthModeOIDC), string(AuthModeDev))),
+		ChatModel:     r.String("BACKEND_CHAT_MODEL", ""),
+		GateModel:     r.String("BACKEND_GATE_MODEL", ""),
+		DecisionModel: r.String("BACKEND_DECISION_MODEL", ""),
+		EmbedModel:    r.String("BACKEND_EMBED_MODEL", ""),
 		OIDC: OIDCConfig{
 			Issuer:       r.String("BACKEND_OIDC_ISSUER", ""),
 			ClientID:     r.String("BACKEND_OIDC_CLIENT_ID", ""),

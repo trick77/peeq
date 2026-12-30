@@ -1,7 +1,6 @@
 package videos
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -19,7 +18,6 @@ func TestSubcategoriesCoverEveryClassifiableCategory(t *testing.T) {
 		if s.Label == "" {
 			t.Fatalf("subcategory %q has no label", s.Key())
 		}
-		// Rendered one per line in the classify prompts, like category hints.
 		if strings.ContainsAny(s.Hint, "\n\r") || strings.ContainsAny(s.ID, "/ ") {
 			t.Fatalf("subcategory %q: newline in hint or separator in id", s.Key())
 		}
@@ -37,55 +35,5 @@ func TestSubcategoriesCoverEveryClassifiableCategory(t *testing.T) {
 	}
 	if len(SubcategoriesFor(UncategorizedCategory)) != 0 {
 		t.Fatal("the fallback category carries no subcategories")
-	}
-}
-
-func TestNormalizeSubcategories(t *testing.T) {
-	ai := SubcategoriesFor("ai")
-	all := Subcategories
-	cases := []struct {
-		name    string
-		reply   string
-		allowed []Subcategory
-		want    []string
-	}{
-		{"json short ids", `{"subcategories":["building","models"]}`, ai, []string{"ai/building", "ai/models"}},
-		{"json full keys", `{"subcategories":["ai/infra"]}`, ai, []string{"ai/infra"}},
-		{"cap and dedupe", `{"subcategories":["building","models","building","infra","society"]}`, ai,
-			[]string{"ai/building", "ai/models", "ai/infra"}},
-		{"drops unknown and foreign", `{"subcategories":["knitting","sports/cycling","business"]}`, ai,
-			[]string{"ai/business"}},
-		{"case and whitespace", `{"subcategories":[" Building "]}`, ai, []string{"ai/building"}},
-		{"fenced json", "```json\n{\"subcategories\":[\"society\"]}\n```", ai, []string{"ai/society"}},
-		{"prose around json", "Here you go: {\"subcategories\":[\"infra\"]} — done.", ai, []string{"ai/infra"}},
-		{"cross-category keys", `{"subcategories":["sports/cycling","tech/wearables"]}`, all,
-			[]string{"sports/cycling", "tech/wearables"}},
-		// A short id shared by several categories (other, industry, film) is
-		// ambiguous without the category, so it only counts as a full key.
-		{"ambiguous short id across categories", `{"subcategories":["other","cycling"]}`, all,
-			[]string{"sports/cycling"}},
-		{"empty list is an answer", `{"subcategories":[]}`, ai, nil},
-	}
-	for _, c := range cases {
-		got, ok := NormalizeSubcategories(c.reply, c.allowed)
-		if !ok || !slices.Equal(got, c.want) {
-			t.Errorf("%s: got %v ok=%v, want %v", c.name, got, ok, c.want)
-		}
-	}
-
-	// Not answers: persisting any of these as "nothing fits" would stop the
-	// sweep asking again. An empty reply is what a call that out-thought its
-	// cap returns, with no error.
-	for name, reply := range map[string]string{
-		"empty":      "",
-		"prose":      "I cannot decide",
-		"cut":        `{"subcategories":["build`,
-		"no list":    `{"category":"ai"}`,
-		"only junk":  `{"subcategories":["knitting","sports/cycling"]}`,
-		"wrong type": `{"subcategories":"building"}`,
-	} {
-		if got, ok := NormalizeSubcategories(reply, ai); ok || got != nil {
-			t.Errorf("%s: got %v ok=%v, want not an answer", name, got, ok)
-		}
 	}
 }

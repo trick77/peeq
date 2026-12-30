@@ -2,131 +2,138 @@ package summarize
 
 import (
 	"context"
-	"errors"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/videos"
-	"github.com/trick77/toolkit/llmwire"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
 
-// Both subcategory calls are labels no reader sees, persisted for good: the
-// gate model, the model's default reasoning (a persisted decision never runs
-// at the shallowest setting — AGENTS.md), and an answer cap. No JSON mode: the
-// gate model may not support it, and llmwire refuses rather than degrades.
-func TestSubcategoryCallsAreGatesAtDefaultReasoning(t *testing.T) {
-	client, srv := newStubChat(t, `{"subcategories":["building"]}`)
-	s := New(client)
-	ctx := context.Background()
+func TestClassifySubcategories_asksOnePredicatePerSubcategory(t *testing.T) {
+	s, srv := newDeciding(t)
+	setSubcategories(srv, map[string]float64{"sports/fitness": 0.8, "sports/cycling": 0.95})
 
-	if _, err := s.ClassifySubcategories(ctx, "Title", "Summary.", "ai"); err != nil {
-		t.Fatal(err)
-	}
-	checkGate := func(name string) {
-		t.Helper()
-		r := srv.Last()
-		if r.Model() != stubGateModel {
-			t.Fatalf("%s ran on %q, want the gate model", name, r.Model())
-		}
-		if got := r.Reasoning(); got != "" {
-			t.Errorf("%s sent reasoning %q, want the model's default", name, got)
-		}
-		if got, ok := r.MaxTokens(); !ok || got != subcategoryMaxAnswerTokens+llmwire.DefaultReasoningOverhead {
-			t.Errorf("%s cap = %d (sent %v)", name, got, ok)
-		}
-		if rf, ok := r.Body["response_format"]; ok {
-			t.Errorf("%s sent response_format %v; the gate model may not support it", name, rf)
-		}
-	}
-	checkGate("video")
-
-	if _, err := s.ClassifyChannelSubcategories(ctx, "GCN", "A cycling channel.", []string{"Pogacar wins"}); err != nil {
-		t.Fatal(err)
-	}
-	checkGate("channel")
-}
-
-func TestClassifySubcategories_offersOnlyTheCategorysList(t *testing.T) {
-	var sys, user string
-	s := New(completerFunc(func(ctx context.Context, m []llm.Message) (string, error) {
-		sys, user = m[0].Content, m[1].Content
-		if !llm.ShortGateFrom(ctx) {
-			t.Error("not routed to the gate model")
-		}
-		return `{"subcategories":["cycling","fitness"]}`, nil
-	}))
 	got, err := s.ClassifySubcategories(context.Background(), "Watts", "A training video.", "sports")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(got, ",") != "sports/cycling,sports/fitness" {
-		t.Fatalf("got %v", got)
+	if want := []Label{{"sports/cycling", 0.95}, {"sports/fitness", 0.8}}; !slices.Equal(got, want) {
+		t.Fatalf("labels = %v, want %v", got, want)
 	}
-	if !strings.Contains(sys, "- cycling (Cycling): racing, training") || !strings.Contains(sys, "- other (Other)") {
-		t.Fatalf("system prompt does not list the sports subcategories with hints: %q", sys)
+
+	if n := len(srv.Requests()); n != 1 {
+		t.Errorf("%d requests, want one", n)
 	}
-	if strings.Contains(sys, "building") || strings.Contains(sys, "uap") {
-		t.Fatalf("system prompt offers another category's subcategories: %q", sys)
+	if input := srv.Last().Body["input"]; input != "TITLE: Watts\n\nSUMMARY:\nA training video." {
+		t.Errorf("input = %q", input)
 	}
-	if !strings.Contains(sys, "at most 3") || !strings.Contains(sys, "subcategory ids") {
-		t.Fatalf("system prompt missing the cap or the step phrase: %q", sys)
+	var want []string
+	for _, sc := range videos.SubcategoriesFor("sports") {
+		want = append(want, sc.Key())
 	}
-	if !strings.Contains(user, "Watts") || !strings.Contains(user, "training video") {
-		t.Fatalf("user message missing title/summary: %q", user)
+	if names := srv.Last().Questions(); !slices.Equal(names, append(want, mainQuestion)) {
+		t.Fatalf("asked %v, want only the category's own %v and the main one", names, want)
+	}
+	for _, q := range sentQuestions(t, srv)[:len(want)] {
+		instructions, _ := q["instructions"].(string)
+		if q["type"] != "predicate" || !strings.Contains(instructions, "Sports & Fitness") || !strings.Contains(instructions, aboutNotMentions) {
+			t.Errorf("question = %v", q)
+		}
+		switch q["name"] {
+		case "sports/cycling":
+			if !strings.Contains(instructions, "Cycling: racing, training, bike fitting, bikes and gear.") {
+				t.Errorf("hint missing: %q", instructions)
+			}
+		case "sports/other":
+			// Asked on its own, so it has to say what it is the alternative to.
+			if !strings.Contains(instructions, "none of these") || !strings.Contains(instructions, "Cycling; Running; Fitness") {
+				t.Errorf("'other' does not name its siblings: %q", instructions)
+			}
+		}
 	}
 }
 
-// A call that out-thinks its cap ends with empty content and no error; that
-// must surface as an error, or the sweep records "nothing fits" for good.
-func TestSubcategoryCalls_noAnswerIsAnError(t *testing.T) {
-	for _, reply := range []string{"", "Hmm, hard to say.", `{"subcategories":["knitting"]}`} {
-		s := New(completerFunc(func(context.Context, []llm.Message) (string, error) { return reply, nil }))
-		if _, err := s.ClassifySubcategories(context.Background(), "T", "S", "ai"); !errors.Is(err, errNotAnAnswer) {
-			t.Errorf("video, reply %q: err = %v", reply, err)
-		}
-		if _, err := s.ClassifyChannelSubcategories(context.Background(), "C", "", nil); !errors.Is(err, errNotAnAnswer) {
-			t.Errorf("channel, reply %q: err = %v", reply, err)
-		}
+// Clear yes/no answers all sit at 1, so without the choice the order of the
+// vocabulary would pick the primary label and what the cap drops.
+func TestClassifyChannelSubcategories_theMainOneLeadsATie(t *testing.T) {
+	s, srv := newDeciding(t)
+	setSubcategories(srv, map[string]float64{"ai/models": 1, "ai/infra": 1, "sports/cycling": 1, "tech/wearables": 1})
+	srv.SetAnswer(mainQuestion, llmwiretest.Choose("tech/wearables", 0.9))
+
+	got, err := s.ClassifyChannelSubcategories(context.Background(), "C", "", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	s := New(completerFunc(func(context.Context, []llm.Message) (string, error) { return `{"subcategories":[]}`, nil }))
-	if got, err := s.ClassifySubcategories(context.Background(), "T", "S", "ai"); err != nil || got != nil {
-		t.Errorf("an empty list is an answer: %v, %v", got, err)
+	if len(got) != videos.MaxSubcategories || got[0] != (Label{"tech/wearables", 1}) {
+		t.Fatalf("labels = %v, want tech/wearables first of %d", got, videos.MaxSubcategories)
+	}
+
+	// The choice orders, it does not admit: below the threshold stays out.
+	setSubcategories(srv, map[string]float64{"ai/models": 1})
+	if got, err = s.ClassifyChannelSubcategories(context.Background(), "C", "", nil); err != nil || !slices.Equal(labelKeys(got), []string{"ai/models"}) {
+		t.Fatalf("labels = %v, %v", got, err)
 	}
 }
 
-func TestClassifySubcategories_noListNoCall(t *testing.T) {
-	s := New(completerFunc(func(context.Context, []llm.Message) (string, error) {
-		t.Fatal("called the model for a category without subcategories")
-		return "", nil
-	}))
-	got, err := s.ClassifySubcategories(context.Background(), "T", "S", videos.UncategorizedCategory)
-	if err != nil || got != nil {
+func TestPickLabels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rated []Label
+		want  []string
+	}{
+		"at the threshold counts, below does not": {[]Label{{"ai/infra", 0.5}, {"ai/models", 0.499}}, []string{"ai/infra"}},
+		"the first survive the cap, in order": {[]Label{{"ai/building", 0.6}, {"ai/models", 0.7}, {"ai/infra", 0.8}, {"ai/business", 0.9}},
+			[]string{"ai/building", "ai/models", "ai/infra"}},
+		"nothing fits":                       {[]Label{{"ai/infra", 0.1}, {"ai/other", 0.4}}, nil},
+		"other yields to a real one":         {[]Label{{"ai/infra", 0.5}, {"ai/other", 0.99}}, []string{"ai/infra"}},
+		"other when nothing else fits":       {[]Label{{"ai/infra", 0.4}, {"ai/other", 0.8}}, []string{"ai/other"}},
+		"other yields across categories too": {[]Label{{"ai/other", 0.9}, {"tech/phones", 0.6}}, []string{"tech/phones"}},
+	} {
+		if got := labelKeys(pickLabels(tc.rated, 0.5)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A valid reply in which nothing reaches the threshold is an answer.
+func TestClassifySubcategories_nothingFitsIsNoError(t *testing.T) {
+	s, srv := newDeciding(t)
+	setSubcategories(srv, nil)
+	if got, err := s.ClassifySubcategories(context.Background(), "T", "S", "ai"); err != nil || len(got) != 0 {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
+func TestClassifySubcategories_noListNoCall(t *testing.T) {
+	s, srv := newDeciding(t)
+	got, err := s.ClassifySubcategories(context.Background(), "T", "S", videos.UncategorizedCategory)
+	if err != nil || got != nil || len(srv.Requests()) != 0 {
+		t.Fatalf("got %v, %v after %d requests", got, err, len(srv.Requests()))
+	}
+}
+
 func TestClassifyChannelSubcategories_offersEveryKeyAndReadsTitles(t *testing.T) {
-	var sys, user string
-	s := New(completerFunc(func(_ context.Context, m []llm.Message) (string, error) {
-		sys, user = m[0].Content, m[1].Content
-		return `{"subcategories":["sports/cycling","tech/wearables","other"]}`, nil
-	}))
+	s, srv := newDeciding(t)
+	setSubcategories(srv, map[string]float64{"tech/wearables": 0.9, "sports/cycling": 0.7, "news/other": 0.95})
+
 	got, err := s.ClassifyChannelSubcategories(context.Background(), "DC Rainmaker", "Sports tech reviews.",
 		[]string{"Garmin Edge 1060 review", "Apple Watch Ultra 4"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 'other' names no category across the whole vocabulary, so it is dropped.
-	if strings.Join(got, ",") != "sports/cycling,tech/wearables" {
-		t.Fatalf("got %v", got)
+	if keys := labelKeys(got); !slices.Equal(keys, []string{"tech/wearables", "sports/cycling"}) {
+		t.Fatalf("labels = %v", got)
 	}
-	if !strings.Contains(sys, "sports/cycling (Cycling)") || !strings.Contains(sys, "ai/building") || !strings.Contains(sys, "channel subcategory keys") {
-		t.Fatalf("system prompt does not offer the whole vocabulary as keys: %.300q", sys)
+	if names := srv.Last().Questions(); !slices.Equal(names, append(videos.SubcategoryKeys(), mainQuestion)) {
+		t.Fatalf("asked %d questions, want the whole vocabulary", len(names))
 	}
+	input, _ := srv.Last().Body["input"].(string)
 	for _, want := range []string{"DC Rainmaker", "Sports tech reviews.", "- Garmin Edge 1060 review"} {
-		if !strings.Contains(user, want) {
-			t.Fatalf("user message missing %q: %q", want, user)
+		if !strings.Contains(input, want) {
+			t.Errorf("input misses %q: %q", want, input)
 		}
+	}
+	if first, _ := sentQuestions(t, srv)[0]["instructions"].(string); !strings.HasPrefix(first, "The channel is ") {
+		t.Errorf("question is not about the channel: %q", first)
 	}
 }

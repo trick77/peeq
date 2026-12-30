@@ -1,5 +1,5 @@
 // Package llm is peeq's lean OpenAI-compatible chat client. The models are
-// configuration (Config.Model, Config.GateModel); everything about them — the
+// configuration (Config.Model, GateModel, DecisionModel); everything about them — the
 // host, the key variable, which reasoning knob they take and how an intent maps
 // onto it, their output limit — is their llmwire profile's. A model swap is a
 // config change plus the provider's key.
@@ -79,7 +79,9 @@ func wantsJSONObject(ctx context.Context) bool { return jsonObjectFrom(ctx) }
 
 // Config configures the chat client. Model is the chat model id
 // (BACKEND_CHAT_MODEL) and GateModel the one ShortGate calls reach
-// (BACKEND_GATE_MODEL; empty uses Model). Registry is where both are looked up,
+// (BACKEND_GATE_MODEL; empty uses Model). DecisionModel answers Decide
+// (BACKEND_DECISION_MODEL; empty builds a client that cannot, see
+// RequireDecisionModel). Registry is where all are looked up,
 // llmwire's default when nil. BaseURL and APIKey override the env vars each
 // model's profile names; left empty (the production case) llmwire reads those
 // vars itself, and a test points BaseURL at its fake. RequestInterval
@@ -99,6 +101,7 @@ func wantsJSONObject(ctx context.Context) bool { return jsonObjectFrom(ctx) }
 type Config struct {
 	Model             string
 	GateModel         string
+	DecisionModel     string
 	Registry          *llmwire.Registry
 	BaseURL           string
 	APIKey            string
@@ -122,12 +125,15 @@ type Client struct {
 	// call: on a provider that presents as opencode, that identity carries a
 	// session id llmwire mints and rotates itself — building a client per call
 	// would mint a session per call, which is not what a session is.
-	wire      *llmwire.Client
-	model     string
-	gateModel string
-	interval  time.Duration
-	log       *slog.Logger
-	heartbeat time.Duration
+	wire          *llmwire.Client
+	model         string
+	gateModel     string
+	decisionModel string
+	// decideTimeout bounds a whole decision, see Decide.
+	decideTimeout time.Duration
+	interval      time.Duration
+	log           *slog.Logger
+	heartbeat     time.Duration
 
 	mu     sync.Mutex
 	nextAt time.Time // earliest time the next request may start
@@ -155,6 +161,13 @@ func NewClient(cfg Config, hc *http.Client) (*Client, error) {
 	if err := requireModel(cfg.Registry, "BACKEND_GATE_MODEL", cfg.GateModel, GateNeeds); err != nil {
 		return nil, err
 	}
+	models := []string{cfg.Model, cfg.GateModel}
+	if cfg.DecisionModel != "" {
+		if err := RequireDecisionModel(cfg.Registry, cfg.DecisionModel); err != nil {
+			return nil, err
+		}
+		models = append(models, cfg.DecisionModel)
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -171,7 +184,7 @@ func NewClient(cfg Config, hc *http.Client) (*Client, error) {
 	if cfg.CallTimeout <= 0 {
 		cfg.CallTimeout = defaultCallTimeout
 	}
-	// One client for both models, each routed to its own provider's host and key.
+	// One client for every model, each routed to its own provider's host and key.
 	wire, err := llmwire.FromEnvModels(llmwire.Config{
 		Registry:      cfg.Registry,
 		BaseURL:       cfg.BaseURL,
@@ -180,17 +193,19 @@ func NewClient(cfg Config, hc *http.Client) (*Client, error) {
 		IdleTimeout:   cfg.StreamIdleTimeout,
 		CallTimeout:   cfg.CallTimeout,
 		HTTPClient:    hc,
-	}, cfg.Model, cfg.GateModel)
+	}, models...)
 	if err != nil {
 		return nil, err
 	}
 	return &Client{
-		wire:      wire,
-		model:     cfg.Model,
-		gateModel: cfg.GateModel,
-		interval:  cfg.RequestInterval,
-		log:       cfg.Logger,
-		heartbeat: cfg.HeartbeatInterval,
+		wire:          wire,
+		model:         cfg.Model,
+		gateModel:     cfg.GateModel,
+		decisionModel: cfg.DecisionModel,
+		decideTimeout: cfg.HeaderTimeout,
+		interval:      cfg.RequestInterval,
+		log:           cfg.Logger,
+		heartbeat:     cfg.HeartbeatInterval,
 	}, nil
 }
 

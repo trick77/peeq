@@ -204,8 +204,7 @@ func TestComplete_failOnCut(t *testing.T) {
 	}
 }
 
-// JSON mode is opt-in and off by default: classify answers with a bare id, the
-// summary and Ask answers are prose.
+// JSON mode is opt-in and off by default: the summary and Ask answers are prose.
 func TestComplete_jsonObjectIsOptIn(t *testing.T) {
 	c, srv := fakeClient(t, Config{})
 	complete(context.Background(), t, c)

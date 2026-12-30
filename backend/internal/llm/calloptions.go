@@ -22,8 +22,8 @@ type Reasoning string
 
 const (
 	// ReasoningDefault sends no reasoning knob: the model runs at its own
-	// default, the setting its vendor tuned it for. For a decision that is
-	// persisted (the category and subcategory calls).
+	// default, the setting its vendor tuned it for. What a call gets that asks
+	// for nothing.
 	ReasoningDefault Reasoning = "default"
 	// ReasoningBalanced is the model's fast-but-not-shallow level. For all prose
 	// a reader keeps. Where a person is waiting (the streamed Ask answer) it
@@ -35,7 +35,7 @@ const (
 	// some models is thinking OFF. Only for a true gate whose output nobody
 	// reads as prose and whose error costs little, under a latency bound: today
 	// the Ask understand step. Never for prose, and never for a decision that
-	// is persisted (see Summarizer.Classify).
+	// is persisted (those are Client.Decide's).
 	ReasoningMinimal Reasoning = "minimal"
 )
 
@@ -73,7 +73,8 @@ type shortGateKey struct{}
 
 // ShortGate routes the calls made with ctx to the gate model (Config.GateModel,
 // the chat model when unset). It is for the short gates: a step whose answer
-// is one id or label from a list the prompt already spells out.
+// steers the app and is thrown away after, today Ask's query understanding. A
+// label that is stored is not one, it is asked with Client.Decide.
 //
 // Keep it at its call sites even while the gate model equals the chat model:
 // it records which steps are gates, which is what pointing them at a separate
@@ -102,8 +103,7 @@ type jsonObjectKey struct{}
 
 // AsJSONObject asks the endpoint to constrain the reply to a single JSON object
 // (response_format json_object). Opt-in per call, because most calls here must
-// NOT be constrained: classify answers with a bare id and the summary and Ask
-// answers are prose.
+// NOT be constrained: the summary and Ask answers are prose.
 //
 // It is not belt-and-braces over a prompt that already says "as JSON": a
 // prompt alone did not yield strictly parseable replies (fenced or prefaced

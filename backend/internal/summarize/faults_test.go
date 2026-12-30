@@ -14,7 +14,8 @@ import (
 
 // stepFaults answers every step like inDepthCompleter, except the steps named
 // here, which run the given func instead. A func that returns "", nil lets the
-// ordinary answer through, so it can change the world during the call.
+// ordinary answer through, so it can change the world during the call. The
+// steps the decision model answers take only the error (fakeDecider).
 type stepFaults map[string]func() (string, error)
 
 func (f stepFaults) Complete(ctx context.Context, m []llm.Message) (string, error) {
@@ -45,9 +46,10 @@ func newFaultWorker(h *workerHarness, c Completer, during func()) (*Worker, *fau
 	if during == nil {
 		during = func() {}
 	}
+	h.decider.faults, _ = c.(stepFaults)
 	return NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Channels: channels.New(h.db), Rag: h.rag,
-		Summarizer: New(c), Embedder: &hookEmbedder{countingEmbedder{dim: 1536}, during},
+		Summarizer: h.summarizer(c), Embedder: &hookEmbedder{countingEmbedder{dim: 1536}, during},
 		EmbedModel: "test-model", EmbedDim: 1536, Logger: log,
 	}), logs
 }
@@ -138,24 +140,6 @@ func TestProcessOne_bestEffortFailuresKeepTheSummary(t *testing.T) {
 				t.Errorf("%s = %q, want %q", tc.lost, got, tc.want)
 			}
 		})
-	}
-}
-
-// A classify reply that names no category leaves the video uncategorized, and
-// the subcategories stay unanswered: the marker would hide the video from the
-// sweep that labels it once a category is found.
-func TestProcessOne_unusableClassifyReplyLeavesSubcategoriesOpen(t *testing.T) {
-	h := newWorkerHarness(t)
-	seedDownloaded(t, h, "d1")
-	w, _ := newFaultWorker(h, stepFaults{"classify": func() (string, error) { return "Sorry, no.", nil }}, nil)
-
-	mustProcess(t, w)
-
-	if got := h.read(t, `SELECT category FROM videos`); got != videos.UncategorizedCategory {
-		t.Fatalf("category = %q, want it uncategorized", got)
-	}
-	if got := h.read(t, `SELECT COUNT(*) FROM video_subcategory_state`); got != "0" {
-		t.Errorf("%s subcategory markers, want none under no category", got)
 	}
 }
 
@@ -346,14 +330,14 @@ func TestIdleSweeps_failuresParkTheItem(t *testing.T) {
 		"backlog set category failed": {uncategorized, "classify-backlog",
 			func(t *testing.T, h *workerHarness) (string, error) {
 				faulttest.Block(t, h.db, "UPDATE OF category ON videos")
-				return "ai", nil
+				return "", nil
 			}, [2]string{"video_id", "d1"}, videos.UncategorizedCategory},
 		"backlog video was categorized meanwhile; keeping it": {uncategorized, "classify-backlog",
 			func(t *testing.T, h *workerHarness) (string, error) {
 				if err := h.videos.SetCategory("d1", "gaming"); err != nil {
 					t.Error(err)
 				}
-				return "ai", nil
+				return "", nil
 			}, [2]string{"video_id", "d1"}, "gaming"},
 		"channel titles failed": {func(t *testing.T, h *workerHarness) {
 			channel(t, h)
@@ -365,7 +349,7 @@ func TestIdleSweeps_failuresParkTheItem(t *testing.T) {
 		"set channel subcategories failed": {channel, "channel-subcategories",
 			func(t *testing.T, h *workerHarness) (string, error) {
 				faulttest.Block(t, h.db, "INSERT ON channel_subcategory_state")
-				return `{"subcategories":["sports/cycling"]}`, nil
+				return "", nil
 			}, [2]string{"channel_id", "UC1"}, ""},
 	} {
 		t.Run(msg, func(t *testing.T) {

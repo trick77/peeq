@@ -8,7 +8,6 @@ import (
 
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/subtitles"
-	"github.com/trick77/peeq/internal/videos"
 	"github.com/trick77/toolkit/llmwire"
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 )
@@ -36,35 +35,12 @@ func (f *fakeCompleter) Complete(_ context.Context, m []llm.Message) (string, er
 	return f.replies[0], nil
 }
 
-// Classify is the one step routed to the gate model, and this test runs a real
-// client at a fake endpoint rather than a fake completer because the choice only
-// exists on the wire — a fake sees a context, not a model name.
-//
-// The summary half is the guard that matters: it is the prose a reader sees, and
-// it never takes the gate. The bar for the swap is what the call produces — an
-// id or a label — and nothing else.
-func TestClassifyRunsOnTheGateModelAndTheSummaryDoesNot(t *testing.T) {
-	client, srv := newStubChat(t, "science")
+// The summary is the prose a reader sees, so it never takes the gate model. A
+// real client at a fake endpoint, because the choice only exists on the wire: a
+// fake completer sees a context, not a model name.
+func TestSummarizeText_runsOnTheChatModel(t *testing.T) {
+	client, srv := newStubChat(t, "A summary.")
 	s := New(client)
-
-	if _, err := s.Classify(context.Background(), "A title", "A summary.",
-		[]videos.Category{{ID: "science", Label: "Science"}}); err != nil {
-		t.Fatal(err)
-	}
-	classify := srv.Last()
-	if classify.Model() != stubGateModel || classify.Model() != client.ModelFor(llm.ShortGate(context.Background())) {
-		t.Fatalf("classify ran on %q, want the gate model %q", classify.Model(), stubGateModel)
-	}
-	// The model's default reasoning (nothing sent) and an answer cap: one id
-	// needs a couple of tokens, and an endpoint that starts explaining itself
-	// instead must have something to stop it.
-	if got := classify.Reasoning(); got != "" {
-		t.Errorf("classify sent reasoning %q, want the model's default", got)
-	}
-	if got, ok := classify.MaxTokens(); !ok || got != classifyMaxAnswerTokens+llmwire.DefaultReasoningOverhead {
-		t.Fatalf("classify cap = %d (sent %v), want the answer cap %d plus the default allowance", got, ok, classifyMaxAnswerTokens)
-	}
-
 	if _, err := s.SummarizeText(context.Background(), "a short transcript"); err != nil {
 		t.Fatal(err)
 	}
@@ -126,68 +102,6 @@ func TestKeyPointsParsesProseWrappedJSON(t *testing.T) {
 	}
 }
 
-func TestClassifyReturnsRawReplyAndSendsAllowedIDs(t *testing.T) {
-	var gotSystem, gotUser string
-	fc := completerFunc(func(_ context.Context, m []llm.Message) (string, error) {
-		gotSystem = m[0].Content
-		gotUser = m[1].Content
-		return " ai \n", nil
-	})
-	s := New(fc)
-	got, err := s.Classify(context.Background(), "GPT-5 is here", "A video about a new model.",
-		[]videos.Category{{ID: "ai", Label: "Artificial Intelligence"}, {ID: "news", Label: "News & Current Events"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != " ai \n" {
-		t.Fatalf("Classify returned %q, want raw reply unchanged", got)
-	}
-	if !strings.Contains(gotSystem, "ai (Artificial Intelligence)") || !strings.Contains(gotSystem, "news (News & Current Events)") {
-		t.Fatalf("system prompt missing allowed id (label) pairs: %q", gotSystem)
-	}
-	// The escape hatch is deliberately absent: offering 'uncategorized' as an
-	// answer is what filled that bucket in the first place.
-	if strings.Contains(gotSystem, "uncategorized") {
-		t.Fatalf("system prompt must not offer uncategorized: %q", gotSystem)
-	}
-	if !strings.Contains(gotSystem, "Always choose the closest match") {
-		t.Fatalf("system prompt missing the forced-choice instruction: %q", gotSystem)
-	}
-	if !strings.Contains(gotSystem, "category id") {
-		t.Fatalf("system prompt missing load-bearing substring %q (worker test's fake completer dispatches on it): %q", "category id", gotSystem)
-	}
-	if !strings.Contains(gotUser, "GPT-5 is here") || !strings.Contains(gotUser, "new model") {
-		t.Fatalf("user content missing title/summary: %q", gotUser)
-	}
-}
-
-func TestClassifyRendersHintsOnePerLine(t *testing.T) {
-	var gotSystem string
-	fc := completerFunc(func(_ context.Context, m []llm.Message) (string, error) {
-		gotSystem = m[0].Content
-		return "sports", nil
-	})
-	s := New(fc)
-	if _, err := s.Classify(context.Background(), "Is aero worth it?", "A cycling video.",
-		[]videos.Category{
-			{ID: "sports", Label: "Sports & Fitness", Hint: "cycling, running, gym"},
-			{ID: "gaming", Label: "Gaming"}}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(gotSystem, "- sports (Sports & Fitness): cycling, running, gym") {
-		t.Fatalf("hinted category not rendered with its hint: %q", gotSystem)
-	}
-	// An unhinted category stops at the label — no stray separator.
-	if !strings.Contains(gotSystem, "- gaming (Gaming)\n") {
-		t.Fatalf("unhinted category should render label-only: %q", gotSystem)
-	}
-	// One per line: the hints carry commas of their own, so a comma-joined list
-	// would read as one category per clause.
-	if strings.Contains(gotSystem, "), - ") {
-		t.Fatalf("categories must be newline-separated, not comma-joined: %q", gotSystem)
-	}
-}
-
 // completerFunc adapts a func to the Completer interface for tests.
 type completerFunc func(context.Context, []llm.Message) (string, error)
 
@@ -230,9 +144,7 @@ func TestSummarizeText_singlePassIsOneCallAtBalancedReasoning(t *testing.T) {
 
 // Every call that writes stored text sends the balanced level, on every path:
 // asserted on the wire, so a step that builds its own context cannot slip back
-// to the model's default. Classify and the subcategories stay at the default:
-// TestClassifyRunsOnTheGateModelAndTheSummaryDoesNot,
-// TestSubcategoryCallsAreGatesAtDefaultReasoning.
+// to the model's default.
 func TestStoredTextCallsSendBalancedReasoning(t *testing.T) {
 	ctx := context.Background()
 	video := func(n int) subtitles.Parsed {
@@ -372,29 +284,6 @@ func TestSummarizeText_coarseReduceErrorPropagates(t *testing.T) {
 	}), WithSummaryChunkTokens(300))
 	if _, err := s.SummarizeText(context.Background(), strings.Repeat("word ", 2000)); err == nil {
 		t.Error("want the reduce error propagated")
-	}
-}
-
-// Classify is a short gate: its answer is an id that lands in the Library
-// filter, never prose a reader sees. It does NOT ask for minimal reasoning —
-// nothing waits on it (the backlog sweep fires it in bulk), and its answer is
-// persisted for good, so it takes the model's default.
-func TestClassify_isAShortGateAtDefaultReasoning(t *testing.T) {
-	var gate bool
-	var effort llm.Reasoning
-	s := New(completerFunc(func(ctx context.Context, _ []llm.Message) (string, error) {
-		gate = llm.ShortGateFrom(ctx)
-		effort = llm.ReasoningFor(ctx)
-		return "science", nil
-	}))
-	if _, err := s.Classify(context.Background(), "Title", "A summary.", videos.ClassifiableCategories()); err != nil {
-		t.Fatal(err)
-	}
-	if !gate {
-		t.Error("classify did not route as a short gate")
-	}
-	if effort != llm.ReasoningDefault {
-		t.Errorf("classify ran at reasoning %q, want the model's default", effort)
 	}
 }
 

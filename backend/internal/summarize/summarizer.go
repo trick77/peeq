@@ -14,7 +14,6 @@ import (
 	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/rag"
 	"github.com/trick77/peeq/internal/subtitles"
-	"github.com/trick77/peeq/internal/videos"
 )
 
 // Chapter is one timestamped section of the video.
@@ -37,7 +36,8 @@ type Completer interface {
 
 // Summarizer turns a transcript into a summary, chapters and key points via map-reduce over chunks.
 type Summarizer struct {
-	c Completer
+	c       Completer
+	decider Decider
 	// summaryChunkTokens is the coarse chunk budget for the prose summary (in
 	// estimated tokens). A transcript that fits produces a single chunk, so the
 	// summary is one call; only a marathon fans out into a few coarse sections.
@@ -73,76 +73,9 @@ func New(c Completer, opts ...Option) *Summarizer {
 // Balanced, NOT the model's default, although nobody waits on these calls. A
 // default can be the model's deepest level, with no measured reasoning allowance
 // behind it: single-pass summaries and an in-depth call spent their whole cap
-// thinking and came back empty, finish_reason "length". Not for Classify or the
-// subcategories, which persist a decision rather than text.
+// thinking and came back empty, finish_reason "length".
 func storedTextCtx(ctx context.Context) context.Context {
 	return llm.WithReasoning(ctx, llm.ReasoningBalanced)
-}
-
-// Classify asks the model to pick exactly one category id from allowed,
-// given the video title and its generated summary. It returns the model's
-// raw reply unchanged; the caller normalizes it against the enum (an invalid
-// or empty reply must degrade to "uncategorized", not error). This is a
-// cheap call: the input is the short summary, not the full transcript.
-//
-// allowed carries labels (and, where the neighbours blur, a hint) as well as
-// ids so the model sees what each id means; callers pass
-// videos.ClassifiableCategories(), which excludes the 'uncategorized'
-// fallback. The prompt forces a choice on purpose: offering an escape hatch
-// made the model take it, and a rough-but-real category is more useful in the
-// Library than a bucket nobody browses.
-//
-// The list is rendered one category per line rather than comma-joined: the
-// hints contain commas of their own, and a 20-plus entry inline list reads as
-// one run-on sentence.
-//
-// "Classify by what the video is about, not by the institutions ... it mentions"
-// is a tie-break, not decoration. A summary of a nuclear-weapons history or a
-// UFO-investigation video is dense with Pentagon, Cold War and congressional
-// vocabulary, and without this line the model reads that vocabulary as the
-// topic and answers 'politics'. It sits before the output-format sentences so
-// the last thing the model reads is still how to reply.
-func (s *Summarizer) Classify(ctx context.Context, title, summary string, allowed []videos.Category) (string, error) {
-	labelled := make([]string, len(allowed))
-	for i, c := range allowed {
-		labelled[i] = "- " + c.ID + " (" + c.Label + ")"
-		if c.Hint != "" {
-			labelled[i] += ": " + c.Hint
-		}
-	}
-	sys := "You classify a video into exactly one category. The categories are:\n" +
-		strings.Join(labelled, "\n") +
-		"\nClassify by what the video is about, not by the institutions, agencies, countries " +
-		"or eras it mentions. " +
-		"Reply with a single category id from that list and nothing else — no punctuation, " +
-		"no explanation. Always choose the closest match even when the fit is imperfect. " +
-		"Never invent an id and never refuse to choose."
-	// The model's default reasoning, NOT ReasoningMinimal, and that is
-	// deliberate — "it only picks one id from a list, it cannot need to think"
-	// is the obvious call and it is wrong on the cases that matter. Measured on
-	// the real prompt and category list, clear-cut videos land in the same
-	// category at every depth, but the ambiguous ones the Hints exist for (a
-	// gearbox rebuild: automotive or engineering?) came back UNSTABLE at the
-	// shallowest setting — the same video classified twice landed in two
-	// categories. That is the failure this step must not have:
-	// SetCategoryIfUnset persists the answer and the backlog sweep never offers
-	// the video again, so an unstable classifier writes permanent wrong data on
-	// exactly the videos hardest to categorize.
-	//
-	// Nothing waits on this call (the sweep runs it in bulk, offline), so the
-	// reasoning the hard case costs buys stability for free. Re-run that
-	// comparison on the configured model before ever lowering it.
-	//
-	// And a short gate, which is a separate point: the category ids never reach
-	// a reader as prose — they land in the Library filter after
-	// NormalizeCategory — so this is a gate by the bar ShortGate sets.
-	//
-	// The cap is on the answer; see classifyMaxAnswerTokens.
-	ctx = llm.WithMaxAnswerTokens(llm.ShortGate(ctx), classifyMaxAnswerTokens)
-	return s.c.Complete(ctx, []llm.Message{
-		{Role: "system", Content: sys},
-		{Role: "user", Content: "TITLE: " + title + "\n\nSUMMARY:\n" + summary},
-	})
 }
 
 const (
@@ -179,26 +112,6 @@ const (
 	// above the 16000-token total this call had when reasoning was counted by
 	// hand (TestKeyPoints_wireCapKeepsTheOldTotalHeadroom).
 	keypointsMaxAnswerTokens = 15000
-
-	// classifyMaxAnswerTokens bounds the category call, which answers with a
-	// single id.
-	//
-	// It is deliberately far above what an obedient answer needs — the longest
-	// id is one word ('entertainment') — because a cut here is silent and NOT
-	// always silent in the harmless direction. A truncated id is junk and falls
-	// through to 'uncategorized', which stays retryable. Truncated *prose* is
-	// worse: it keeps whatever ids it already contains, so NormalizeCategory's
-	// last-valid-id scan picks one of the echoed options instead of the verdict
-	// the cut removed ("choosing from ai, tech, science: history" cut to its
-	// preamble answers 'science'). That is a valid but wrong category, which
-	// SetCategoryIfUnset persists and the backlog sweep never offers again.
-	//
-	// So the cap is sized for the failure it must not cause rather than the one
-	// it exists to stop: a reply that explains itself for a paragraph still
-	// reaches its verdict. loom runs its own classifier far tighter, but its
-	// replies land in a different normalizer, so that is not a licence to match
-	// it here.
-	classifyMaxAnswerTokens = 1024
 )
 
 // wholeVideoSystemPrompt drives the single-pass summary: the full transcript in,

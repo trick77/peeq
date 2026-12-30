@@ -246,7 +246,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 
 	// Step 2 — the category, on every read (categorize.go). Ahead of 'done' on
 	// the library path, where the Player shows it with the summary; after it on
-	// an inbox read, whose card must not wait on a gate call to offer the
+	// an inbox read, whose card must not wait on a decision to offer the
 	// summary it already has.
 	var classified string
 	if !inbox {
@@ -261,7 +261,7 @@ func (w *Worker) processOne(ctx context.Context) (did bool, err error) {
 	// sitting in the Inbox awaiting that decision. Key points are an
 	// investment in a video the library keeps — something to navigate — and
 	// this one may well be ignored, in which case they were thrown away. The
-	// category is not: it is two short gate calls, and without it the Inbox,
+	// category is not: it is two short decisions, and without it the Inbox,
 	// Search and MCP cannot tell what an undownloaded video is about.
 	//
 	// The index is the exception, and only where the channel's keep_reads says

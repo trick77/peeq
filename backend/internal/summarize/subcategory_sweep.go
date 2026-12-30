@@ -5,7 +5,6 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/trick77/peeq/internal/llm"
@@ -27,8 +26,8 @@ const (
 // else one channel. It reports did=true whenever it took an item off the
 // backlog (an empty backlog must say false, or the Run loop spins and the idle
 // hold never starts), logs its failures rather than returning them (there is
-// no job to fail), and parks a failed id for the life of the process — a reply
-// that is no answer included, so a restart asks again rather than never.
+// no job to fail), and parks a failed id for the life of the process, so a
+// restart asks again.
 //
 // It runs after the due in-depth retries (processOne): the first deploy owes
 // every categorized video a label, and a backlog that long must not hold back
@@ -52,10 +51,9 @@ func (w *Worker) subcategorizeVideoOne(ctx context.Context) (bool, error) {
 	if err != nil || video == nil {
 		return false, err
 	}
-	totals := &llm.Totals{}
-	cctx := llm.WithTotals(llm.WithCall(ctx, llm.CallInfo{
+	cctx := llm.WithCall(ctx, llm.CallInfo{
 		VideoID: video.ID, Title: video.Title, Channel: video.ChannelName, Step: "subcategories",
-	}), totals)
+	})
 	ident := []any{"video_id", video.ID, "title", video.Title, "category", video.Category}
 	started := time.Now()
 	subs, applied, err := w.labelVideo(cctx, video)
@@ -65,8 +63,8 @@ func (w *Worker) subcategorizeVideoOne(ctx context.Context) (bool, error) {
 		w.logLabelFailure(err, append(ident, "duration", elapsed))
 		return true, nil
 	}
-	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration", elapsed)
-	w.d.Logger.Info("subcategorized video", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	attrs := append(ident, labelAttrs(subs)...)
+	w.d.Logger.Info("subcategorized video", append(attrs, "applied", applied, "duration", elapsed)...)
 	return true, nil
 }
 
@@ -86,8 +84,7 @@ func (w *Worker) subcategorizeChannelOne(ctx context.Context) (bool, error) {
 		// true: the backlog is not empty, so this must not start the idle hold.
 		return true, nil
 	}
-	totals := &llm.Totals{}
-	cctx := llm.WithTotals(llm.WithCall(ctx, llm.CallInfo{Channel: c.Name, Step: "channel-subcategories"}), totals)
+	cctx := llm.WithCall(ctx, llm.CallInfo{Channel: c.Name, Step: "channel-subcategories"})
 	started := time.Now()
 	subs, err := w.d.Summarizer.ClassifyChannelSubcategories(cctx, cmp.Or(c.Name, c.Handle, c.ID), c.Description, titles)
 	elapsed := time.Since(started)
@@ -96,13 +93,13 @@ func (w *Worker) subcategorizeChannelOne(ctx context.Context) (bool, error) {
 		w.d.Logger.Warn("channel subcategories failed", append(ident, "duration", elapsed, logging.Err(err))...)
 		return true, nil
 	}
-	applied, err := w.d.Channels.SetSubcategoriesIfAuto(ctx, c.ID, subs, c.Videos)
+	applied, err := w.d.Channels.SetSubcategoriesIfAuto(ctx, c.ID, labelKeys(subs), c.Videos)
 	if err != nil {
 		w.channelSubcatFailed[c.ID] = true
 		w.d.Logger.Error("set channel subcategories failed", append(ident, logging.Err(err))...)
 		return true, nil
 	}
-	attrs := append(ident, "subcategories", strings.Join(subs, ","), "applied", applied, "duration", elapsed)
-	w.d.Logger.Info("subcategorized channel", append(attrs, totals.Snapshot().LogAttrs()...)...)
+	attrs := append(ident, labelAttrs(subs)...)
+	w.d.Logger.Info("subcategorized channel", append(attrs, "applied", applied, "duration", elapsed)...)
 	return true, nil
 }

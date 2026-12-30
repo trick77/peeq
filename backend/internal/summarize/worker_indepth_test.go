@@ -33,12 +33,6 @@ func (c *inDepthCompleter) Complete(_ context.Context, m []llm.Message) (string,
 	case strings.Contains(sys, "cohesive summary"):
 		c.calls["summary"]++
 		return "Overall prose summary.", nil
-	case strings.Contains(sys, "subcategory ids"): // before "category id", which it contains
-		c.calls["subcategories"]++
-		return `{"subcategories":["models"]}`, nil
-	case strings.Contains(sys, "category id"):
-		c.calls["classify"]++
-		return "ai", nil
 	case strings.Contains(sys, "JSON"):
 		c.calls["keypoints"]++
 		return `{"key_points":[{"ts":0,"text":"a point"}]}`, nil
@@ -58,7 +52,7 @@ func (c *inDepthCompleter) Complete(_ context.Context, m []llm.Message) (string,
 func newInDepthWorker(h *workerHarness, c *inDepthCompleter) *Worker {
 	return NewWorker(WorkerDeps{
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
-		Summarizer: New(c), Embedder: &countingEmbedder{dim: 1536},
+		Summarizer: h.summarizer(c), Embedder: &countingEmbedder{dim: 1536},
 		EmbedModel: "test-model", EmbedDim: 1536})
 }
 
@@ -197,9 +191,10 @@ func TestWorker_inboxReadGetsTheInDepthSummaryOnce(t *testing.T) {
 		t.Fatalf("inbox pass: %v", err)
 	}
 	wantInDepth(t, h, "i1", inDepthReply)
-	if c.calls["keypoints"] != 0 || c.calls["classify"] != 1 || c.calls["subcategories"] != 1 {
-		t.Fatalf("calls = %v, want key points deferred and the read categorized", c.calls)
+	if c.calls["keypoints"] != 0 {
+		t.Fatalf("calls = %v, want key points deferred", c.calls)
 	}
+	wantLabelledOnce(t, h)
 
 	// The download handover: the transcript becomes the downloaded one and a
 	// fresh job is queued.
@@ -215,7 +210,8 @@ func TestWorker_inboxReadGetsTheInDepthSummaryOnce(t *testing.T) {
 	if _, err := w.processOne(t.Context()); err != nil {
 		t.Fatalf("download pass: %v", err)
 	}
-	if c.calls["indepth"] != 1 || c.calls["summary"] != 1 || c.calls["classify"] != 1 || c.calls["subcategories"] != 1 {
-		t.Fatalf("calls = %v, want the summary, category, labels and in-depth text paid for once", c.calls)
+	if c.calls["indepth"] != 1 || c.calls["summary"] != 1 {
+		t.Fatalf("calls = %v, want the summary and in-depth text paid for once", c.calls)
 	}
+	wantLabelledOnce(t, h)
 }
