@@ -71,9 +71,10 @@ The title, the length, a word target, and notes on the video's consecutive parts
 // InDepth writes the in-depth summary from the sponsor-stripped cues. One call
 // for all but multi-hour videos, opening with the same bytes as the short
 // summary's so it reads the transcript from the prompt cache (prefix.go); past
-// the budget, a map over the parts and a merge. Every call runs at the model's default reasoning: the worker runs it
-// offline, nobody waits on it, and it is prose a reader sees.
+// the budget, a map over the parts and a merge. Every call runs at balanced
+// reasoning (storedTextCtx), the in-depth retry's included.
 func (s *Summarizer) InDepth(ctx context.Context, title string, durationSeconds int, cues []subtitles.Cue) (string, error) {
+	ctx = storedTextCtx(ctx)
 	if len(cues) == 0 {
 		return "", fmt.Errorf("in-depth: empty transcript")
 	}

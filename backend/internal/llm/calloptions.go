@@ -22,12 +22,14 @@ type Reasoning string
 
 const (
 	// ReasoningDefault sends no reasoning knob: the model runs at its own
-	// default, the setting its vendor tuned it for. Every call that writes
-	// something a reader keeps, and that nobody waits on, takes this.
+	// default, the setting its vendor tuned it for. For a decision that is
+	// persisted (the category and subcategory calls).
 	ReasoningDefault Reasoning = "default"
-	// ReasoningBalanced is the model's fast-but-not-shallow level. For prose a
-	// reader keeps where a person IS waiting (the streamed Ask answer): it
-	// trades depth for time-to-first-token without dropping to the floor.
+	// ReasoningBalanced is the model's fast-but-not-shallow level. For all prose
+	// a reader keeps. Where a person is waiting (the streamed Ask answer) it
+	// trades depth for time-to-first-token without dropping to the floor; on the
+	// offline texts it keeps a model whose default is its deepest level from
+	// spending the whole cap on reasoning (summarize.storedTextCtx).
 	ReasoningBalanced Reasoning = "balanced"
 	// ReasoningMinimal is the shallowest setting the model allows, which on
 	// some models is thinking OFF. Only for a true gate whose output nobody

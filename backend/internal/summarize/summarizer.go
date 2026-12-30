@@ -67,6 +67,18 @@ func New(c Completer, opts ...Option) *Summarizer {
 	return s
 }
 
+// storedTextCtx is the reasoning every call that writes stored text asks for:
+// the summary and in-depth calls (single pass, map, combine) and the key points.
+//
+// Balanced, NOT the model's default, although nobody waits on these calls. A
+// default can be the model's deepest level, with no measured reasoning allowance
+// behind it: single-pass summaries and an in-depth call spent their whole cap
+// thinking and came back empty, finish_reason "length". Not for Classify or the
+// subcategories, which persist a decision rather than text.
+func storedTextCtx(ctx context.Context) context.Context {
+	return llm.WithReasoning(ctx, llm.ReasoningBalanced)
+}
+
 // Classify asks the model to pick exactly one category id from allowed,
 // given the video title and its generated summary. It returns the model's
 // raw reply unchanged; the caller normalizes it against the enum (an invalid
@@ -160,10 +172,10 @@ const (
 	// so it never truncates legitimate JSON, which would parse as empty and
 	// silently drop every point.
 	//
-	// Larger than the answer alone needs, on purpose: this call runs at the
-	// model's default reasoning, which can think far past the allowance a
-	// profile adds for it, and that thinking eats into the same cap. So the
-	// answer cap also carries the reasoning slack, keeping the wire cap at or
+	// Larger than the answer alone needs, on purpose: this call can think far
+	// past the allowance a profile adds for it, and that thinking eats into the
+	// same cap. So the answer cap also carries reasoning slack: with the
+	// allowance of a model that has none measured, the wire cap stays at or
 	// above the 16000-token total this call had when reasoning was counted by
 	// hand (TestKeyPoints_wireCapKeepsTheOldTotalHeadroom).
 	keypointsMaxAnswerTokens = 15000
@@ -215,6 +227,7 @@ const reduceSystemPrompt = "Combine these section summaries of one video into a 
 // resumable worker's first step, persisted on its own so a later failure never
 // discards it.
 func (s *Summarizer) SummarizeText(ctx context.Context, transcript string) (string, error) {
+	ctx = storedTextCtx(ctx)
 	// ParseVTT already strips ">>" speaker markers, so this is a no-op for a
 	// transcript that came straight from it. It stays because this takes arbitrary
 	// text: the coarse map-reduce below re-feeds its own section summaries, and
@@ -234,8 +247,8 @@ func (s *Summarizer) SummarizeText(ctx context.Context, transcript string) (stri
 		return "", fmt.Errorf("summarize: empty transcript")
 	}
 
-	// Single-pass: synthesize the whole video in one call, at the model's
-	// default reasoning. This is the one output that IS the artifact a reader
+	// Single-pass: synthesize the whole video in one call, at balanced reasoning
+	// (storedTextCtx). This is the one output that IS the artifact a reader
 	// opens the page for, it runs offline with nobody waiting on it, and it
 	// costs one call per video. Nothing here should ever ask for less. Bounded
 	// by summaryMaxAnswerTokens so it cannot spiral. FailOnEarlyFinish makes a
@@ -265,9 +278,9 @@ func (s *Summarizer) SummarizeText(ctx context.Context, transcript string) (stri
 	// the page one step later. Only videos long enough to need chunking come here
 	// anyway, so there is little queue time to win.
 	//
-	// Left at the model's default reasoning rather than asking for less:
-	// nothing waits on this, and trimming it would trade summary quality for
-	// tokens nobody is counting.
+	// At the single pass's balanced reasoning rather than less: nothing waits on
+	// this, and trimming it further would trade summary quality for tokens
+	// nobody is counting.
 	//
 	// Capped and guarded like the other two summary calls. The cap catches
 	// nothing in the ordinary case — output tracks the "~120 words" asked for,
@@ -297,7 +310,7 @@ func (s *Summarizer) SummarizeText(ctx context.Context, transcript string) (stri
 		sections = append(sections, section)
 	}
 	// The reduce is the reader-facing summary too, so it carries the same guards
-	// as the single-pass call: the model's default reasoning (see there), FailOnEarlyFinish
+	// as the single-pass call: balanced reasoning (see there), FailOnEarlyFinish
 	// (don't persist a filtered/cut final summary) and the empty-result rejection
 	// below.
 	summary, err := s.c.Complete(
@@ -326,9 +339,10 @@ const summaryTask = "Write a single cohesive summary of this video, at most 2 pa
 // in-depth summary maps too — and this is SummarizeText's coarse map-reduce
 // over the plain transcript, unchanged.
 //
-// Same guards as SummarizeText's single pass, for the same reasons: default
+// Same guards as SummarizeText's single pass, for the same reasons: balanced
 // reasoning, the answer cap, FailOnEarlyFinish and the empty-result check.
 func (s *Summarizer) SummarizeVideo(ctx context.Context, title string, durationSeconds int, p subtitles.Parsed) (string, error) {
+	ctx = storedTextCtx(ctx)
 	chunks := s.videoChunks(p.Cues)
 	if len(chunks) != 1 {
 		return s.SummarizeText(ctx, p.Transcript)
@@ -410,7 +424,7 @@ func (s *Summarizer) KeyPoints(ctx context.Context, summary string, cues []subti
 		kpPrompt = "From the summary and cue index below, produce a timestamped chapter list AND key points as JSON " +
 			`{"chapters":[{"ts":<seconds>,"title":"..."}],"key_points":[{"ts":<seconds>,"text":"..."}]}`
 	}
-	// The model's default reasoning, and an answer-cap backstop: this is an
+	// Balanced reasoning, and an answer-cap backstop: this is an
 	// extractive JSON step, and it is the call that once spiralled to 44k
 	// reasoning tokens and returned nothing. A call that spends its budget
 	// thinking still hands back empty, so the cap is sized for the JSON and the
@@ -427,7 +441,7 @@ func (s *Summarizer) KeyPoints(ctx context.Context, summary string, cues []subti
 	// FailOnCut: a reply cut at the cap is truncated JSON, which the worker
 	// would store as "no key points" for good. The cut varies per call on a
 	// reasoning model, and the job's retry is the path behind it.
-	kpCtx := llm.AsJSONObject(llm.WithMaxAnswerTokens(llm.FailOnCut(ctx), keypointsMaxAnswerTokens))
+	kpCtx := llm.AsJSONObject(llm.WithMaxAnswerTokens(llm.FailOnCut(storedTextCtx(ctx)), keypointsMaxAnswerTokens))
 	raw, err := s.c.Complete(kpCtx, []llm.Message{
 		{Role: "system", Content: kpPrompt + keyPointRules},
 		{Role: "user", Content: "SUMMARY:\n" + summary + "\n\nCUE INDEX (seconds: text):\n" + cueIndex},
