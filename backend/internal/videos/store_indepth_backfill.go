@@ -7,7 +7,7 @@ import (
 
 // BACKFILL(in-depth): one-off fill of videos analysed before 0039. Remove
 // (this file, store_indepth_backfill_test.go, summarize/backfill_indepth*.go and
-// the call in summarize.Worker.Run) once in_depth_retry has drained to 0.
+// the call in summarize.Worker.Run) once in_depth_retry holds only given-up rows.
 
 // QueueMissingInDepth queues a retry for every unwatched (or partly watched)
 // video with a finished summary and no in-depth summary, and returns how many

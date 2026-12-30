@@ -3,10 +3,13 @@ package summarize
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/trick77/peeq/internal/activity"
+	"github.com/trick77/peeq/internal/llm"
 	"github.com/trick77/peeq/internal/store"
 	"github.com/trick77/peeq/internal/videos"
 )
@@ -38,8 +41,9 @@ func (f *flakyEmbedder) EmbedBatched(ctx context.Context, inputs []string) ([][]
 }
 
 type retryWorkerOpts struct {
-	emb    Embedder
-	phases *[]string
+	emb      Embedder
+	phases   *[]string
+	activity activity.Recorder
 }
 
 func newRetryWorker(h *workerHarness, c *inDepthCompleter, clock *retryClock, o retryWorkerOpts) *Worker {
@@ -51,7 +55,7 @@ func newRetryWorker(h *workerHarness, c *inDepthCompleter, clock *retryClock, o 
 		Jobs: h.jobs, Videos: h.videos, Rag: h.rag,
 		Summarizer: h.summarizer(c), Embedder: emb,
 		EmbedModel: "test-model", EmbedDim: 1536,
-		Now: clock.now,
+		Now: clock.now, Activity: o.activity,
 	}
 	if o.phases != nil {
 		d.OnPhase = func(id, status, phase string) { *o.phases = append(*o.phases, id+" "+status+" "+phase) }
@@ -126,27 +130,57 @@ func TestInDepthRetry_aFailedJobStepIsRetriedUntilWritten(t *testing.T) {
 	}
 }
 
-// Never gives up: the wait grows to a day and stays there, the row stays.
-func TestInDepthRetry_backsOffAndNeverGivesUp(t *testing.T) {
-	h := newWorkerHarness(t)
-	seedDownloaded(t, h, "d1")
-	c := &inDepthCompleter{failInDepth: 1 << 30}
-	clock := newRetryClock()
-	w := newRetryWorker(h, c, clock, retryWorkerOpts{})
-	mustProcess(t, w)
+// The wait grows to a day and stays there. A video that is itself the problem
+// is given up at the last attempt, with one Activity row, and its parked row
+// keeps the boot backfill from starting over. An outage is never given up.
+func TestInDepthRetry_givesUpOnlyOnTheVideosOwnFault(t *testing.T) {
+	const day = 24 * time.Hour
+	for name, tc := range map[string]struct {
+		err    error
+		giveUp bool
+	}{
+		"content filter": {fmt.Errorf("%w: finish_reason=content_filter", llm.ErrEndedEarly), true},
+		"outage":         {errors.New("in-depth timeout"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newWorkerHarness(t)
+			seedDownloaded(t, h, "d1")
+			c := &inDepthCompleter{failInDepth: 1 << 30, err: tc.err}
+			clock := newRetryClock()
+			rec := &fakeActivityRecorder{}
+			w := newRetryWorker(h, c, clock, retryWorkerOpts{activity: rec})
+			mustProcess(t, w)
+			jobRows := len(rec.events)
 
-	for i, wait := range []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
-		clock.advance(wait)
-		if !mustProcess(t, w) {
-			t.Fatalf("retry %d not due after %v", i+1, wait)
-		}
-	}
-	attempts, nextAt, _, ok := retryRow(t, h, "d1")
-	if !ok || attempts != 7 || nextAt != sqlTime(clock.after(24*time.Hour)) {
-		t.Fatalf("retry row = %v attempts=%d next_at=%s; want kept, 7, +24h", ok, attempts, nextAt)
-	}
-	if c.calls["indepth"] != 7 {
-		t.Fatalf("in-depth calls = %d, want 7", c.calls["indepth"])
+			for i, wait := range []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour, day, day, day, day, day} {
+				if len(rec.events) != jobRows {
+					t.Fatalf("Activity row before the last attempt: %+v", rec.events[jobRows:])
+				}
+				clock.advance(wait)
+				if !mustProcess(t, w) {
+					t.Fatalf("retry %d not due after %v", i+1, wait)
+				}
+			}
+			if attempts, _, _, ok := retryRow(t, h, "d1"); !ok || attempts != maxInDepthAttempts {
+				t.Fatalf("retry row = %v attempts=%d; want kept at %d", ok, attempts, maxInDepthAttempts)
+			}
+			w.backfillInDepth()
+			clock.advance(day)
+			if again := mustProcess(t, w); again == tc.giveUp {
+				t.Fatalf("tried again = %v, want %v", again, !tc.giveUp)
+			}
+			got := rec.events[jobRows:]
+			if !tc.giveUp {
+				if len(got) != 0 {
+					t.Fatalf("Activity = %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Outcome != activity.OutcomeWarn || got[0].SubjectID != "d1" ||
+				got[0].Summary != "in-depth summary given up" || !strings.Contains(got[0].Detail, "content_filter") {
+				t.Fatalf("Activity = %+v, want one warning with the cause", got)
+			}
+		})
 	}
 }
 

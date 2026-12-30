@@ -4,7 +4,7 @@ import "github.com/trick77/ship/kit/logging"
 
 // BACKFILL(in-depth): one-off fill of videos analysed before 0039. Remove
 // (this file, backfill_indepth_test.go, videos/store_indepth_backfill*.go and
-// the call in Worker.Run) once in_depth_retry has drained to 0.
+// the call in Worker.Run) once in_depth_retry holds only given-up rows.
 
 // backfillInDepth queues an in-depth retry for every unwatched video that has
 // a summary but no in-depth text; the retry path writes and indexes them one

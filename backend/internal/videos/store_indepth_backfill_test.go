@@ -7,7 +7,7 @@ import (
 
 // BACKFILL(in-depth): one-off fill of videos analysed before 0039. Remove
 // (store_indepth_backfill.go, this file, summarize/backfill_indepth*.go and the
-// call in summarize.Worker.Run) once in_depth_retry has drained to 0.
+// call in summarize.Worker.Run) once in_depth_retry holds only given-up rows.
 
 func TestQueueMissingInDepth_queuesOnlyUnwatchedSummarizedVideosWithoutOne(t *testing.T) {
 	s := newTestStore(t)

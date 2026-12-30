@@ -17,9 +17,10 @@ const inDepthReply = "Lead.\n\n### A point [0:00]\n\nBody."
 
 // inDepthCompleter answers every step, counts each, and fails the in-depth
 // call as many times as failInDepth says before answering it, with reply when
-// set, else inDepthReply.
+// set, else inDepthReply. It fails with err, when set, else with a timeout.
 type inDepthCompleter struct {
 	failInDepth int
+	err         error
 	reply       string
 	calls       map[string]int
 }
@@ -39,6 +40,9 @@ func (c *inDepthCompleter) Complete(_ context.Context, m []llm.Message) (string,
 	case strings.Contains(sys, "in-depth summary"):
 		c.calls["indepth"]++
 		if c.calls["indepth"] <= c.failInDepth {
+			if c.err != nil {
+				return "", c.err
+			}
 			return "", errors.New("in-depth timeout")
 		}
 		if c.reply != "" {
