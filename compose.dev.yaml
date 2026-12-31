@@ -12,7 +12,7 @@ services:
   # Pre-creates ./data with the right ownership for the container's non-root
   # uid:gid (matches the "user: 65532:65532" set on peeq below).
   peeq-init:
-    image: alpine
+    image: alpine:3.25.1
     command: chown -R 65532:65532 /data
     volumes:
       - ./data:/data
