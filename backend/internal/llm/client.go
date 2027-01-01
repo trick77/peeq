@@ -121,10 +121,7 @@ type Message struct {
 
 // Client calls an OpenAI-compatible /chat/completions endpoint.
 type Client struct {
-	// wire is the one llmwire client every call goes through. One, not one per
-	// call: on a provider that presents as opencode, that identity carries a
-	// session id llmwire mints and rotates itself — building a client per call
-	// would mint a session per call, which is not what a session is.
+	// wire is the one llmwire client every call goes through.
 	wire          *llmwire.Client
 	model         string
 	gateModel     string
